@@ -5,6 +5,45 @@ reproduced. Treat early entries as directional: the dataset is still small.
 
 ---
 
+## 2026-10-07 — RouteLLM (pretrained BERT router) does not transfer to engineering tasks
+
+**Setup:** RouteLLM 0.2.0, local BERT router (`routellm/bert_gpt4_augmented`, trained on
+GPT-4 vs Mixtral chat preferences). Routes Haiku 4.5 (weak) vs Opus 5.5 (strong). Evaluated
+by offline replay on run `w1-api`: no new model calls; every threshold rebuilt from the
+baseline answers. Reproduce:
+`cd harness && uv run routing-eval replay --run-name w1-api --router routellm-bert --weak api-cheap --strong api-strong`
+
+**Reference points (same two models):** Haiku only 62% pass / $0.084; Opus only 96% / $0.906;
+pair oracle 100% / $0.556 (saves 39%, sends 62% of tasks to Haiku).
+
+| % of prompts to Opus | RouteLLM-BERT pass / cost | Random router pass / cost |
+|---|---|---|
+| 30% | 75% / $0.190 | 71% / $0.210 |
+| 50% | 75% / $0.297 | 75% / $0.535 |
+| 70% | 79% / $0.567 | 79% / $0.688 |
+| 90% | 88% / $0.744 | 88% / $0.824 |
+
+### Observations
+
+1. **No threshold keeps quality within 2 points of Opus while saving money.** Even sending
+   90% of prompts to Opus loses 8 points.
+2. **It ranks prompts backwards for our workload.** Probability that a task Haiku failed scores
+   higher than a task Haiku passed: **AUC 0.36** (0.5 = random, 1.0 = perfect). It scores code
+   tasks as "needs strong model" (Haiku aced them) and user stories as easy (Haiku failed
+   3/3: they score lowest of all). Consistent with its training on general chat, where code
+   looks hard and prose looks easy.
+3. **It is cheaper than random at equal pass rates** (e.g. 50% share: same 75% pass, $0.30 vs
+   $0.53), because the prompts it sends to Opus are short code tasks that are cheap anyway.
+   That is not a sign of good routing.
+4. **Overhead is negligible:** median 33 ms per prompt on a laptop CPU, no external calls.
+
+**Implication:** an off-the-shelf router trained on chat preferences can be worse than random
+on engineering work. Supports training on your own task outcomes (LLMRouter, Not Diamond
+custom) or routing by task type. Caveat: 24 tasks, 9 Haiku failures; recheck on the larger
+dataset. Not yet tested: RouteLLM's recommended MF router (needs OpenAI embeddings).
+
+---
+
 ## 2026-10-07 — First baseline on the Anthropic API (run `w1-api`)
 
 **Setup:** 24 seed tasks (8 task types × easy/medium/hard), each answered once by Claude

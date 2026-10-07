@@ -152,6 +152,44 @@ def cmd_report(args) -> int:
     return 0
 
 
+def cmd_replay(args) -> int:
+    from .report import build_report, plot_cost_quality, to_markdown, write_csv
+    from .routers import make_scorer, replay, score_tasks
+
+    run_dir = RESULTS_DIR / args.run_name
+    try:
+        scorer = make_scorer(args.router)
+    except ProviderConfigError as exc:
+        print(f"Cannot start: {exc}", file=sys.stderr)
+        return 2
+    tasks = load_tasks(Path(args.data))
+    scores = score_tasks(tasks, scorer, run_dir / "router_scores" / f"{scorer.name}.jsonl")
+    shares = [s / 100 for s in args.shares] if args.shares else None
+    out_dir, names = replay(run_dir, scorer.name, scores, args.weak, args.strong,
+                            **({"shares": shares} if shares else {}))
+
+    summaries, excluded = build_report(out_dir, [args.weak, *names, args.strong, "oracle"],
+                                       baseline=args.strong)
+    print(f"Router {scorer.name}: {args.weak} (weak) vs {args.strong} (strong), "
+          f"no new model calls. Row '@030' = 30% of prompts sent to the strong model.\n")
+    print(to_markdown(summaries))
+    held = [s for s in summaries if s.setup in names and s.oracle_savings_captured is not None
+            and s.savings_vs_baseline and s.savings_vs_baseline > 0]
+    if held:
+        best = max(held, key=lambda s: s.savings_vs_baseline)
+        print(f"\nBest point with quality held (within 2 pts of {args.strong}): {best.setup} "
+              f"saves {best.savings_vs_baseline:.0%}, captures {best.oracle_savings_captured:.0%} "
+              f"of the oracle's savings.")
+    else:
+        print(f"\nNo point saves money while keeping quality within 2 pts of {args.strong}.")
+    if excluded:
+        print(f"{excluded} task(s) excluded (errors or missing).")
+    write_csv(summaries, out_dir / "summary.csv")
+    if plot_cost_quality(summaries, out_dir / "cost_quality.png"):
+        print(f"chart -> {out_dir / 'cost_quality.png'}")
+    return 0
+
+
 def cmd_calibrate(args) -> int:
     from .calibrate import compare, export_sample
 
@@ -207,6 +245,16 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--baseline", default="always-strong")
     p.add_argument("--group-by", choices=["task_type", "difficulty"])
     p.set_defaults(func=cmd_report)
+
+    p = sub.add_parser("replay", help="evaluate a router offline from a baseline run")
+    add_data(p)
+    p.add_argument("--run-name", required=True, help="baseline run with weak and strong results")
+    p.add_argument("--router", required=True, help="random | routellm-bert | routellm-mf")
+    p.add_argument("--weak", required=True, help="weak single-model setup, e.g. api-cheap")
+    p.add_argument("--strong", required=True, help="strong single-model setup, e.g. api-strong")
+    p.add_argument("--shares", type=int, nargs="+",
+                   help="%% of prompts sent to the strong model (default 0 10 ... 100)")
+    p.set_defaults(func=cmd_replay)
 
     p = sub.add_parser("calibrate", help="check the LLM judge against human grades")
     p.add_argument("action", choices=["export", "score"])

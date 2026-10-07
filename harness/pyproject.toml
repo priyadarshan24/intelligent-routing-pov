@@ -2,7 +2,7 @@
 name = "routing-eval"
 version = "0.1.0"
 description = "Evaluation harness for intelligent model routing on engineering workloads"
-requires-python = ">=3.11"
+requires-python = ">=3.11"  # .python-version pins 3.12: best-supported for torch/transformers
 dependencies = [
     "anthropic>=1.0",
     "boto3[crt]>=1.35",  # crt: needed for `aws login` sessions
@@ -11,6 +11,7 @@ dependencies = [
 
 [project.optional-dependencies]
 plots = ["matplotlib>=3.8"]
+routellm = ["routellm>=0.2.0"]  # local BERT router; MF router also needs OPENAI_API_KEY
 
 [project.scripts]
 routing-eval = "routing_eval.cli:main"

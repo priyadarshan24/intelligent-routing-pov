@@ -67,6 +67,31 @@ Refusal fallbacks (where the API silently re-runs a declined request on another 
 deliberately not enabled: they would mix models within one setup and corrupt the per-model
 measurements. A refusal is recorded as `stop_reason: refusal` and fails grading.
 
+## Evaluating a router (offline replay)
+
+A router decides per prompt whether the weak or the strong model answers. Because a baseline
+run already has every task answered by both models, `replay` rebuilds the router's results at
+every threshold from those records: **no new model calls**, and you get the full
+cost-vs-quality curve. Thresholds are set by the share of prompts sent to the strong model
+(row `@030` = 30%), the same way RouteLLM calibrates.
+
+```bash
+uv sync --extra plots --extra routellm          # one-off: installs RouteLLM (torch, transformers)
+uv run routing-eval replay --run-name w1-api --router routellm-bert --weak api-cheap --strong api-strong
+uv run routing-eval replay --run-name w1-api --router random        --weak api-cheap --strong api-strong
+```
+
+| Router | Notes |
+|---|---|
+| `random` | Reference point: any real router must beat it |
+| `routellm-bert` | RouteLLM's BERT classifier, runs locally (downloads ~400 MB once); prompts stay on this machine |
+| `routellm-mf`, `routellm-sw_ranking` | RouteLLM's matrix-factorisation / similarity routers; need `OPENAI_API_KEY` and **send every prompt to OpenAI** for embeddings |
+
+Output: `results/<run>/replay/<router>__<weak>__<strong>/` with one file per share, the
+pair oracle, `summary.csv` and `cost_quality.png`. Prompt scores are cached in
+`results/<run>/router_scores/`. The "% oracle" column uses the oracle for the same two
+models, and the reported latency adds the router's scoring time.
+
 ## Real run on Amazon Bedrock
 
 1. **AWS credentials** in the usual boto3 chain (`AWS_PROFILE`, SSO, env vars). The AWS CLI
@@ -100,6 +125,7 @@ retries those that errored.
 | `run --setup S ... --run-name N` | Runs setups → `results/N/<setup>.jsonl`. Filters: `--task-type`, `--difficulty`, `--limit` |
 | `oracle --run-name N` | Builds `oracle.jsonl` from the single-model results in the run |
 | `report --run-name N [--baseline always-strong] [--group-by task_type\|difficulty]` | Comparison table, `summary.csv`, `cost_quality.png` |
+| `replay --run-name N --router R --weak W --strong S` | Evaluate a router offline from a baseline run (no model calls) |
 | `calibrate export\|score --run-name N --file F` | Judge calibration: export a sample for human grading, then compare |
 
 ## Report columns
@@ -157,7 +183,7 @@ Look at pass/fail agreement and the mean bias (judge − human). If agreement is
 config/models.yaml   model IDs, tiers, prices, judge model
 config/setups.yaml   what we compare
 data/seed.yaml       tasks
-src/routing_eval/    config, dataset, providers (Bedrock, Anthropic API, fake), graders, runner, oracle, report, calibrate, cli
+src/routing_eval/    config, dataset, providers (Bedrock, Anthropic API, fake), graders, runner, oracle, report, routers (replay), calibrate, cli
 scripts/             one-off probes (e.g. which models Bedrock prompt routers accept)
 tests/               offline tests (FakeProvider)
 results/<run>/       per-setup JSONL records, summary.csv, cost_quality.png
