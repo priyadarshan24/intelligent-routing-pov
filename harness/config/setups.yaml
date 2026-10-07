@@ -1,0 +1,65 @@
+# Setups = the things we compare. Each one decides which model answers a task.
+#
+# Week 1 types:
+#   single_model    — always call one model from models.yaml (Bedrock or Anthropic API,
+#                     depending on the model's provider)
+#   bedrock_router  — call a Bedrock Intelligent Prompt Router (router ARN as modelId);
+#                     the model it picked is read from the response trace
+# The oracle is not a setup you run: it is computed from single_model results
+# (`routing-eval oracle`).
+#
+# Optional on any setup:
+#   max_tokens         — default 16000
+#   additional_fields  — passed through as Converse `additionalModelRequestFields`
+#                        (e.g. effort settings for the Week 2 effort sweep; verify the
+#                        exact field shape against current Bedrock docs before using)
+
+setups:
+  always-cheap:
+    type: single_model
+    model: claude-haiku-4-5
+
+  always-mid:
+    type: single_model
+    model: claude-sonnet-5-5
+
+  always-strong:
+    type: single_model
+    model: claude-opus-5-5
+
+  # Same three baselines via the Anthropic API (needs ANTHROPIC_API_KEY).
+  # Report with: routing-eval report --run-name <run> --baseline api-strong
+  api-cheap:
+    type: single_model
+    model: api-claude-haiku-4-5
+
+  api-mid:
+    type: single_model
+    model: api-claude-sonnet-5-5
+
+  api-strong:
+    type: single_model
+    model: api-claude-opus-5-5
+
+  # Bedrock's default Anthropic router. It only routes Claude 3 Haiku <-> Claude 3.5 Sonnet
+  # (checked 2026-10-07), so compare it with those two models, not with the current ones.
+  bedrock-ipr-default:
+    type: bedrock_router
+    router_arn: arn:aws:bedrock:us-east-1:<AWS_ACCOUNT_ID>:default-prompt-router/anthropic.claude:1
+
+  ipr-default-cheap:
+    type: single_model
+    model: claude-3-haiku
+
+  ipr-default-strong:
+    type: single_model
+    model: claude-3-5-sonnet
+
+  # Offline setups for dry runs: `routing-eval run --setup fake-cheap --setup fake-strong`
+  fake-cheap:
+    type: single_model
+    model: fake-cheap
+
+  fake-strong:
+    type: single_model
+    model: fake-strong

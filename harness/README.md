@@ -1,0 +1,164 @@
+# routing-eval
+
+Evaluation harness for the Intelligent Routing PoV (see [`../PLAN.md`](../PLAN.md)).
+It runs **setups** (single models, routers) over a **dataset** of engineering tasks, grades
+every answer, records tokens, cost and latency, then compares setups against the
+**oracle**: the cheapest model that would have passed each task.
+
+## Quick start (offline, no AWS needed)
+
+```bash
+uv sync --extra plots
+uv run routing-eval validate --check-references       # dataset sane? references pass graders?
+uv run pytest -q
+uv run routing-eval run --setup fake-cheap --setup fake-strong --run-name dry-run --judge-model fake-strong
+uv run routing-eval oracle --run-name dry-run
+uv run routing-eval report --run-name dry-run --baseline fake-strong
+```
+
+## Real run on the Anthropic API
+
+### Anthropic API key
+
+The harness reads the key **only** from the `ANTHROPIC_API_KEY` environment variable. Never
+put the key in a file inside this folder or commit it.
+
+**Option A — current terminal only** (gone when you close the terminal):
+```bash
+export ANTHROPIC_API_KEY='sk-ant-...'
+```
+
+**Option B — every new terminal, stored in the macOS Keychain (recommended):**
+```bash
+# 1. Store the key in the Keychain (prompts for the key, so it isn't saved in shell history)
+security add-generic-password -a "$USER" -s anthropic-api-key -w
+# 2. Load it from the Keychain in every new shell
+echo 'export ANTHROPIC_API_KEY="$(security find-generic-password -a "$USER" -s anthropic-api-key -w 2>/dev/null)"' >> ~/.zshrc
+# 3. Apply now
+source ~/.zshrc
+```
+To rotate the key later: `security delete-generic-password -a "$USER" -s anthropic-api-key`,
+then repeat step 1.
+
+**Option C — every new terminal, plain text in `~/.zshrc`** (simpler, less safe):
+```bash
+echo "export ANTHROPIC_API_KEY='sk-ant-...'" >> ~/.zshrc && source ~/.zshrc
+```
+
+**Check it's set** (prints only the first characters):
+```bash
+echo "${ANTHROPIC_API_KEY:0:10}..."
+```
+
+### Run
+
+```bash
+uv run routing-eval run --setup api-cheap --run-name api-smoke --limit 3        # a few cents
+uv run routing-eval run --setup api-cheap --setup api-mid --setup api-strong --run-name w1-api
+uv run routing-eval oracle --run-name w1-api
+uv run routing-eval report --run-name w1-api --baseline api-strong
+uv run routing-eval report --run-name w1-api --baseline api-strong --group-by task_type
+```
+
+If the key is missing, `run` stops before making any call. The LLM judge also uses the
+Anthropic API (`judge.model` in `config/models.yaml`).
+
+Refusal fallbacks (where the API silently re-runs a declined request on another model) are
+deliberately not enabled: they would mix models within one setup and corrupt the per-model
+measurements. A refusal is recorded as `stop_reason: refusal` and fails grading.
+
+## Real run on Amazon Bedrock
+
+1. **AWS credentials** in the usual boto3 chain (`AWS_PROFILE`, SSO, env vars). The AWS CLI
+   isn't needed.
+2. **Model access** for Claude Haiku / Sonnet / Opus in your Bedrock region.
+3. **Find IDs**: `uv run routing-eval discover --region us-east-1`
+   - put inference-profile IDs into `config/models.yaml` (`model_id`, marked TODO)
+   - put a prompt-router ARN into `config/setups.yaml` (`bedrock-ipr-default.router_arn`)
+4. **Prices**: replace the placeholder prices in `config/models.yaml` with Bedrock regional
+   pricing and update `prices_checked`.
+5. Smoke test on a few tasks, then the full set:
+
+```bash
+uv run routing-eval run --setup always-cheap --run-name smoke --limit 3 --region us-east-1
+uv run routing-eval run --setup always-cheap --setup always-mid --setup always-strong \
+    --setup bedrock-ipr-default --run-name w1-baseline --region us-east-1
+uv run routing-eval oracle --run-name w1-baseline
+uv run routing-eval report --run-name w1-baseline
+uv run routing-eval report --run-name w1-baseline --group-by task_type
+```
+
+Runs are **resumable**: re-running the same command skips tasks that already succeeded and
+retries those that errored.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `validate [--check-references]` | Schema check; optionally runs objective graders on each reference answer |
+| `discover --region R` | Lists Bedrock inference profiles and prompt routers |
+| `run --setup S ... --run-name N` | Runs setups → `results/N/<setup>.jsonl`. Filters: `--task-type`, `--difficulty`, `--limit` |
+| `oracle --run-name N` | Builds `oracle.jsonl` from the single-model results in the run |
+| `report --run-name N [--baseline always-strong] [--group-by task_type\|difficulty]` | Comparison table, `summary.csv`, `cost_quality.png` |
+| `calibrate export\|score --run-name N --file F` | Judge calibration: export a sample for human grading, then compare |
+
+## Report columns
+
+| Column | Meaning |
+|---|---|
+| Pass / Score | Pass rate; mean normalised score (0–1) |
+| Cost, $/success | Total answer cost (judge cost excluded); cost per passed task |
+| →cheap | Share of tasks answered by a `tier: cheap` model |
+| Bad misroutes | Hard tasks answered by a cheap model that failed |
+| p50 / p95 ms | Wall-clock latency measured by the harness (includes router overhead) |
+| Saved | Cost saved vs the baseline setup |
+| % oracle | Share of the oracle's savings this setup achieved; blank if its pass rate is more than 2 points below the baseline's |
+| Δ pass (pts) | Pass-rate change vs the baseline |
+
+Only tasks that every compared setup completed without error are counted.
+
+## Dataset
+
+`data/seed.yaml` has 24 synthetic tasks: 8 task types × easy / medium / hard. Graders:
+
+| Grader | Used for | How it decides |
+|---|---|---|
+| `python_tests` | code generation | answer code + hidden asserts must run with exit code 0 |
+| `test_quality` | unit-test generation | model's tests must pass on the real code and fail on each mutant |
+| `sql_result` | SQL | query result must equal the reference query's result (SQLite) |
+| `contains` | simple extraction | each group of phrases must have at least one match |
+| `llm_judge` | reviews, stories, summaries, explanations | judge model scores 1–5 against a rubric; pass ≥ 4 |
+
+To add tasks, copy an existing entry. Prefer objective graders, write a precise rubric for
+judged tasks, and run `validate --check-references`. **Sanitise internal prompts**: no
+client code, data or names. Large public sets can go in JSONL (`--data path.jsonl`).
+
+## Judge calibration
+
+```bash
+uv run routing-eval calibrate export --run-name w1-baseline --n 50 --file judge_calibration.csv
+# a human fills in human_score (1–5) using the rubric column; judge scores are hidden
+uv run routing-eval calibrate score --run-name w1-baseline --file judge_calibration.csv
+```
+
+Look at pass/fail agreement and the mean bias (judge − human). If agreement is below about
+80%, tighten the rubrics before trusting judged results.
+
+## Caveats
+
+- Model output is executed in a subprocess with a timeout. That is **not** a security sandbox.
+- Bedrock model IDs and router ARNs in `config/` are placeholders until checked with `discover`.
+- Thinking tokens are billed as output tokens and are included in cost; only text blocks are graded.
+- The judge (Opus 5.5 by default) may favour its own model family; calibrate it.
+
+## Layout
+
+```
+config/models.yaml   model IDs, tiers, prices, judge model
+config/setups.yaml   what we compare
+data/seed.yaml       tasks
+src/routing_eval/    config, dataset, providers (Bedrock, Anthropic API, fake), graders, runner, oracle, report, calibrate, cli
+scripts/             one-off probes (e.g. which models Bedrock prompt routers accept)
+tests/               offline tests (FakeProvider)
+results/<run>/       per-setup JSONL records, summary.csv, cost_quality.png
+```

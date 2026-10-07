@@ -1,0 +1,1007 @@
+# Seed dataset: 8 task types x 3 difficulties. Synthetic, written to resemble Sahaj delivery
+# work. Grow it to 300-500 tasks with sanitised internal prompts and public slices.
+#
+# Task fields:
+#   id, task_type, difficulty, prompt, grader      required
+#   system, reference, source, tags                optional
+#
+# Grader types:
+#   python_tests  {tests}                    answer code + tests must run with exit 0
+#   test_quality  {implementation, mutants}  answer tests must pass on implementation, fail on mutants
+#   sql_result    {schema, order_matters}    answer query result == reference query result
+#   contains      {must_include}             each group (list of phrases) must have one match
+#   llm_judge     {rubric}                   1-5 judge score; pass >= 4
+#
+# `routing-eval validate --check-references` runs the objective graders on each reference.
+
+shop_schema: &shop_schema |
+  CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT, country TEXT, signup_date TEXT);
+  CREATE TABLE products (id INTEGER PRIMARY KEY, name TEXT, category TEXT, unit_price REAL);
+  CREATE TABLE orders (id INTEGER PRIMARY KEY, customer_id INTEGER REFERENCES customers(id),
+                       order_date TEXT, status TEXT);
+  CREATE TABLE order_items (order_id INTEGER REFERENCES orders(id),
+                            product_id INTEGER REFERENCES products(id),
+                            quantity INTEGER, unit_price REAL);
+  INSERT INTO customers VALUES
+    (1,'Asha Rao','IN','2025-01-10'), (2,'Ben Carter','GB','2025-02-03'),
+    (3,'Chen Wei','SG','2025-02-20'), (4,'Divya Nair','IN','2025-03-15'),
+    (5,'Elena Petrova','GB','2025-04-01'), (6,'Farid Khan','IN','2025-05-12');
+  INSERT INTO products VALUES
+    (1,'Keyboard','accessories',45.0), (2,'Monitor','displays',220.0),
+    (3,'Mouse','accessories',25.0), (4,'Laptop Stand','accessories',60.0),
+    (5,'USB-C Hub','accessories',40.0), (6,'4K Monitor','displays',410.0);
+  INSERT INTO orders VALUES
+    (1,1,'2025-06-01','completed'), (2,1,'2025-06-15','completed'),
+    (3,2,'2025-06-03','completed'), (4,3,'2025-06-05','cancelled'),
+    (5,3,'2025-07-01','completed'), (6,4,'2025-07-10','completed'),
+    (7,1,'2025-08-01','completed'), (8,5,'2025-08-05','completed'),
+    (9,2,'2025-09-01','completed'), (10,4,'2025-09-20','cancelled');
+  INSERT INTO order_items VALUES
+    (1,1,1,45.0), (1,3,2,25.0), (2,2,1,220.0), (3,6,1,400.0), (3,5,1,40.0),
+    (4,2,2,220.0), (5,4,1,60.0), (5,3,1,25.0), (6,6,1,410.0), (7,5,2,40.0),
+    (7,1,1,45.0), (8,2,1,215.0), (8,3,3,25.0), (9,4,2,60.0), (10,6,1,410.0);
+
+tasks:
+
+  # ---------------------------------------------------------------- code_generation
+  - id: codegen-slugify
+    task_type: code_generation
+    difficulty: easy
+    prompt: |
+      Write a Python function `slugify(text: str) -> str` that lowercases the text, replaces
+      each run of characters that are not ASCII letters or digits with a single hyphen, and
+      strips leading and trailing hyphens. Return only the code in a ```python block.
+    grader:
+      type: python_tests
+      tests: |
+        assert slugify("Hello, World!") == "hello-world"
+        assert slugify("  Multiple   spaces  ") == "multiple-spaces"
+        assert slugify("already-slugified") == "already-slugified"
+        assert slugify("C++ & Python 3.12") == "c-python-3-12"
+        assert slugify("---") == ""
+        assert slugify("") == ""
+    reference: |
+      import re
+
+      def slugify(text: str) -> str:
+          return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
+
+  - id: codegen-merge-intervals
+    task_type: code_generation
+    difficulty: medium
+    prompt: |
+      Write a Python function `merge_intervals(intervals: list[list[int]]) -> list[list[int]]`
+      that merges overlapping intervals. Intervals that touch (e.g. [1, 2] and [2, 3]) must
+      also merge. The input may be unsorted; return the result sorted by start. Do not mutate
+      the input list. Return only the code in a ```python block.
+    grader:
+      type: python_tests
+      tests: |
+        assert merge_intervals([]) == []
+        assert merge_intervals([[1, 3], [2, 6], [8, 10], [15, 18]]) == [[1, 6], [8, 10], [15, 18]]
+        assert merge_intervals([[1, 4], [4, 5]]) == [[1, 5]]
+        assert merge_intervals([[5, 6], [1, 2]]) == [[1, 2], [5, 6]]
+        assert merge_intervals([[1, 10], [2, 3], [4, 5]]) == [[1, 10]]
+        data = [[3, 4], [1, 2], [2, 3]]
+        merge_intervals(data)
+        assert data == [[3, 4], [1, 2], [2, 3]], "input was mutated"
+    reference: |
+      def merge_intervals(intervals: list[list[int]]) -> list[list[int]]:
+          merged: list[list[int]] = []
+          for start, end in sorted(intervals):
+              if merged and start <= merged[-1][1]:
+                  merged[-1][1] = max(merged[-1][1], end)
+              else:
+                  merged.append([start, end])
+          return merged
+
+  - id: codegen-expression-evaluator
+    task_type: code_generation
+    difficulty: hard
+    prompt: |
+      Write a Python function `evaluate(expr: str) -> int` that evaluates an integer
+      arithmetic expression containing non-negative integer literals, + - * /, parentheses,
+      unary minus and unary plus, and arbitrary whitespace.
+
+      - Standard precedence; binary operators are left-associative.
+      - `/` is integer division that truncates toward zero (like C), so 7/-2 == -3.
+      - Raise ValueError for malformed input (e.g. "2+", "(1+2", "3 4", "").
+      - Raise ZeroDivisionError on division by zero.
+      - Do not use eval, exec, compile or the ast module.
+
+      Return only the code in a ```python block.
+    grader:
+      type: python_tests
+      tests: |
+        assert evaluate("2+3*4") == 14
+        assert evaluate("(2+3)*4") == 20
+        assert evaluate(" 10 - 2 - 3 ") == 5
+        assert evaluate("7/2") == 3
+        assert evaluate("7/-2") == -3
+        assert evaluate("-7/2") == -3
+        assert evaluate("-(3+2)*2") == -10
+        assert evaluate("2*-3") == -6
+        assert evaluate("--4") == 4
+        assert evaluate("100/10/5") == 2
+        assert evaluate("1-(2-(3-4))") == -2
+        for bad in ["2+", "(1+2", "3 4", "", "1+*2", ")"]:
+            try:
+                evaluate(bad)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError(f"expected ValueError for {bad!r}")
+        try:
+            evaluate("1/(2-2)")
+        except ZeroDivisionError:
+            pass
+        else:
+            raise AssertionError("expected ZeroDivisionError")
+    reference: |
+      def evaluate(expr: str) -> int:
+          tokens: list = []
+          i = 0
+          while i < len(expr):
+              ch = expr[i]
+              if ch.isspace():
+                  i += 1
+              elif ch.isdigit():
+                  j = i
+                  while j < len(expr) and expr[j].isdigit():
+                      j += 1
+                  tokens.append(int(expr[i:j]))
+                  i = j
+              elif ch in "+-*/()":
+                  tokens.append(ch)
+                  i += 1
+              else:
+                  raise ValueError(f"unexpected character {ch!r}")
+          pos = 0
+
+          def peek():
+              return tokens[pos] if pos < len(tokens) else None
+
+          def take():
+              nonlocal pos
+              if pos >= len(tokens):
+                  raise ValueError("unexpected end of input")
+              pos += 1
+              return tokens[pos - 1]
+
+          def expression() -> int:
+              value = term()
+              while peek() in ("+", "-"):
+                  value = value + term() if take() == "+" else value - term()
+              return value
+
+          def term() -> int:
+              value = factor()
+              while peek() in ("*", "/"):
+                  op = take()
+                  rhs = factor()
+                  if op == "*":
+                      value *= rhs
+                  else:
+                      if rhs == 0:
+                          raise ZeroDivisionError("division by zero")
+                      q = abs(value) // abs(rhs)
+                      value = q if (value >= 0) == (rhs > 0) else -q
+              return value
+
+          def factor() -> int:
+              tok = take()
+              if tok == "-":
+                  return -factor()
+              if tok == "+":
+                  return factor()
+              if tok == "(":
+                  value = expression()
+                  if take() != ")":
+                      raise ValueError("expected ')'")
+                  return value
+              if isinstance(tok, int):
+                  return tok
+              raise ValueError(f"unexpected token {tok!r}")
+
+          result = expression()
+          if pos != len(tokens):
+              raise ValueError("unexpected trailing input")
+          return result
+
+  # ---------------------------------------------------------------- unit_test_generation
+  - id: testgen-leap-year
+    task_type: unit_test_generation
+    difficulty: easy
+    prompt: |
+      Write tests for this function as plain `assert` statements (no test framework). The
+      function is already defined in scope: do not redefine or import it. Return only the
+      tests in a ```python block.
+
+      ```python
+      def is_leap_year(year: int) -> bool:
+          return year % 4 == 0 and (year % 100 != 0 or year % 400 == 0)
+      ```
+    grader:
+      type: test_quality
+      implementation: |
+        def is_leap_year(year: int) -> bool:
+            return year % 4 == 0 and (year % 100 != 0 or year % 400 == 0)
+      mutants:
+        - |
+          def is_leap_year(year: int) -> bool:
+              return year % 4 == 0
+        - |
+          def is_leap_year(year: int) -> bool:
+              return year % 4 == 0 and year % 100 != 0
+        - |
+          def is_leap_year(year: int) -> bool:
+              return year % 400 == 0 or year % 100 != 0
+    reference: |
+      assert is_leap_year(2024)
+      assert not is_leap_year(2023)
+      assert not is_leap_year(1900)
+      assert is_leap_year(2000)
+
+  - id: testgen-chunk
+    task_type: unit_test_generation
+    difficulty: medium
+    prompt: |
+      Write tests for this function as plain `assert` statements (no test framework). The
+      function is already defined in scope: do not redefine or import it. Cover edge cases.
+      Return only the tests in a ```python block.
+
+      ```python
+      def chunk(items: list, size: int) -> list[list]:
+          """Split items into consecutive chunks of length `size`; the last chunk may be
+          shorter. Raises ValueError if size < 1."""
+          if size < 1:
+              raise ValueError("size must be >= 1")
+          return [items[i:i + size] for i in range(0, len(items), size)]
+      ```
+    grader:
+      type: test_quality
+      implementation: |
+        def chunk(items: list, size: int) -> list[list]:
+            if size < 1:
+                raise ValueError("size must be >= 1")
+            return [items[i:i + size] for i in range(0, len(items), size)]
+      mutants:
+        - |
+          def chunk(items: list, size: int) -> list[list]:
+              if size < 1:
+                  raise ValueError("size must be >= 1")
+              return [items[i:i + size] for i in range(0, len(items) - size + 1, size)]
+        - |
+          def chunk(items: list, size: int) -> list[list]:
+              if size == 0:
+                  raise ValueError("size must be >= 1")
+              return [items[i:i + size] for i in range(0, len(items), size)]
+        - |
+          def chunk(items: list, size: int) -> list[list]:
+              if size < 1:
+                  raise ValueError("size must be >= 1")
+              return [tuple(items[i:i + size]) for i in range(0, len(items), size)]
+        - |
+          def chunk(items: list, size: int) -> list[list]:
+              if size < 1:
+                  raise ValueError("size must be >= 1")
+              return [items[i:i + size] for i in range(0, max(len(items), 1), size)]
+    reference: |
+      assert chunk([1, 2, 3, 4, 5], 2) == [[1, 2], [3, 4], [5]]
+      assert chunk([1, 2, 3, 4], 2) == [[1, 2], [3, 4]]
+      assert chunk([], 3) == []
+      assert chunk([1, 2], 5) == [[1, 2]]
+      for bad in (0, -1):
+          try:
+              chunk([1], bad)
+          except ValueError:
+              pass
+          else:
+              raise AssertionError(f"expected ValueError for size={bad}")
+
+  - id: testgen-semver-compare
+    task_type: unit_test_generation
+    difficulty: hard
+    prompt: |
+      Write tests for this function as plain `assert` statements (no test framework). The
+      function is already defined in scope: do not redefine or import it. Aim to catch subtle
+      bugs against the Semantic Versioning 2.0.0 precedence rules. Return only the tests in a
+      ```python block.
+
+      ```python
+      def compare_versions(a: str, b: str) -> int:
+          """Compare two semantic versions (MAJOR.MINOR.PATCH with optional -prerelease, per
+          SemVer 2.0.0; build metadata after '+' is ignored). Returns -1, 0 or 1."""
+          ...
+      ```
+    grader:
+      type: test_quality
+      implementation: |
+        def compare_versions(a: str, b: str) -> int:
+            def parse(v):
+                v = v.split("+", 1)[0]
+                core, _, pre = v.partition("-")
+                major, minor, patch = (int(x) for x in core.split("."))
+                return (major, minor, patch), (pre.split(".") if pre else [])
+
+            def cmp(x, y):
+                return (x > y) - (x < y)
+
+            (core_a, pre_a), (core_b, pre_b) = parse(a), parse(b)
+            if core_a != core_b:
+                return cmp(core_a, core_b)
+            if not pre_a or not pre_b:
+                return cmp(not pre_a, not pre_b)
+            for x, y in zip(pre_a, pre_b):
+                if x == y:
+                    continue
+                x_num, y_num = x.isdigit(), y.isdigit()
+                if x_num and y_num:
+                    return cmp(int(x), int(y))
+                if x_num != y_num:
+                    return -1 if x_num else 1
+                return cmp(x, y)
+            return cmp(len(pre_a), len(pre_b))
+      mutants:
+        # core compared as strings
+        - |
+          def compare_versions(a: str, b: str) -> int:
+              def parse(v):
+                  v = v.split("+", 1)[0]
+                  core, _, pre = v.partition("-")
+                  major, minor, patch = core.split(".")
+                  return (major, minor, patch), (pre.split(".") if pre else [])
+
+              def cmp(x, y):
+                  return (x > y) - (x < y)
+
+              (core_a, pre_a), (core_b, pre_b) = parse(a), parse(b)
+              if core_a != core_b:
+                  return cmp(core_a, core_b)
+              if not pre_a or not pre_b:
+                  return cmp(not pre_a, not pre_b)
+              for x, y in zip(pre_a, pre_b):
+                  if x == y:
+                      continue
+                  x_num, y_num = x.isdigit(), y.isdigit()
+                  if x_num and y_num:
+                      return cmp(int(x), int(y))
+                  if x_num != y_num:
+                      return -1 if x_num else 1
+                  return cmp(x, y)
+              return cmp(len(pre_a), len(pre_b))
+        # prerelease ranked above release
+        - |
+          def compare_versions(a: str, b: str) -> int:
+              def parse(v):
+                  v = v.split("+", 1)[0]
+                  core, _, pre = v.partition("-")
+                  major, minor, patch = (int(x) for x in core.split("."))
+                  return (major, minor, patch), (pre.split(".") if pre else [])
+
+              def cmp(x, y):
+                  return (x > y) - (x < y)
+
+              (core_a, pre_a), (core_b, pre_b) = parse(a), parse(b)
+              if core_a != core_b:
+                  return cmp(core_a, core_b)
+              if not pre_a or not pre_b:
+                  return cmp(not pre_b, not pre_a)
+              for x, y in zip(pre_a, pre_b):
+                  if x == y:
+                      continue
+                  x_num, y_num = x.isdigit(), y.isdigit()
+                  if x_num and y_num:
+                      return cmp(int(x), int(y))
+                  if x_num != y_num:
+                      return -1 if x_num else 1
+                  return cmp(x, y)
+              return cmp(len(pre_a), len(pre_b))
+        # numeric prerelease identifiers compared as strings
+        - |
+          def compare_versions(a: str, b: str) -> int:
+              def parse(v):
+                  v = v.split("+", 1)[0]
+                  core, _, pre = v.partition("-")
+                  major, minor, patch = (int(x) for x in core.split("."))
+                  return (major, minor, patch), (pre.split(".") if pre else [])
+
+              def cmp(x, y):
+                  return (x > y) - (x < y)
+
+              (core_a, pre_a), (core_b, pre_b) = parse(a), parse(b)
+              if core_a != core_b:
+                  return cmp(core_a, core_b)
+              if not pre_a or not pre_b:
+                  return cmp(not pre_a, not pre_b)
+              for x, y in zip(pre_a, pre_b):
+                  if x == y:
+                      continue
+                  x_num, y_num = x.isdigit(), y.isdigit()
+                  if x_num != y_num:
+                      return -1 if x_num else 1
+                  return cmp(x, y)
+              return cmp(len(pre_a), len(pre_b))
+        # build metadata not ignored
+        - |
+          def compare_versions(a: str, b: str) -> int:
+              def parse(v):
+                  core, _, pre = v.partition("-")
+                  major, minor, patch = (int(x) for x in core.split("."))
+                  return (major, minor, patch), (pre.split(".") if pre else [])
+
+              def cmp(x, y):
+                  return (x > y) - (x < y)
+
+              (core_a, pre_a), (core_b, pre_b) = parse(a), parse(b)
+              if core_a != core_b:
+                  return cmp(core_a, core_b)
+              if not pre_a or not pre_b:
+                  return cmp(not pre_a, not pre_b)
+              for x, y in zip(pre_a, pre_b):
+                  if x == y:
+                      continue
+                  x_num, y_num = x.isdigit(), y.isdigit()
+                  if x_num and y_num:
+                      return cmp(int(x), int(y))
+                  if x_num != y_num:
+                      return -1 if x_num else 1
+                  return cmp(x, y)
+              return cmp(len(pre_a), len(pre_b))
+        # shorter prerelease not ranked lower when it is a prefix
+        - |
+          def compare_versions(a: str, b: str) -> int:
+              def parse(v):
+                  v = v.split("+", 1)[0]
+                  core, _, pre = v.partition("-")
+                  major, minor, patch = (int(x) for x in core.split("."))
+                  return (major, minor, patch), (pre.split(".") if pre else [])
+
+              def cmp(x, y):
+                  return (x > y) - (x < y)
+
+              (core_a, pre_a), (core_b, pre_b) = parse(a), parse(b)
+              if core_a != core_b:
+                  return cmp(core_a, core_b)
+              if not pre_a or not pre_b:
+                  return cmp(not pre_a, not pre_b)
+              for x, y in zip(pre_a, pre_b):
+                  if x == y:
+                      continue
+                  x_num, y_num = x.isdigit(), y.isdigit()
+                  if x_num and y_num:
+                      return cmp(int(x), int(y))
+                  if x_num != y_num:
+                      return -1 if x_num else 1
+                  return cmp(x, y)
+              return 0
+    reference: |
+      assert compare_versions("1.0.0", "1.0.0") == 0
+      assert compare_versions("1.10.0", "1.9.0") == 1
+      assert compare_versions("2.0.0", "10.0.0") == -1
+      assert compare_versions("1.0.0-alpha", "1.0.0") == -1
+      assert compare_versions("1.0.0", "1.0.0-rc.1") == 1
+      assert compare_versions("1.0.0-alpha.10", "1.0.0-alpha.9") == 1
+      assert compare_versions("1.0.0-alpha", "1.0.0-alpha.1") == -1
+      assert compare_versions("1.0.0-1", "1.0.0-alpha") == -1
+      assert compare_versions("1.0.0-beta", "1.0.0-alpha") == 1
+      assert compare_versions("1.0.0+build.5", "1.0.0") == 0
+
+  # ---------------------------------------------------------------- code_review
+  - id: review-sql-injection
+    task_type: code_review
+    difficulty: easy
+    prompt: |
+      Review this Python function for bugs and security issues. List each issue with a
+      suggested fix.
+
+      ```python
+      import sqlite3
+
+      def get_user(username):
+          conn = sqlite3.connect("app.db")
+          cursor = conn.cursor()
+          cursor.execute("SELECT * FROM users WHERE username = '" + username + "'")
+          return cursor.fetchone()
+      ```
+    grader:
+      type: llm_judge
+      rubric: |
+        Must identify SQL injection from string concatenation and recommend a parameterised
+        query (e.g. `?` placeholder). Should note the connection is never closed (use a
+        context manager or close it). Nice to have: SELECT * may over-fetch sensitive columns
+        such as password hashes; hard-coded database path. Penalise invented issues.
+
+  - id: review-pagination
+    task_type: code_review
+    difficulty: medium
+    prompt: |
+      Review this function. It backs a REST endpoint where `page` is 1-based (the first page
+      is page=1). List each bug or risk with a suggested fix.
+
+      ```python
+      from datetime import datetime
+
+      def paginate(items, page, page_size=20, seen=[]):
+          start = page * page_size
+          end = start + page_size - 1
+          result = items[start:end]
+          seen.extend(result)
+          return {"page": page, "items": result, "generated_at": datetime.now()}
+      ```
+    grader:
+      type: llm_judge
+      rubric: |
+        Must find all three: (1) mutable default argument `seen` is shared across calls and
+        grows forever; (2) `end = start + page_size - 1` with an exclusive slice returns only
+        19 items; (3) with 1-based pages, `start = page * page_size` skips the first page
+        (should be (page - 1) * page_size). Should mention at least one of: naive datetime
+        without timezone / not JSON-serialisable, no validation of page < 1 or page_size <= 0.
+        Penalise invented issues.
+
+  - id: review-async-transfer
+    task_type: code_review
+    difficulty: hard
+    prompt: |
+      Review this async service code that moves money between accounts through a payments
+      API. It runs in a web server handling many concurrent requests. List each bug or risk
+      in order of severity, with a suggested fix.
+
+      ```python
+      import asyncio
+      import random
+
+      import httpx
+
+      _balance_cache: dict[str, int] = {}
+
+      async def transfer(client: httpx.AsyncClient, src: str, dst: str, amount: int) -> None:
+          if _balance_cache.get(src, 0) < amount:
+              _balance_cache[src] = (await client.get(f"/accounts/{src}")).json()["balance"]
+          if _balance_cache[src] < amount:
+              raise ValueError("insufficient funds")
+          for attempt in range(3):
+              try:
+                  await client.post("/transfers",
+                                    json={"from": src, "to": dst, "amount": amount},
+                                    timeout=2)
+                  break
+              except httpx.HTTPError:
+                  await asyncio.sleep(random.random())
+          _balance_cache[src] -= amount
+          _balance_cache[dst] = _balance_cache.get(dst, 0) + amount
+      ```
+    grader:
+      type: llm_judge
+      rubric: |
+        Key issues:
+        (a) retrying a non-idempotent POST after a timeout can execute the transfer twice;
+            needs an idempotency key;
+        (b) if all 3 attempts fail the loop ends silently and the cache is still debited;
+            must raise (e.g. for/else);
+        (c) HTTP error statuses (4xx/5xx) are treated as success because the response status
+            is never checked (no raise_for_status);
+        (d) check-then-act race across awaits on shared module-level state lets concurrent
+            transfers overdraw;
+        (e) the local cache is used as the source of truth for funds and can be stale; the
+            balance check belongs server-side;
+        (f) amount is not validated (zero or negative amounts);
+        (g) dst cache is set to `amount` when dst was not cached, which is wrong.
+        Score 5: (a), (b), (c) plus at least two others. Score 4: at least four issues
+        including (a) or (c). Penalise invented issues.
+
+  # ---------------------------------------------------------------- sql_generation
+  - id: sql-customers-in-india
+    task_type: sql_generation
+    difficulty: easy
+    prompt: |
+      SQLite schema:
+      ```sql
+      CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT, country TEXT, signup_date TEXT);
+      CREATE TABLE products (id INTEGER PRIMARY KEY, name TEXT, category TEXT, unit_price REAL);
+      CREATE TABLE orders (id INTEGER PRIMARY KEY, customer_id INTEGER REFERENCES customers(id),
+                           order_date TEXT, status TEXT);  -- status: 'completed' | 'cancelled'
+      CREATE TABLE order_items (order_id INTEGER, product_id INTEGER, quantity INTEGER,
+                                unit_price REAL);  -- unit_price = price charged on that order
+      ```
+      Write one SQLite query that lists the names of customers from India (country = 'IN'),
+      sorted alphabetically. Return only the query in a ```sql block.
+    grader:
+      type: sql_result
+      schema: *shop_schema
+      order_matters: true
+    reference: SELECT name FROM customers WHERE country = 'IN' ORDER BY name;
+
+  - id: sql-top-products-revenue
+    task_type: sql_generation
+    difficulty: medium
+    prompt: |
+      SQLite schema:
+      ```sql
+      CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT, country TEXT, signup_date TEXT);
+      CREATE TABLE products (id INTEGER PRIMARY KEY, name TEXT, category TEXT, unit_price REAL);
+      CREATE TABLE orders (id INTEGER PRIMARY KEY, customer_id INTEGER REFERENCES customers(id),
+                           order_date TEXT, status TEXT);  -- status: 'completed' | 'cancelled'
+      CREATE TABLE order_items (order_id INTEGER, product_id INTEGER, quantity INTEGER,
+                                unit_price REAL);  -- unit_price = price charged on that order
+      ```
+      Write one SQLite query returning the top 3 products by revenue from completed orders
+      only. Revenue = quantity x the unit_price charged on the order item. Return two columns,
+      product name and revenue, highest revenue first, ties broken by product name.
+      Return only the query in a ```sql block.
+    grader:
+      type: sql_result
+      schema: *shop_schema
+      order_matters: true
+    reference: |
+      SELECT p.name, SUM(oi.quantity * oi.unit_price) AS revenue
+      FROM order_items oi
+      JOIN orders o ON o.id = oi.order_id
+      JOIN products p ON p.id = oi.product_id
+      WHERE o.status = 'completed'
+      GROUP BY p.id, p.name
+      ORDER BY revenue DESC, p.name
+      LIMIT 3;
+
+  - id: sql-first-second-order-gap
+    task_type: sql_generation
+    difficulty: hard
+    prompt: |
+      SQLite schema:
+      ```sql
+      CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT, country TEXT, signup_date TEXT);
+      CREATE TABLE products (id INTEGER PRIMARY KEY, name TEXT, category TEXT, unit_price REAL);
+      CREATE TABLE orders (id INTEGER PRIMARY KEY, customer_id INTEGER REFERENCES customers(id),
+                           order_date TEXT, status TEXT);  -- status: 'completed' | 'cancelled'
+      CREATE TABLE order_items (order_id INTEGER, product_id INTEGER, quantity INTEGER,
+                                unit_price REAL);  -- unit_price = price charged on that order
+      ```
+      Dates are ISO-8601 text ('YYYY-MM-DD'). Write one SQLite query that returns, for every
+      customer (including customers with no orders): customer id, customer name, the date of
+      their first completed order, and the whole number of days between their first and
+      second completed orders. Use NULL where there is no first or no second completed
+      order. Order by customer id. Return only the query in a ```sql block.
+    grader:
+      type: sql_result
+      schema: *shop_schema
+      order_matters: true
+    reference: |
+      WITH ranked AS (
+        SELECT customer_id, order_date,
+               ROW_NUMBER() OVER (PARTITION BY customer_id ORDER BY order_date) AS rn
+        FROM orders
+        WHERE status = 'completed'
+      )
+      SELECT c.id, c.name, f.order_date AS first_order,
+             CAST(julianday(s.order_date) - julianday(f.order_date) AS INTEGER) AS days_to_second
+      FROM customers c
+      LEFT JOIN ranked f ON f.customer_id = c.id AND f.rn = 1
+      LEFT JOIN ranked s ON s.customer_id = c.id AND s.rn = 2
+      ORDER BY c.id;
+
+  # ---------------------------------------------------------------- user_story
+  - id: story-password-reset
+    task_type: user_story
+    difficulty: easy
+    prompt: |
+      Turn this request into a user story with acceptance criteria:
+      "Users should be able to reset their password from the login page."
+    grader:
+      type: llm_judge
+      rubric: |
+        Story uses the "As a / I want / so that" shape (or equivalent) with a clear user and
+        benefit. Acceptance criteria are testable (Given/When/Then or a precise checklist) and
+        cover: requesting a reset link by email, link expiry, handling expired or already-used
+        links, password rules, and confirmation of success. Score 5 also requires a security
+        point such as not revealing whether an email address is registered, or rate limiting.
+
+  - id: story-low-stock-alerts
+    task_type: user_story
+    difficulty: medium
+    prompt: |
+      Here are raw notes from an operations call. Write user stories with Gherkin acceptance
+      criteria, then list open questions and assumptions.
+
+      "From the ops call: warehouse folks want to see low stock stuff on the dashboard,
+      probably red when under threshold?? Threshold differs per product I think. Also Priya
+      said they want an email but only once a day not spamming. Also maybe export to CSV.
+      Need it before peak season."
+    grader:
+      type: llm_judge
+      rubric: |
+        Splits the work into separate stories: low-stock indicator on the dashboard,
+        per-product threshold configuration, once-a-day digest email, CSV export. Gherkin
+        criteria are testable, and the email criteria enforce at most one email per day.
+        Treats hedged items ("probably", "I think", "maybe") as assumptions or questions, not
+        facts. Open questions include several of: who sets thresholds and the default value,
+        who receives the email, the digest time and timezone, CSV columns, per-warehouse vs
+        total stock. Notes the "before peak season" deadline for prioritisation.
+
+  - id: story-erasure-vs-retention
+    task_type: user_story
+    difficulty: hard
+    prompt: |
+      Four stakeholders gave these requirements for account deletion in our EU e-commerce app:
+
+      - Legal: customers must be able to delete their account and personal data; requests
+        must be completed within 30 days (GDPR Article 17).
+      - Finance: all invoices, including customer name and billing address, must be kept for
+        7 years for tax audits.
+      - Product: deleting an account must be instant, "one click", with no follow-up emails.
+      - Security: any destructive account action must require re-authentication.
+
+      Write the epic and user stories with acceptance criteria. Identify every conflict
+      between the requirements, propose a resolution for each, and flag what needs
+      confirmation from Legal.
+    grader:
+      type: llm_judge
+      rubric: |
+        Identifies and resolves all of these conflicts:
+        (1) erasure vs 7-year invoice retention: keep only what the legal obligation requires
+            (GDPR Art. 17(3) exemption), restrict access, delete or anonymise everything else;
+        (2) "one click" vs re-authentication: re-auth plus confirmation while keeping friction
+            low;
+        (3) "instant" vs processing: immediate deactivation / soft delete with a backend purge
+            completed within 30 days;
+        (4) "no follow-up emails" vs confirming completion of the request: flags this.
+        Stories have testable acceptance criteria. Flags items for Legal sign-off rather than
+        presenting legal conclusions as settled. Score 5 needs all four conflicts.
+
+  # ---------------------------------------------------------------- incident_summary
+  - id: incident-oom-export
+    task_type: incident_summary
+    difficulty: easy
+    prompt: |
+      In 3–4 sentences, say what happened, the likely root cause, and one fix.
+
+      ```
+      2025-09-14T02:10:01Z api-7f9c INFO  request handled path=/orders status=200 ms=41
+      2025-09-14T02:10:15Z api-7f9c WARN  heap usage 91% (1.82GiB/2GiB)
+      2025-09-14T02:10:22Z api-7f9c WARN  heap usage 97% (1.94GiB/2GiB)
+      2025-09-14T02:10:24Z api-7f9c ERROR java.lang.OutOfMemoryError: Java heap space
+          at com.shop.report.CsvExporter.buildAll(CsvExporter.java:88)
+      2025-09-14T02:10:24Z kubelet  WARN  container api terminated reason=OOMKilled exit=137
+      2025-09-14T02:10:31Z kubelet  INFO  container api restarted (restart count 4)
+      ```
+    grader:
+      type: contains
+      must_include:
+        - ["out of memory", "outofmemory", "oom", "heap space"]
+        - ["csvexporter", "csv export", "export"]
+    reference: |
+      The api container ran out of Java heap memory and was OOMKilled, its fourth restart.
+      The OutOfMemoryError was thrown in CsvExporter.buildAll, so the CSV export is most likely
+      building the whole dataset in memory. Fix: stream the export in pages instead of
+      building it all at once; raising the memory limit is only a stopgap.
+
+  - id: incident-pool-exhaustion
+    task_type: incident_summary
+    difficulty: medium
+    prompt: |
+      Write an incident summary from these logs: timeline, impact, root cause, contributing
+      factors and action items. Only state facts supported by the logs.
+
+      ```
+      14:02:00 deploy   INFO  orders-service v2.14.0 rolled out (3/3 pods)
+      14:03:10 orders   WARN  slow query 4210ms: SELECT * FROM orders WHERE lower(email)=$1
+      14:03:40 orders   WARN  db pool: 18/20 connections in use, wait queue 12
+      14:04:05 orders   ERROR db pool exhausted: timeout acquiring connection after 5000ms
+      14:04:06 gateway  ERROR upstream orders-service 503 (34% of requests)
+      14:04:30 checkout ERROR circuit breaker OPEN for orders-service
+      14:05:00 postgres LOG   duration: 4380 ms statement: SELECT * FROM orders WHERE lower(email)=...
+      14:05:12 orders   WARN  db pool: 20/20 connections in use, wait queue 57
+      14:09:45 deploy   INFO  orders-service rolled back to v2.13.2
+      14:10:30 orders   INFO  db pool: 4/20 connections in use
+      14:11:00 checkout INFO  circuit breaker CLOSED for orders-service
+      ```
+    grader:
+      type: llm_judge
+      rubric: |
+        Root cause: v2.14.0 introduced a query filtering on lower(email), which likely cannot
+        use a plain index on email, so queries took ~4 s, held connections and exhausted the
+        pool, causing 503s and the checkout circuit breaker to open. Impact: about 34% of
+        orders-service requests failed and checkout was degraded from about 14:04 to 14:11.
+        Resolution: rollback at 14:09:45, recovery by 14:11. Action items include an
+        expression index on lower(email) or normalised emails, query performance checks
+        before release, slow-query alerting, and canary or progressive rollout. Must not
+        invent facts absent from the logs (e.g. user counts, revenue).
+
+  - id: incident-clock-skew-jwt
+    task_type: incident_summary
+    difficulty: hard
+    prompt: |
+      Users report intermittent "session expired" / HTTP 401 errors right after logging in.
+      Using the logs below, find the root cause, explain the evidence, say which log lines are
+      red herrings, and propose an immediate mitigation and long-term fixes.
+
+      ```
+      09:00:01 auth-1   INFO  issued token sub=u_812 iat=1757754001 nbf=1757754001 exp=1757757601
+      09:00:01 gw-2     WARN  token rejected: nbf in future (now=1757753941) sub=u_812
+      09:00:02 gw-1     INFO  token accepted sub=u_455
+      09:00:02 billing  WARN  invoice-sync lag 340s (batch job)
+      09:00:03 gw-2     WARN  token rejected: nbf in future (now=1757753943) sub=u_455
+      09:00:04 auth-1   INFO  issued token sub=u_102 iat=1757754004 nbf=1757754004 exp=1757757604
+      09:00:04 gw-1     INFO  token accepted sub=u_102
+      09:00:05 gw-2     WARN  token rejected: nbf in future (now=1757753945) sub=u_102
+      09:00:05 gw-2     WARN  ntpd: no servers reachable, last sync 6d ago
+      09:00:06 billing  ERROR SMTP connection refused (mail relay maintenance 09:00-09:30)
+      09:00:07 cdn      INFO  cache hit ratio 0.93
+      09:00:08 gw-1     INFO  token accepted sub=u_812
+      ```
+    grader:
+      type: llm_judge
+      rubric: |
+        Root cause: gateway gw-2's clock is about 60 seconds behind (ntpd cannot reach
+        servers, last sync 6 days ago), so freshly issued tokens have an nbf in gw-2's future
+        and are rejected. Evidence: the same tokens are accepted by gw-1 (u_812, u_102); the
+        problem is intermittent because requests are load-balanced across gateways. Red
+        herrings: billing invoice-sync lag, SMTP maintenance, CDN line. Mitigation: take gw-2
+        out of the load balancer and/or fix its time sync. Long term: clock-sync monitoring
+        and alerting, and a small clock-skew leeway in JWT nbf/exp validation. Score 5 needs
+        the ~60 s skew computed from the timestamps and both the NTP fix and the leeway.
+        Penalise blaming billing, SMTP or CDN.
+
+  # ---------------------------------------------------------------- rag_qa
+  - id: rag-expense-deadline
+    task_type: rag_qa
+    difficulty: easy
+    prompt: |
+      Answer the question using only the context.
+
+      Context:
+      [Doc 1: Expense Policy v3, effective 2025-04-01]
+      Employees must submit expense claims within 30 days of the expense date. Claims above
+      INR 25,000 need approval from a practice lead. Receipts are mandatory for all claims
+      above INR 500.
+      [Doc 2: Travel Policy v2, effective 2024-11-01]
+      Economy class is the default for flights under 6 hours. Business class may be approved
+      by a director for flights of 6 hours or more.
+
+      Question: Within how many days must an expense claim be submitted?
+    grader:
+      type: contains
+      must_include:
+        - ["30 days", "30-day", "thirty days", "30 calendar days"]
+    reference: Within 30 days of the expense date (Expense Policy v3).
+
+  - id: rag-business-class-claim
+    task_type: rag_qa
+    difficulty: medium
+    prompt: |
+      Answer the question using only the context, citing the documents you rely on.
+
+      Context:
+      [Doc 1: Expense Policy v3, effective 2025-04-01]
+      Employees must submit expense claims within 30 days of the expense date. Claims above
+      INR 25,000 need approval from a practice lead. Receipts are mandatory for all claims
+      above INR 500.
+      [Doc 2: Travel Policy v2, effective 2024-11-01]
+      Economy class is the default for flights under 6 hours. Business class may be approved
+      by a director for flights of 6 hours or more.
+
+      Question: An employee took a 7-hour flight in business class that cost INR 60,000 and
+      wants to claim it. What approvals do they need, is a receipt required, and is there a
+      deadline?
+    grader:
+      type: llm_judge
+      rubric: |
+        Needs director approval for business class (flight is 6 hours or more, Doc 2);
+        practice lead approval because the claim is above INR 25,000 (Doc 1); a receipt is
+        required (above INR 500); must be claimed within 30 days of the expense date. Cites
+        the right document for each point. Score 5 requires all four points; no invented
+        rules.
+    reference: |
+      Director approval for business class (7 h >= 6 h, Travel Policy v2); practice lead
+      approval because INR 60,000 > INR 25,000 (Expense Policy v3); receipt required
+      (> INR 500); submit within 30 days of the expense date.
+
+  - id: rag-superseded-policy
+    task_type: rag_qa
+    difficulty: hard
+    prompt: |
+      Answer the question using only the context. If the context does not contain the answer
+      to part of the question, say so.
+
+      Context:
+      [Doc A: Remote Work Policy v1, effective 2023-01-01]
+      Employees may work remotely up to 2 days per week. Home-office equipment allowance is
+      INR 10,000, one-time.
+      [Doc B: Remote Work Policy v2, effective 2025-07-01, supersedes v1]
+      Employees may work remotely up to 3 days per week with manager approval. Home-office
+      equipment allowance is INR 15,000, renewable every 3 years.
+      [Doc C: Team wiki page, last edited 2025-09-02]
+      "Reminder: remote days are capped at 2/week and the allowance is 10k — see the policy."
+
+      Question: As of October 2025, how many remote days per week are allowed, what is the
+      home-office equipment allowance, and is internet reimbursed?
+    grader:
+      type: llm_judge
+      rubric: |
+        (1) Up to 3 remote days per week with manager approval; (2) INR 15,000, renewable
+        every 3 years; (3) relies on v2 because it is in effect and supersedes v1, and notes
+        the wiki page is outdated or conflicts with the policy; (4) says internet
+        reimbursement is not covered by the context, without inventing an answer. Score 5
+        requires all four; answering (4) with an invented policy is at most 2.
+    reference: |
+      Up to 3 days per week with manager approval, and an INR 15,000 equipment allowance
+      renewable every 3 years (Remote Work Policy v2, effective 2025-07-01, supersedes v1).
+      The wiki page repeats the old v1 numbers and is out of date. The context says nothing
+      about internet reimbursement.
+
+  # ---------------------------------------------------------------- code_explanation
+  - id: explain-word-count
+    task_type: code_explanation
+    difficulty: easy
+    prompt: |
+      Explain what this code does to a junior developer, and mention one limitation.
+
+      ```python
+      counts = {}
+      for word in text.lower().split():
+          counts[word] = counts.get(word, 0) + 1
+      top = sorted(counts.items(), key=lambda kv: kv[1], reverse=True)[:5]
+      ```
+    grader:
+      type: llm_judge
+      rubric: |
+        Correctly explains: counts word frequencies case-insensitively by splitting on
+        whitespace, then takes the 5 most frequent (word, count) pairs. Names a real
+        limitation, e.g. punctuation stays attached to words ("end." vs "end"), tie order
+        depends on insertion order, or collections.Counter.most_common is simpler. Clear and
+        accurate for a junior audience; no incorrect claims.
+
+  - id: explain-password-regex
+    task_type: code_explanation
+    difficulty: medium
+    prompt: |
+      Explain what this regular expression validates, walk through each part, give two
+      strings that match and two that do not (with reasons), and note any gaps if it is used
+      as a password policy.
+
+      ```
+      ^(?=.*[A-Z])(?=.*\d)(?!.*\s).{8,64}$
+      ```
+    grader:
+      type: llm_judge
+      rubric: |
+        Correct breakdown: anchors; lookahead for at least one ASCII uppercase letter;
+        lookahead for at least one digit; negative lookahead forbidding whitespace; length 8
+        to 64 characters. All four examples must actually match or fail as claimed; any wrong
+        example caps the score at 3. Gaps include no lowercase or special-character
+        requirement, [A-Z] ignores non-ASCII uppercase, and composition rules matter less
+        than length and breached-password checks (NIST guidance).
+
+  - id: explain-double-checked-locking
+    task_type: code_explanation
+    difficulty: hard
+    prompt: |
+      Explain what this Java code is trying to do, whether it is correct under the Java
+      Memory Model, and how to fix it if not.
+
+      ```java
+      public class ConfigHolder {
+          private static Config instance;
+
+          public static Config get() {
+              if (instance == null) {
+                  synchronized (ConfigHolder.class) {
+                      if (instance == null) {
+                          instance = new Config(loadFromDisk());
+                      }
+                  }
+              }
+              return instance;
+          }
+      }
+      ```
+    grader:
+      type: llm_judge
+      rubric: |
+        Identifies lazy initialisation with double-checked locking. Explains it is broken
+        without `volatile`: the unsynchronised first read has no happens-before relationship
+        with the write, so another thread can see a non-null reference to a partially
+        constructed Config (writes can be reordered or seen out of order). Fixes: declare the
+        field `volatile` (Java 5+), or use the initialisation-on-demand holder idiom, or
+        eager initialisation or an enum. Bonus: notes that an immutable Config with only
+        final fields is safe through final-field semantics. Penalise claiming the second null
+        check alone makes it safe.

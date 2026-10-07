@@ -1,0 +1,83 @@
+# Findings — Intelligent Routing PoV
+
+Evidence log, newest first. Each entry says where the numbers came from so they can be
+reproduced. Treat early entries as directional: the dataset is still small.
+
+---
+
+## 2026-10-07 — First baseline on the Anthropic API (run `w1-api`)
+
+**Setup:** 24 seed tasks (8 task types × easy/medium/hard), each answered once by Claude
+Haiku 4.5, Sonnet 5.5 and Opus 5.5 via the Anthropic API (default effort per model).
+Anthropic first-party list prices. Judge: Opus 5.5 (not yet calibrated).
+Reproduce: `cd harness && uv run routing-eval report --run-name w1-api --baseline api-strong`
+
+**Run health:** 72/72 calls succeeded, no truncated answers (all `end_turn`).
+Answer cost $1.45 total; judge cost $0.68.
+
+### Headline
+
+| Setup | Pass | Cost (24 tasks) | vs always-Opus |
+|---|---|---|---|
+| Haiku 4.5 only | 62% | $0.084 | 91% cheaper, −33 pts quality |
+| Sonnet 5.5 only | 88% | $0.464 | 49% cheaper, −8 pts |
+| Opus 5.5 only | 96% | $0.906 | baseline |
+| **Oracle (perfect routing)** | **100%** | **$0.296** | **67% cheaper, +4 pts** |
+
+The oracle sends 62% of tasks (15/24) to Haiku, 38% to Sonnet, none to Opus.
+
+### Observations
+
+1. **Haiku's weak spot is open-ended writing, not code.** Haiku pass counts by task type:
+   test generation 3/3, RAG Q&A 3/3, code generation 2/3, SQL 2/3, incident summary 2/3,
+   code explanation 2/3, code review 1/3, user stories 0/3. Suggests routing by task type.
+2. **Human difficulty labels don't predict model difficulty.** Haiku passed 62% of "hard"
+   tasks but only 50% of "medium". Routing on apparent complexity would misroute.
+3. **Stronger models sometimes fail by overreaching.** On `testgen-semver-compare`, Sonnet
+   and Opus wrote larger test suites that each contained one wrong expectation (e.g. Opus
+   expected `"1.0.0-a-b" < "1.0.0-a.b"`; SemVer says the opposite); Haiku's simpler suite was
+   correct. On `testgen-leap-year`, Sonnet asserted 10000 is not a leap year (it is).
+4. **Cost is driven by output length.** Sonnet/Opus write 3–5× more tokens than Haiku.
+   Slowest answer: Sonnet on `story-erasure-vs-retention`, 172 s / 10,209 output tokens.
+   Sonnet (default effort high) sometimes out-wrote Opus 5.5 (default effort medium).
+5. **Bad misroutes:** Haiku failed 3 of 8 hard tasks (`sql-first-second-order-gap`,
+   `review-async-transfer`, `story-erasure-vs-retention`).
+
+### Grader checks
+
+- The strong-model test-generation failures were inspected: the failing asserts are genuinely
+  wrong, so failing them is correct.
+- The judge caught real errors: a wrong worked example in Sonnet's `explain-word-count`, and
+  Haiku's SQL-injection fix using `with sqlite3.connect(...)`, which does not close the
+  connection in Python.
+
+### Caveats
+
+- 24 tasks, single sample each: one task moves a pass rate ~4 points.
+- 13/24 tasks are judge-graded and the judge is not yet calibrated against humans.
+- "Always-strong" ran Opus 5.5 at its default medium effort.
+- Judge cost is ~47% of answer cost; needs sampling or a cheaper judge at 500 tasks.
+
+---
+
+## 2026-10-07 — Bedrock Intelligent Prompt Routing cannot route current Claude models
+
+- **Default Anthropic router** (`default-prompt-router/anthropic.claude:1`) routes only
+  Claude 3 Haiku ↔ Claude 3.5 Sonnet. Every request failed: "This model version has reached
+  the end of its life" (smoke run: 3/3 errors).
+- **Custom routers** with Haiku 4.5 + Sonnet 5.5, or Haiku 4.5 + Sonnet 4.5, were rejected:
+  "Prompt routing is not supported for the specified model identifier" (both foundation-model
+  and inference-profile ARNs tried).
+- **Control:** the identical request with Nova Lite + Nova Pro was accepted (router created,
+  then deleted), so the rejection is about the models, not the request.
+- AWS docs list only Claude 3 Haiku, 3.5 Haiku, 3.5 Sonnet and 3.5 Sonnet v2 as supported.
+- Evidence script: `harness/scripts/probe_prompt_router.py` (rerun to check for changes).
+
+**Implication:** for current Claude workloads, Bedrock IPR is not usable today; managed
+routing lags model releases. Routing must come from third-party or DIY routers.
+
+## 2026-10-07 — Bedrock access blocked by billing
+
+Claude calls on Bedrock fail with `AccessDeniedException: INVALID_PAYMENT_INSTRUMENT` (AWS
+Marketplace subscription can't complete; account <AWS_ACCOUNT_ID>, us-east-1). Baselines moved to
+the Anthropic API until the account's payment method is fixed.
