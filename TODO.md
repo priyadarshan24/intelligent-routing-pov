@@ -32,7 +32,9 @@ plan in [PLAN.md](PLAN.md).
     Arch-Router (check licence)
   - Tier 2: Azure Foundry Model Router, OpenRouter Auto, RouteLLM pretrained
   - [x] RouteLLM BERT (local) via `replay`: worse than random on our tasks (FINDINGS.md)
-  - [ ] RouteLLM MF router (needs OPENAI_API_KEY; prompts go to OpenAI): decide if worth it
+  - [x] RouteLLM MF router (prompts go to OpenAI): no better than BERT, AUC 0.40 (FINDINGS.md)
+  - [ ] RouteLLM SW-ranking: skipped, fails to load with current `datasets`
+  - [ ] Arch-Router 1.5B (local, ~3 GB download; check Katanemo licence before client use)
   - [ ] Re-run RouteLLM replays on the larger dataset, and for Haiku vs Sonnet
   - Non-router alternatives: effort sweep, Anthropic advisor tool, prompt caching
 - [ ] Optional: IPR routing quality on a supported family (Nova Lite ↔ Nova Pro)

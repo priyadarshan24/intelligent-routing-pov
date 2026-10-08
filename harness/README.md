@@ -5,6 +5,8 @@ It runs **setups** (single models, routers) over a **dataset** of engineering ta
 every answer, records tokens, cost and latency, then compares setups against the
 **oracle**: the cheapest model that would have passed each task.
 
+To re-run everything from baseline to router comparison, follow [`../RUNBOOK.md`](../RUNBOOK.md).
+
 ## Quick start (offline, no AWS needed)
 
 ```bash
@@ -96,7 +98,8 @@ every threshold are saved to `summary.csv` and `cost_quality.png` in
 |---|---|
 | `random` | Reference point: any real router must beat it |
 | `routellm-bert` | RouteLLM's BERT classifier, runs locally (downloads ~400 MB once); prompts stay on this machine |
-| `routellm-mf`, `routellm-sw_ranking` | RouteLLM's matrix-factorisation / similarity routers; need `OPENAI_API_KEY` and **send every prompt to OpenAI** for embeddings |
+| `routellm-mf` | RouteLLM's matrix-factorisation router; needs `OPENAI_API_KEY` and **sends every prompt to OpenAI** for embeddings. Its scores are low (max 0.37 on our tasks), so try `--curve` rather than the 0.5 default |
+| `routellm-sw_ranking` | Fails to load with current `datasets`; not supported for now |
 
 Prompt scores are cached in `results/<run>/router_scores/`; the router's scoring time is
 added to each answer's latency.

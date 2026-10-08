@@ -1,0 +1,190 @@
+# Runbook: from baseline to router comparison
+
+Step-by-step instructions for re-running the whole experiment on a fresh machine. For what
+each command and report column means, see [`harness/README.md`](harness/README.md). For
+results so far, see [`FINDINGS.md`](FINDINGS.md).
+
+**The idea in one line:** answer every task once with each model (the paid part), then test
+routers offline by replaying those saved answers (free, or close to it).
+
+```
+Step 3  baseline run    every task × Haiku, Sonnet, Opus   → paid, about $2
+Step 4  oracle          cheapest model that passed, per task → free
+Step 5  report          cost / quality per model             → free
+Step 6  replay routers  router picks a model; reuse the saved answer → free (MF: < 1 cent)
+```
+
+---
+
+## 1. One-off setup
+
+```bash
+# Python tooling (skip if you already have uv)
+curl -LsSf https://astral.sh/uv/install.sh | sh
+
+git clone git@github.com:sahajsoft/intelligent-routing-pov.git
+cd intelligent-routing-pov/harness
+
+uv sync --extra plots --extra routellm   # Python 3.12 is picked up from .python-version
+uv run pytest -q                         # expect: 43 passed (offline, no keys needed)
+uv run routing-eval validate --check-references   # dataset sane? reference answers pass?
+```
+
+`--extra routellm` installs torch and transformers (large). Leave it out if you only need the
+baseline.
+
+## 2. API keys (environment variables only)
+
+Keys are read **only** from environment variables. Never put them in a file in this repo,
+and never paste them into chat or a ticket.
+
+| Variable | Needed for | Where it goes |
+|---|---|---|
+| `ANTHROPIC_API_KEY` | Baseline run and the LLM judge (Step 3) | Anthropic API |
+| `OPENAI_API_KEY` | Only the RouteLLM MF router (Step 6) | OpenAI embeddings: **task prompts are sent to OpenAI** |
+
+Set them in your shell profile (or a secrets manager that exports them), then open a new
+terminal:
+
+```bash
+export ANTHROPIC_API_KEY='sk-ant-...'
+export OPENAI_API_KEY='sk-proj-...'       # optional, MF router only
+```
+
+Check they're set without printing them:
+
+```bash
+echo "anthropic len=${#ANTHROPIC_API_KEY}  openai len=${#OPENAI_API_KEY}"
+```
+
+To check the OpenAI key itself is valid (a free call; `200` means OK):
+
+```bash
+curl -s -o /dev/null -w "%{http_code}\n" https://api.openai.com/v1/models -H "Authorization: Bearer $OPENAI_API_KEY"
+```
+
+Both accounts need **billing credit**. A valid key with no credit fails with
+`429 ... credit_balance_exhausted`.
+
+## 3. Baseline run (paid)
+
+Answer all 24 tasks with Haiku, Sonnet and Opus, and grade every answer.
+
+```bash
+# Smoke test first: 3 tasks, one model, a few cents
+uv run routing-eval run --setup api-cheap --run-name smoke --limit 3
+
+# Full baseline: about $1.45 for answers + about $0.70 for the judge
+uv run routing-eval run --setup api-cheap --setup api-mid --setup api-strong --run-name w1-api
+```
+
+- If a key is missing, `run` stops before making any call.
+- Runs are **resumable**: re-running the same command skips finished tasks and retries
+  errors. Use a new `--run-name` for a fresh run.
+- Output: `results/w1-api/api-cheap.jsonl`, `api-mid.jsonl` and `api-strong.jsonl`, one line
+  per task with the answer, grade, tokens, cost and latency. `results/` is git-ignored.
+
+| Setup | Model |
+|---|---|
+| `api-cheap` | Claude Haiku 4.5 |
+| `api-mid` | Claude Sonnet 5.5 |
+| `api-strong` | Claude Opus 5.5 |
+
+## 4. Oracle (free)
+
+For each task, the oracle picks the cheapest model whose answer passed. It is the "perfect
+router" that every real router is compared against.
+
+```bash
+uv run routing-eval oracle --run-name w1-api
+```
+
+## 5. Report (free)
+
+```bash
+uv run routing-eval report --run-name w1-api --baseline api-strong
+uv run routing-eval report --run-name w1-api --baseline api-strong --group-by task_type
+uv run routing-eval report --run-name w1-api --baseline api-strong --group-by difficulty
+```
+
+Writes `summary.csv` and `cost_quality.png` to `results/w1-api/`.
+
+**Sanity check.** The October 2026 run gave the numbers below. Expect similar, not identical,
+results (model answers vary between runs):
+
+| Setup | Correct | Cost |
+|---|---|---|
+| Haiku only | 62% | $0.084 |
+| Sonnet only | 88% | $0.464 |
+| Opus only | 96% | $0.906 |
+| Oracle | 100% | $0.296 |
+
+## 6. Test routers (replay)
+
+A router only **recommends** a model for each task. Replay looks up the saved answer from
+the recommended model, so **no Claude calls are made**. Each router is tested on a pair of
+models: `--weak` and `--strong`.
+
+```bash
+# Reference point: any real router must beat random
+uv run routing-eval replay --run-name w1-api --router random        --weak api-cheap --strong api-strong
+
+# RouteLLM BERT: runs locally, downloads ~400 MB once, prompts stay on this machine
+uv run routing-eval replay --run-name w1-api --router routellm-bert --weak api-cheap --strong api-strong
+
+# RouteLLM MF: needs OPENAI_API_KEY with credit; sends prompts to OpenAI (< 1 cent)
+uv run routing-eval replay --run-name w1-api --router routellm-mf   --weak api-cheap --strong api-strong
+```
+
+Repeat each command with `--strong api-mid` to test Haiku vs Sonnet.
+
+**Reading the output:**
+
+1. **Accuracy**: on how many tasks the router picked the same model as the oracle.
+2. **Mistakes**:
+   - *Wasted money*: sent to the strong model when the weak one was enough.
+   - *Wrong answers*: kept on the weak model, and it failed.
+3. **Bottom line**: % correct and cost, compared with always-weak, always-strong and the
+   oracle.
+
+Optional flags: `--threshold 0.3` (lower means more tasks go to the strong model; default
+0.5) and `--curve` (results at every threshold).
+
+Files go to `results/w1-api/replay/<router>__<weak>__<strong>/`. Router scores are cached in
+`results/w1-api/router_scores/`, so re-running a replay costs nothing. Delete the router's
+file there to score again.
+
+**Sanity check (October 2026, Haiku vs Opus):** random 46% accuracy, RouteLLM BERT 33%. RouteLLM MF sends every task to Haiku at the 0.5 default (scores max out at 0.37); use `--curve` to see other thresholds.
+
+## 7. Record the results
+
+Add a dated entry at the top of [`FINDINGS.md`](FINDINGS.md): router, model pair, accuracy,
+wasted money, wrong answers, and bottom line vs the oracle. Tick off or add items in
+[`TODO.md`](TODO.md).
+
+---
+
+## Troubleshooting
+
+| Error | Cause | Fix |
+|---|---|---|
+| `Cannot start: ... ANTHROPIC_API_KEY` | Key not set in this shell | Step 2; open a new terminal |
+| `Cannot start: RouteLLM 'mf' ... set OPENAI_API_KEY` | OpenAI key not set | Step 2 |
+| `401 Incorrect API key provided` | Key truncated when pasted, or revoked | Copy it again with the copy button; check its length (`sk-proj-` keys are about 164 characters) |
+| `429 ... credit_balance_exhausted` | OpenAI account has no credit | Add credit in OpenAI billing settings |
+| `routellm-sw_ranking`: `features can't be aligned ... large_string` | Bug between RouteLLM's downloaded Arena data and current `datasets` | Not supported for now; use `routellm-mf` |
+| Torch or transformers fail to install | Wrong Python version | Keep Python 3.12 (`.python-version`); run `uv sync` again |
+| Bedrock `INVALID_PAYMENT_INSTRUMENT` | AWS Marketplace billing on the account | Use the `api-*` setups (Anthropic API) instead |
+
+## What it costs
+
+| Step | Cost |
+|---|---|
+| 1, 4, 5, 7 | Free |
+| 3: smoke test | A few cents |
+| 3: full baseline (24 tasks × 3 models + judge) | About $2.15 |
+| 6: random, BERT | Free |
+| 6: MF | Under 1 cent (OpenAI embeddings) |
+
+Costs grow roughly in line with the number of tasks. A 300-task dataset would be about $27
+for the baseline.

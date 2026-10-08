@@ -5,6 +5,53 @@ reproduced. Treat early entries as directional: the dataset is still small.
 
 ---
 
+## 2026-10-08 — RouteLLM's best router (matrix factorisation) does no better than BERT
+
+**Setup:** RouteLLM 0.2.0 MF router (`routellm/mf_gpt4_augmented`, the best router in the
+RouteLLM paper). It embeds each prompt with OpenAI `text-embedding-3-small`, so the task
+prompts were sent to OpenAI (cost well under 1 cent). Offline replay on run `w1-api`, no new
+Claude calls. Reproduce (needs `OPENAI_API_KEY`):
+`cd harness && uv run routing-eval replay --run-name w1-api --router routellm-mf --weak api-cheap --strong api-strong`
+
+**Headline:** at the default threshold (score ≥ 0.5 → strong model) MF sends **every task to
+Haiku**, because all 24 scores fall between 0.08 and 0.37. Accuracy vs the oracle is 15/24
+(62%), but only because Haiku was the right pick on 15 tasks. It makes 0 wasted-money mistakes
+and 9 wrong answers, so it is identical to "always Haiku" (62% correct, $0.084). The same holds
+for Haiku vs Sonnet and Haiku vs Opus.
+
+**Ranking quality (does not depend on the threshold):** MF ranks prompts worse than random:
+**AUC 0.40** (BERT 0.36; 0.5 = random, 1.0 = perfect). As with BERT, the three user stories
+that Haiku failed get the **lowest** scores of all 24 tasks, while easy code tasks Haiku aced
+get the highest.
+
+| % of prompts to Opus | MF pass / cost | BERT pass / cost | Random pass / cost |
+|---|---|---|---|
+| 30% | 67% / $0.318 | 75% / $0.190 | 71% / $0.210 |
+| 50% | 75% / $0.516 | 75% / $0.297 | 75% / $0.535 |
+| 70% | 83% / $0.592 | 79% / $0.567 | 79% / $0.688 |
+| 90% | 88% / $0.686 | 88% / $0.744 | 88% / $0.824 |
+
+Pair oracle (Haiku/Opus): 100% at $0.556. No share gets MF within 2 points of Opus-only (96%).
+
+### Observations
+
+1. **The out-of-the-box threshold is unusable.** MF's scores are compressed (max 0.37), so
+   0.5 means "never escalate". RouteLLM expects the threshold to be calibrated per workload
+   (pick the share of traffic you want on the strong model), which is extra work and needs
+   labelled data anyway.
+2. **Both pretrained RouteLLM routers fail the same way.** They learned "code looks hard, prose
+   looks easy" from chat data; on engineering work it is often the reverse (user stories,
+   reviews and incident write-ups need the stronger model). This supports H2: generic routers
+   need training on your own tasks, which is LLMRouter's job.
+3. **Data handling:** MF and SW send every prompt to OpenAI for embeddings. That is a
+   client-data question even though the cost is negligible.
+4. **SW-ranking router not run:** it fails to load with current `datasets` (RouteLLM's two
+   Arena datasets store text as different string types). It is RouteLLM's older method and
+   ranked below MF in their paper, so it was skipped.
+5. Small sample (24 tasks, 9 that need a stronger model): treat as directional.
+
+---
+
 ## 2026-10-07 — RouteLLM (pretrained BERT router) does not transfer to engineering tasks
 
 **Setup:** RouteLLM 0.2.0, local BERT router (`routellm/bert_gpt4_augmented`, trained on
