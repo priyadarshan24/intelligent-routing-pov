@@ -6,8 +6,13 @@ go to the strong model, the rest to the weak one.
 
 Replay: a baseline run already holds every task answered by both models, so a router's
 result at any threshold can be rebuilt from those records with no new model calls. Scoring
-the prompts once gives the router's whole cost-quality curve. Thresholds are set by target
-share of prompts sent to the strong model, as RouteLLM's own calibration does.
+the prompts once gives the router's whole cost-quality curve.
+
+The headline check is simple: at one threshold, does the router pick the same model as the
+oracle (the cheapest model that answered correctly)? Its mistakes come in two kinds with very
+different consequences: sending a task to the strong model when the weak one was enough
+(wasted money, answer still right) and keeping a task on the weak model when it failed
+(wrong answer).
 """
 
 from __future__ import annotations
@@ -16,6 +21,7 @@ import hashlib
 import json
 import os
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
@@ -102,12 +108,23 @@ def score_tasks(tasks: list[Task], scorer: PromptScorer, cache: Path) -> dict[st
     return scores
 
 
+@dataclass
+class Replay:
+    out_dir: Path
+    ranked: list[str]                 # task ids, highest score first
+    weak: dict[str, dict]
+    strong: dict[str, dict]
+    oracle: dict[str, dict]
+    scores: dict[str, dict]
+    curve: list[str]                  # setup names, one per strong-model share
+
+
 def replay(run_dir: Path, router: str, scores: dict[str, dict], weak: str, strong: str,
-           shares: list[float] = DEFAULT_SHARES) -> tuple[Path, list[str]]:
+           shares: list[float] = DEFAULT_SHARES) -> Replay:
     """Rebuild the router's results at each strong-model share from baseline records.
 
     Writes a self-contained folder (weak, strong, pair oracle, one file per share) so the
-    standard report works on it. Returns the folder and the setup names in curve order.
+    standard report works on it.
     """
     weak_recs, strong_recs = (latest_records(run_dir / f"{s}.jsonl") for s in (weak, strong))
     usable = [tid for tid in weak_recs
@@ -119,24 +136,63 @@ def replay(run_dir: Path, router: str, scores: dict[str, dict], weak: str, stron
     out_dir.mkdir(parents=True, exist_ok=True)
     for name, recs in ((weak, weak_recs), (strong, strong_recs)):
         _write(out_dir / f"{name}.jsonl", [recs[tid] for tid in ranked])
-    build_oracle(out_dir, [weak, strong])
+    oracle = latest_records(build_oracle(out_dir, [weak, strong]))
 
-    names = []
+    result = Replay(out_dir, ranked, weak_recs, strong_recs, oracle, scores, curve=[])
     for share in shares:
         k = round(share * len(ranked))
-        to_strong = set(ranked[:k])
         threshold = scores[ranked[k - 1]]["score"] if k else None
         name = f"{router}@{round(share * 100):03d}"
-        records = []
-        for tid in ranked:
-            base = strong_recs[tid] if tid in to_strong else weak_recs[tid]
-            records.append({**base, "setup": name,
-                            "latency_ms": base["latency_ms"] + scores[tid]["score_ms"],
-                            "router_score": scores[tid]["score"],
-                            "router_threshold": threshold})
-        _write(out_dir / f"{name}.jsonl", records)
-        names.append(name)
-    return out_dir, names
+        _write(out_dir / f"{name}.jsonl", routed_records(result, set(ranked[:k]), name, threshold))
+        result.curve.append(name)
+    return result
+
+
+def routed_records(rp: Replay, to_strong: set[str], name: str,
+                   threshold: float | None) -> list[dict]:
+    """The baseline answer from whichever model the router picked, per task."""
+    records = []
+    for tid in rp.ranked:
+        base = rp.strong[tid] if tid in to_strong else rp.weak[tid]
+        records.append({**base, "setup": name,
+                        "latency_ms": base["latency_ms"] + rp.scores[tid]["score_ms"],
+                        "router_score": rp.scores[tid]["score"],
+                        "router_threshold": threshold})
+    return records
+
+
+@dataclass
+class Verdict:
+    """How a router's picks compare with the oracle's, at one threshold."""
+
+    threshold: float
+    tasks: int
+    sent_to_strong: int
+    agree: int
+    wasted: list[str]       # sent to strong, but the weak model was enough
+    wasted_usd: float
+    wrong: list[str]        # kept on weak, weak failed, strong would have been right
+    records: list[dict]     # the router's answers, for the bottom-line numbers
+
+
+def verdict(rp: Replay, name: str, threshold: float) -> Verdict:
+    """Pick per task (score >= threshold -> strong) and compare with the oracle's pick."""
+    to_strong = {tid for tid in rp.ranked if rp.scores[tid]["score"] >= threshold}
+    agree, wasted, wrong, wasted_usd = 0, [], [], 0.0
+    for tid in rp.ranked:
+        picked_strong = tid in to_strong
+        oracle_strong = rp.oracle[tid]["oracle_source"] != rp.weak[tid]["setup"]
+        if picked_strong == oracle_strong:
+            agree += 1
+        elif picked_strong:
+            wasted.append(tid)
+            wasted_usd += rp.strong[tid]["cost_usd"] - rp.weak[tid]["cost_usd"]
+        else:
+            wrong.append(tid)
+    records = routed_records(rp, to_strong, name, threshold)
+    _write(rp.out_dir / f"{name}.jsonl", records)
+    return Verdict(threshold, len(rp.ranked), len(to_strong), agree, wasted, wasted_usd,
+                   wrong, records)
 
 
 def _write(path: Path, records: list[dict]) -> None:

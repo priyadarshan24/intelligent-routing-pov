@@ -7,7 +7,7 @@ from routing_eval.config import load_catalog, load_setups
 from routing_eval.dataset import load_tasks
 from routing_eval.providers import FakeProvider, ProviderConfigError
 from routing_eval.report import build_report
-from routing_eval.routers import RandomScorer, RouteLLMScorer, replay, score_tasks
+from routing_eval.routers import RandomScorer, RouteLLMScorer, replay, score_tasks, verdict
 from routing_eval.runner import load_results, run_setup
 
 TASKS = load_tasks(DEFAULT_DATA)
@@ -30,15 +30,16 @@ def difficulty_scores():
 
 
 def test_share_zero_is_all_weak_and_hundred_is_all_strong(run_dir):
-    out, names = replay(run_dir, "r", difficulty_scores(), "fake-cheap", "fake-strong")
+    rp = replay(run_dir, "r", difficulty_scores(), "fake-cheap", "fake-strong")
+    out, names = rp.out_dir, rp.curve
     assert names[0] == "r@000" and names[-1] == "r@100"
     assert {r["model_used"] for r in load_results(out / "r@000.jsonl")} == {"fake-cheap"}
     assert {r["model_used"] for r in load_results(out / "r@100.jsonl")} == {"fake-strong"}
 
 
 def test_highest_scores_go_to_the_strong_model(run_dir):
-    out, _ = replay(run_dir, "r", difficulty_scores(), "fake-cheap", "fake-strong",
-                    shares=[16 / 24])
+    out = replay(run_dir, "r", difficulty_scores(), "fake-cheap", "fake-strong",
+                 shares=[16 / 24]).out_dir
     records = load_results(out / "r@067.jsonl")
     for r in records:
         expected = "fake-cheap" if r["difficulty"] == "easy" else "fake-strong"
@@ -47,15 +48,15 @@ def test_highest_scores_go_to_the_strong_model(run_dir):
 
 
 def test_router_latency_is_added(run_dir):
-    out, _ = replay(run_dir, "r", difficulty_scores(), "fake-cheap", "fake-strong", shares=[0])
+    out = replay(run_dir, "r", difficulty_scores(), "fake-cheap", "fake-strong", shares=[0]).out_dir
     weak = {r["task_id"]: r for r in load_results(out / "fake-cheap.jsonl")}
     for r in load_results(out / "r@000.jsonl"):
         assert r["latency_ms"] == pytest.approx(weak[r["task_id"]]["latency_ms"] + 2.0)
 
 
 def test_perfect_router_captures_all_oracle_savings(run_dir):
-    out, names = replay(run_dir, "r", difficulty_scores(), "fake-cheap", "fake-strong",
-                        shares=[16 / 24])
+    rp = replay(run_dir, "r", difficulty_scores(), "fake-cheap", "fake-strong", shares=[16 / 24])
+    out, names = rp.out_dir, rp.curve
     summaries, _ = build_report(out, ["fake-cheap", *names, "fake-strong", "oracle"],
                                 baseline="fake-strong")
     point = next(s for s in summaries if s.setup == names[0])
@@ -87,3 +88,24 @@ def test_routellm_embedding_routers_need_openai_key(monkeypatch):
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     with pytest.raises(ProviderConfigError, match="OPENAI_API_KEY"):
         RouteLLMScorer("mf")
+
+
+def test_verdict_perfect_router_agrees_with_oracle_everywhere(run_dir):
+    rp = replay(run_dir, "r", difficulty_scores(), "fake-cheap", "fake-strong")
+    v = verdict(rp, "r@t0.50", 0.5)
+    assert (v.agree, v.tasks, v.sent_to_strong) == (24, 24, 16)
+    assert v.wasted == [] and v.wrong == []
+
+
+def test_verdict_counts_both_mistake_types(run_dir):
+    scores = difficulty_scores()
+    easy = next(t.id for t in TASKS if t.difficulty == "easy")
+    hard = next(t.id for t in TASKS if t.difficulty == "hard")
+    scores[easy]["score"], scores[hard]["score"] = 0.95, 0.05  # swap two picks
+    rp = replay(run_dir, "r", scores, "fake-cheap", "fake-strong")
+    v = verdict(rp, "r@t0.50", 0.5)
+    assert v.agree == 22
+    assert v.wasted == [easy] and v.wasted_usd > 0   # weak was enough
+    assert v.wrong == [hard]                           # weak failed
+    picked = {r["task_id"]: r["model_used"] for r in v.records}
+    assert picked[easy] == "fake-strong" and picked[hard] == "fake-cheap"

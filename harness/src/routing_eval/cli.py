@@ -153,8 +153,8 @@ def cmd_report(args) -> int:
 
 
 def cmd_replay(args) -> int:
-    from .report import build_report, plot_cost_quality, to_markdown, write_csv
-    from .routers import make_scorer, replay, score_tasks
+    from .report import build_report, plot_cost_quality, summarise, to_markdown, write_csv
+    from .routers import make_scorer, replay, score_tasks, verdict
 
     run_dir = RESULTS_DIR / args.run_name
     try:
@@ -164,29 +164,45 @@ def cmd_replay(args) -> int:
         return 2
     tasks = load_tasks(Path(args.data))
     scores = score_tasks(tasks, scorer, run_dir / "router_scores" / f"{scorer.name}.jsonl")
-    shares = [s / 100 for s in args.shares] if args.shares else None
-    out_dir, names = replay(run_dir, scorer.name, scores, args.weak, args.strong,
-                            **({"shares": shares} if shares else {}))
+    rp = replay(run_dir, scorer.name, scores, args.weak, args.strong)
+    name = f"{scorer.name}@t{args.threshold:.2f}"
+    v = verdict(rp, name, args.threshold)
 
-    summaries, excluded = build_report(out_dir, [args.weak, *names, args.strong, "oracle"],
-                                       baseline=args.strong)
-    print(f"Router {scorer.name}: {args.weak} (weak) vs {args.strong} (strong), "
-          f"no new model calls. Row '@030' = 30% of prompts sent to the strong model.\n")
-    print(to_markdown(summaries))
-    held = [s for s in summaries if s.setup in names and s.oracle_savings_captured is not None
-            and s.savings_vs_baseline and s.savings_vs_baseline > 0]
-    if held:
-        best = max(held, key=lambda s: s.savings_vs_baseline)
-        print(f"\nBest point with quality held (within 2 pts of {args.strong}): {best.setup} "
-              f"saves {best.savings_vs_baseline:.0%}, captures {best.oracle_savings_captured:.0%} "
-              f"of the oracle's savings.")
-    else:
-        print(f"\nNo point saves money while keeping quality within 2 pts of {args.strong}.")
-    if excluded:
-        print(f"{excluded} task(s) excluded (errors or missing).")
-    write_csv(summaries, out_dir / "summary.csv")
-    if plot_cost_quality(summaries, out_dir / "cost_quality.png"):
-        print(f"chart -> {out_dir / 'cost_quality.png'}")
+    def model(setup: str) -> str:
+        return load_catalog()[load_setups()[setup].model].model_id
+
+    weak_s, strong_s, oracle_s, router_s = (
+        summarise(n, recs) for n, recs in (
+            (args.weak, [rp.weak[t] for t in rp.ranked]),
+            (args.strong, [rp.strong[t] for t in rp.ranked]),
+            ("oracle", [rp.oracle[t] for t in rp.ranked]),
+            (name, v.records)))
+
+    print(f"Router: {scorer.name}   weak = {model(args.weak)}, strong = {model(args.strong)}")
+    print(f"Rule: score >= {v.threshold:.2f} -> strong model ({v.sent_to_strong}/{v.tasks} tasks). "
+          f"Answers reused from run '{args.run_name}': no new model calls.\n")
+    print(f"1. Accuracy: picked the same model as the oracle on {v.agree}/{v.tasks} tasks "
+          f"({v.agree / v.tasks:.0%}).")
+    print("   (Oracle = cheapest model that answered correctly.)\n")
+    print("2. Mistakes")
+    print(f"   - Wasted money (sent to strong, weak was enough): {len(v.wasted):2d} tasks, "
+          f"+${v.wasted_usd:.3f}, answers still correct")
+    print(f"   - Wrong answers (kept on weak, weak failed):       {len(v.wrong):2d} tasks"
+          + (f": {', '.join(v.wrong)}" if v.wrong else ""))
+    print("\n3. Bottom line\n")
+    print("| | Correct | Cost |\n|---|---|---|")
+    for label, sm in ((f"Always weak ({args.weak})", weak_s), (f"**Router** ({scorer.name})", router_s),
+                      (f"Always strong ({args.strong})", strong_s), ("Oracle (perfect picks)", oracle_s)):
+        print(f"| {label} | {sm.pass_rate:.0%} | ${sm.total_cost_usd:.3f} |")
+
+    summaries, _ = build_report(rp.out_dir, [args.weak, *rp.curve, args.strong, "oracle"],
+                                baseline=args.strong)
+    write_csv(summaries, rp.out_dir / "summary.csv")
+    plot_cost_quality(summaries, rp.out_dir / "cost_quality.png")
+    print(f"\nEvery threshold (cost-quality curve): {rp.out_dir / 'summary.csv'}"
+          + ("" if args.curve else "  (add --curve to print it)"))
+    if args.curve:
+        print("\n" + to_markdown(summaries))
     return 0
 
 
@@ -252,8 +268,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--router", required=True, help="random | routellm-bert | routellm-mf")
     p.add_argument("--weak", required=True, help="weak single-model setup, e.g. api-cheap")
     p.add_argument("--strong", required=True, help="strong single-model setup, e.g. api-strong")
-    p.add_argument("--shares", type=int, nargs="+",
-                   help="%% of prompts sent to the strong model (default 0 10 ... 100)")
+    p.add_argument("--threshold", type=float, default=0.5,
+                   help="score >= threshold -> strong model (default 0.5)")
+    p.add_argument("--curve", action="store_true",
+                   help="also print results at every strong-model share (0%%..100%%)")
     p.set_defaults(func=cmd_replay)
 
     p = sub.add_parser("calibrate", help="check the LLM judge against human grades")

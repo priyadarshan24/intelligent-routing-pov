@@ -13,6 +13,11 @@ by offline replay on run `w1-api`: no new model calls; every threshold rebuilt f
 baseline answers. Reproduce:
 `cd harness && uv run routing-eval replay --run-name w1-api --router routellm-bert --weak api-cheap --strong api-strong`
 
+**Headline (score ≥ 0.5 → Opus):** RouteLLM picked the same model as the oracle on **8/24
+tasks (33%)**; random picks scored 11/24 (46%). Mistakes: 12 tasks sent to Opus when Haiku was
+enough (+$0.29, answers still right) and 4 wrong answers kept on Haiku (three of them user
+stories). Bottom line: 79% correct at $0.567, vs the oracle's 100% at $0.556.
+
 **Reference points (same two models):** Haiku only 62% pass / $0.084; Opus only 96% / $0.906;
 pair oracle 100% / $0.556 (saves 39%, sends 62% of tasks to Haiku).
 
