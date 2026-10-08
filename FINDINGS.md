@@ -42,6 +42,15 @@ pair oracle 100% / $0.556 (saves 39%, sends 62% of tasks to Haiku).
    That is not a sign of good routing.
 4. **Overhead is negligible:** median 33 ms per prompt on a laptop CPU, no external calls.
 
+5. **Haiku vs Sonnet gives the same verdict.** RouteLLM routes between two models only, so it
+   was also replayed with Sonnet 5.5 as the strong model. This pair matters most: the full
+   3-model oracle never needs Opus, so the Haiku/Sonnet oracle equals it (100% / $0.296).
+   RouteLLM-BERT: 75% correct at $0.306; random: 75% at $0.320. Accuracy vs oracle again 8/24.
+6. **RouteLLM's score ignores which models it routes between.** It scores the prompt only, so
+   its picks were identical for Haiku/Opus and Haiku/Sonnet; it can't account for Sonnet
+   already being good enough. Three-model routing needs routers built for it (LLMRouter,
+   Not Diamond, OpenRouter, Azure).
+
 **Implication:** an off-the-shelf router trained on chat preferences can be worse than random
 on engineering work. Supports training on your own task outcomes (LLMRouter, Not Diamond
 custom) or routing by task type. Caveat: 24 tasks, 9 Haiku failures; recheck on the larger
