@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import time
 from dataclasses import dataclass
@@ -29,6 +30,7 @@ import yaml
 from .config import CONFIG_DIR
 from .dataset import TASK_TYPES, Task
 from .oracle import build_oracle
+from .providers import ProviderConfigError
 from .runner import latest_records
 
 OTHER = "other"
@@ -132,12 +134,58 @@ class ArchRouterLabeller:
         return parse_route(self.reply(task.prompt), self.route_names)
 
 
+class NotDiamondPicker:
+    """Not Diamond's pre-trained router. Its label is the pick itself: one of our setups.
+
+    ``tradeoff`` is Not Diamond's own setting: None (quality first, its default), "cost",
+    "latency", or an int 0-10 (``cost_quality_tradeoff``: 0 = quality first, 10 = cheapest).
+    """
+
+    direct = True   # labels are model setups, not task types
+
+    def __init__(self, tradeoff: str | int | None = None,
+                 config_path: Path = CONFIG_DIR / "notdiamond.yaml"):
+        key = os.environ.get("NOT_DIAMOND_API_KEY") or os.environ.get("NOTDIAMOND_API_KEY")
+        if not key:
+            raise ProviderConfigError(
+                "Not Diamond needs NOT_DIAMOND_API_KEY (prompts are sent to Not Diamond)")
+        from notdiamond import NotDiamond
+
+        self._client = NotDiamond(api_key=key)
+        self.to_setup = yaml.safe_load(config_path.read_text())["models"]
+        self.tradeoff = tradeoff
+        suffix = "" if tradeoff is None else f"-{tradeoff}"
+        self.name = self.cache_name = f"notdiamond{suffix}"
+
+    def label(self, task: Task) -> str:
+        messages = ([{"role": "system", "content": task.system}] if task.system else []) + [
+            {"role": "user", "content": task.prompt}]
+        options = ({} if self.tradeoff is None
+                   else {"cost_quality_tradeoff": self.tradeoff} if isinstance(self.tradeoff, int)
+                   else {"tradeoff": self.tradeoff})
+        result = self._client.model_router.select_model(
+            messages=messages,
+            llm_providers=[{"provider": "anthropic", "model": m} for m in self.to_setup],
+            **options)
+        # The SDK returns a list of providers, best first (its docs still show ``provider``).
+        return self.to_setup[result.providers[0].model]
+
+
 def make_labeller(name: str) -> Labeller | None:
-    """A label router by name, or None if ``name`` is a score router."""
+    """A label router by name, or None if ``name`` is a score router.
+
+    Not Diamond: ``notdiamond`` (quality first), ``notdiamond-cost``, ``notdiamond-latency``,
+    or ``notdiamond-0`` .. ``notdiamond-10`` (cost/quality blend, 10 = cheapest).
+    """
     if name == "task-type":
         return TaskTypeLabeller()
     if name == "arch-router":
         return ArchRouterLabeller()
+    if name == "notdiamond":
+        return NotDiamondPicker()
+    if name.startswith("notdiamond-"):
+        tradeoff = name.removeprefix("notdiamond-")
+        return NotDiamondPicker(int(tradeoff) if tradeoff.isdigit() else tradeoff)
     return None
 
 
@@ -198,8 +246,11 @@ class LabelVerdict:
 
 
 def label_replay(run_dir: Path, router: str, tasks: list[Task], labels: dict[str, dict],
-                 models: list[str]) -> LabelVerdict:
-    """Pick a model per task from its label and compare with the oracle over ``models``."""
+                 models: list[str], direct: bool = False) -> LabelVerdict:
+    """Pick a model per task from its label and compare with the oracle over ``models``.
+
+    ``direct``: the label already is the model setup (routers that pick a model themselves).
+    """
     results = {m: latest_records(run_dir / f"{m}.jsonl") for m in models}
     # Cheapest first, by what each model actually cost on this run.
     models = sorted(models, key=lambda m: sum(r.get("cost_usd") or 0 for r in results[m].values()))
@@ -213,7 +264,8 @@ def label_replay(run_dir: Path, router: str, tasks: list[Task], labels: dict[str
         _write(out_dir / f"{m}.jsonl", [results[m][tid] for tid in task_ids])
     oracle = latest_records(build_oracle(out_dir, models))
 
-    picks = {t.id: learned_pick(labels[t.id]["route"], t.id, usable, results, models)
+    picks = {t.id: labels[t.id]["route"] if direct
+             else learned_pick(labels[t.id]["route"], t.id, usable, results, models)
              for t in usable}
     label_correct = sum(labels[t.id]["route"] == t.task_type for t in usable)
     agree, wasted, wrong, unsolved, wasted_usd, records = 0, [], [], [], 0.0, []

@@ -121,3 +121,48 @@ def test_two_model_router_still_needs_weak_and_strong(run_dir, monkeypatch, caps
     monkeypatch.setattr("routing_eval.cli.RESULTS_DIR", run_dir.parent)
     assert main(["replay", "--run-name", run_dir.name, "--router", "random"]) == 2
     assert "--weak and --strong" in capsys.readouterr().err
+
+
+def test_notdiamond_needs_a_key(monkeypatch):
+    from routing_eval.label_routers import NotDiamondPicker
+    from routing_eval.providers import ProviderConfigError
+
+    monkeypatch.delenv("NOT_DIAMOND_API_KEY", raising=False)
+    monkeypatch.delenv("NOTDIAMOND_API_KEY", raising=False)
+    with pytest.raises(ProviderConfigError, match="NOT_DIAMOND_API_KEY"):
+        NotDiamondPicker()
+
+
+def test_notdiamond_pick_maps_to_our_setup_and_sends_the_options(monkeypatch):
+    pytest.importorskip("notdiamond")
+    from types import SimpleNamespace
+
+    from routing_eval.label_routers import NotDiamondPicker, make_labeller
+
+    monkeypatch.setenv("NOT_DIAMOND_API_KEY", "test-key")
+    sent = {}
+
+    def select_model(**kwargs):
+        sent.update(kwargs)
+        return SimpleNamespace(providers=[SimpleNamespace(model="claude-sonnet-4.6")])
+
+    picker = make_labeller("notdiamond-5")
+    assert isinstance(picker, NotDiamondPicker) and picker.name == "notdiamond-5"
+    monkeypatch.setattr(picker, "_client",
+                        SimpleNamespace(model_router=SimpleNamespace(select_model=select_model)))
+    task = next(t for t in TASKS if t.system) if any(t.system for t in TASKS) else TASKS[0]
+    assert picker.label(task) == "api-mid"
+    assert sent["cost_quality_tradeoff"] == 5 and "tradeoff" not in sent
+    assert sent["messages"][-1] == {"role": "user", "content": task.prompt}
+    assert {p["model"] for p in sent["llm_providers"]} == {
+        "claude-haiku-4-5-20251001", "claude-sonnet-4.6", "claude-opus-4.7"}
+    assert make_labeller("notdiamond-cost").tradeoff == "cost"
+    assert make_labeller("notdiamond").tradeoff is None
+
+
+def test_direct_picks_are_used_as_is(run_dir):
+    labels = {t.id: {"task_id": t.id, "route": "fake-cheap", "label_ms": 1.0} for t in TASKS}
+    v = label_replay(run_dir, "picker", TASKS, labels, MODELS, direct=True)
+    easy = {t.id for t in TASKS if t.difficulty == "easy"}
+    assert set(v.picks.values()) == {"fake-cheap"}
+    assert v.agree == len(easy) and len(v.wrong) == 24 - len(easy)

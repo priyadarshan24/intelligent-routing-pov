@@ -2031,6 +2031,23 @@ wheels = [
 ]
 
 [[package]]
+name = "notdiamond"
+version = "1.7.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "anyio" },
+    { name = "distro" },
+    { name = "httpx" },
+    { name = "pydantic" },
+    { name = "sniffio" },
+    { name = "typing-extensions" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/88/e6/2d2359f0115177208a2d08b1965dd3e4418131fa07a184324d29875454db/notdiamond-1.7.0.tar.gz", hash = "sha256:e3643dfb719bc515d9860319239721cfadc1fd4bace9ca91d3dedd261429e1c6", size = 134365, upload-time = "2026-05-22T12:59:01.931Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/48/1f/d4683139ad286d9becd810211dd15ef6e439f3c5bea205fddc7e81faf9c2/notdiamond-1.7.0-py3-none-any.whl", hash = "sha256:4654878f66f48eba369b82ce09d1cfe4a5f870e3f1c8d22557b979e21654006a", size = 107967, upload-time = "2026-05-22T12:59:00.716Z" },
+]
+
+[[package]]
 name = "numpy"
 version = "2.4.6"
 source = { registry = "https://pypi.org/simple" }
@@ -3150,6 +3167,9 @@ arch = [
     { name = "torch" },
     { name = "transformers" },
 ]
+notdiamond = [
+    { name = "notdiamond" },
+]
 plots = [
     { name = "matplotlib" },
 ]
@@ -3167,12 +3187,13 @@ requires-dist = [
     { name = "anthropic", specifier = ">=1.0" },
     { name = "boto3", extras = ["crt"], specifier = ">=1.35" },
     { name = "matplotlib", marker = "extra == 'plots'", specifier = ">=3.8" },
+    { name = "notdiamond", marker = "extra == 'notdiamond'", specifier = ">=1.0" },
     { name = "pyyaml", specifier = ">=6.0" },
     { name = "routellm", marker = "extra == 'routellm'", specifier = ">=0.2.0" },
     { name = "torch", marker = "extra == 'arch'", specifier = ">=2.2" },
     { name = "transformers", marker = "extra == 'arch'", specifier = ">=4.45" },
 ]
-provides-extras = ["plots", "routellm", "arch"]
+provides-extras = ["plots", "routellm", "arch", "notdiamond"]
 
 [package.metadata.requires-dev]
 dev = [{ name = "pytest", specifier = ">=8.0" }]

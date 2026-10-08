@@ -158,7 +158,11 @@ def cmd_replay(args) -> int:
     from .routers import make_scorer, replay, score_tasks, verdict
 
     run_dir = RESULTS_DIR / args.run_name
-    labeller = make_labeller(args.router)
+    try:
+        labeller = make_labeller(args.router)
+    except ProviderConfigError as exc:
+        print(f"Cannot start: {exc}", file=sys.stderr)
+        return 2
     if labeller is not None:
         return _label_replay(args, run_dir, labeller)
     if not (args.weak and args.strong):
@@ -221,7 +225,8 @@ def _label_replay(args, run_dir: Path, labeller) -> int:
     tasks = load_tasks(Path(args.data))
     cache_name = getattr(labeller, "cache_name", labeller.name)
     labels = label_tasks(tasks, labeller, run_dir / "router_labels" / f"{cache_name}.jsonl")
-    v = label_replay(run_dir, labeller.name, tasks, labels, args.models)
+    direct = getattr(labeller, "direct", False)
+    v = label_replay(run_dir, labeller.name, tasks, labels, args.models, direct=direct)
     n = len(v.task_ids)
     catalog, setups = load_catalog(), load_setups()
 
@@ -230,13 +235,17 @@ def _label_replay(args, run_dir: Path, labeller) -> int:
 
     print(f"Router: {labeller.name}   models (cheapest first): "
           + ", ".join(f"{m} = {model(m)}" for m in v.models))
-    print("Rule: label each prompt with a task type; send it to the cheapest model that passed "
-          "all the other tasks of that type (leave-one-out). "
-          f"Answers reused from run '{args.run_name}': no new model calls.\n")
+    rule = ("the router picks the model itself" if direct else
+            "label each prompt with a task type; send it to the cheapest model that passed "
+            "all the other tasks of that type (leave-one-out)")
+    print(f"Rule: {rule}. Answers reused from run '{args.run_name}': no new model calls.\n")
     counts = {m: sum(p == m for p in v.picks.values()) for m in v.models}
-    print(f"0. Labels: matched the true task type on {v.label_correct}/{n} tasks "
-          f"({v.label_correct / n:.0%}). Picks: "
-          + ", ".join(f"{m} {c}" for m, c in counts.items()) + "\n")
+    if direct:
+        print("0. Picks: " + ", ".join(f"{m} {c}" for m, c in counts.items()) + "\n")
+    else:
+        print(f"0. Labels: matched the true task type on {v.label_correct}/{n} tasks "
+              f"({v.label_correct / n:.0%}). Picks: "
+              + ", ".join(f"{m} {c}" for m, c in counts.items()) + "\n")
     print(f"1. Accuracy: picked the same model as the oracle on {v.agree}/{n} tasks "
           f"({v.agree / n:.0%}).")
     print("   (Oracle = cheapest model that answered correctly.)\n")
@@ -328,7 +337,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--run-name", required=True, help="baseline run with the models' results")
     p.add_argument("--router", required=True,
                    help="two models: random | routellm-bert | routellm-mf; "
-                        "any number of models: task-type | arch-router")
+                        "any number of models: task-type | arch-router | notdiamond"
+                        "[-cost|-latency|-0..10]")
     p.add_argument("--weak", help="two-model routers: weak setup, e.g. api-cheap")
     p.add_argument("--strong", help="two-model routers: strong setup, e.g. api-strong")
     p.add_argument("--models", nargs="+", default=["api-cheap", "api-mid", "api-strong"],

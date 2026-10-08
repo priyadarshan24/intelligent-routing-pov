@@ -109,6 +109,7 @@ Output adds a line on label accuracy; per-task labels and picks go to `picks.csv
 | Router | Notes |
 |---|---|
 | `task-type` | The true task type (a perfect labeller): the simple DIY rule |
+| `notdiamond[-cost\|-latency\|-0..10]` | Not Diamond's pre-trained router picks the model itself (suffix = its tradeoff setting). Needs `NOT_DIAMOND_API_KEY` and `uv sync --extra notdiamond`; **sends every prompt to Not Diamond**. Model mapping in `config/notdiamond.yaml` |
 | `arch-router` | Katanemo Arch-Router 1.5B guesses the type from the prompt; routes in `config/arch_router.yaml`. Needs `uv sync --extra arch`; downloads ~3 GB once, runs locally. Licence needs a commercial agreement for commercial use |
 
 Prompt scores are cached in `results/<run>/router_scores/`; the router's scoring time is

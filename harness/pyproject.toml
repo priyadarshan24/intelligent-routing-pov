@@ -13,6 +13,7 @@ dependencies = [
 plots = ["matplotlib>=3.8"]
 routellm = ["routellm>=0.2.0"]  # local BERT router; MF router also needs OPENAI_API_KEY
 arch = ["transformers>=4.45", "torch>=2.2"]  # Arch-Router 1.5B, run locally
+notdiamond = ["notdiamond>=1.0"]  # Not Diamond router; needs NOT_DIAMOND_API_KEY, prompts go to Not Diamond
 
 [project.scripts]
 routing-eval = "routing_eval.cli:main"

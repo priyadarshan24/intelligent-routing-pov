@@ -36,6 +36,9 @@ plan in [PLAN.md](PLAN.md).
   - [ ] RouteLLM SW-ranking: skipped, fails to load with current `datasets`
   - [x] Arch-Router 1.5B: 24/24 labels right; task-type rule 79% correct, below Sonnet-only (FINDINGS.md)
   - [x] Sahaj DIY task-type rule (`--router task-type`): same 79% / $0.368
+  - [x] Not Diamond pre-trained (stand-in versions Sonnet 4.6 / Opus 4.7): no setting beats always-Sonnet (FINDINGS.md)
+  - [ ] Not Diamond custom router trained on our results (needs the 300–500-task dataset + train/test split)
+  - [ ] OpenRouter Auto Router (popularity-based; read the pick with a tiny max output, then replay)
   - [ ] Label routers with difficulty-aware routes (e.g. "complex SQL with window functions" → Sonnet)
   - [ ] Re-run RouteLLM replays on the larger dataset, and for Haiku vs Sonnet
   - Non-router alternatives: effort sweep, Anthropic advisor tool, prompt caching

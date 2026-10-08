@@ -5,6 +5,53 @@ reproduced. Treat early entries as directional: the dataset is still small.
 
 ---
 
+## 2026-10-08 — Not Diamond (commercial router) doesn't beat "always Sonnet"
+
+**Setup:** Not Diamond pre-trained router (SDK `notdiamond` 1.7.0), asked to pick between
+Claude Haiku 4.5, Sonnet 4.6 and Opus 4.7. It doesn't support Sonnet 5.5 or Opus 5.5 yet, so
+its Sonnet 4.6 and Opus 4.7 picks are mapped to our Sonnet 5.5 and Opus 5.5 answers
+(`harness/config/notdiamond.yaml`). This tests its judgement of how hard a prompt is, using
+the same tiers. Prompts were sent to Not Diamond (well under 1 cent in routing fees for all
+runs). Offline replay on run `w1-api`, no new Claude calls. Reproduce (needs
+`NOT_DIAMOND_API_KEY`):
+`cd harness && uv run routing-eval replay --run-name w1-api --router notdiamond`
+
+**Headline:** at its default (quality first), Not Diamond **never picks Haiku**: 14 tasks go
+to Opus and 10 to Sonnet. Result: **88% correct at $0.722**, the same correctness as
+always-Sonnet (88% at $0.463) for 56% more money. It matched the oracle's pick on only
+4/24 tasks; 17 tasks went to a pricier model than needed. Its `cost` mode is almost
+identical.
+
+**Cost/quality slider** (`cost_quality_tradeoff`: 0 = quality first, 10 = always cheapest):
+
+| Setting | Picks (Haiku / Sonnet / Opus) | Matches oracle | Correct | Cost |
+|---|---|---|---|---|
+| default, 0, 1, `cost` | 0–1 / 10 / 13–14 | 4–5 / 24 | 88% | $0.72 |
+| 2 | 15 / 1 / 8 | 9 / 24 | 71% | $0.288 |
+| 3 | 23 / 1 / 0 | 16 / 24 | 67% | $0.104 |
+| 5, 7, 9 | 24 / 0 / 0 | 15 / 24 | 62% | $0.084 |
+
+Reference: always Haiku 62% / $0.084, always Sonnet 88% / $0.463, always Opus 96% / $0.906,
+oracle 100% / $0.296.
+
+### Observations
+
+1. **No setting beats always-Sonnet.** The slider jumps from "almost never Haiku" (1) to
+   "almost always Haiku" (3) with no useful middle ground on our tasks.
+2. **Its escalations don't line up with need.** At setting 2 it sends 7 tasks to Opus that
+   Haiku solved, while keeping 7 tasks that needed Sonnet on Haiku: it moves tasks, but not
+   the right ones. Same pattern as the RouteLLM routers: a generic router trained on general
+   traffic doesn't know which engineering tasks are hard.
+3. **Commercial routers trail the newest models.** Not Diamond's Claude list ends at Sonnet 4.6
+   and Opus 4.7 (checked 2026-10-08), the same lag seen with Bedrock IPR. Its custom router can
+   train on any model, including ours, from our own evaluation data: the fair "trained on
+   your data" test once the dataset is 300–500 tasks.
+4. **Gotchas:** model names mix styles (`claude-haiku-4-5-20251001` but `claude-sonnet-4.6`,
+   `claude-opus-4.7`); the SDK response has `providers` (a list), not `provider` as in the docs.
+5. Not Diamond also sells an early-preview "pre-trained router for coding agents"; not tested.
+
+---
+
 ## 2026-10-08 — Arch-Router labels every task correctly; "task type → model" is the weak part
 
 **Setup:** Katanemo Arch-Router 1.5B, run locally (Apple GPU, prompts stay on the machine),

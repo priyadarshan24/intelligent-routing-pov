@@ -40,6 +40,7 @@ into a decision framework for clients.
 | AWS Bedrock Intelligent Prompt Routing | Can't route current Claude models |
 | RouteLLM BERT / MF (pretrained) | Rank prompts worse than random on engineering tasks |
 | Task-type rule / Arch-Router 1.5B | Arch-Router labels 24/24 task types right, but "task type → model" only reaches 79% correct, below Sonnet-only |
+| Not Diamond (commercial) | Default mode: Sonnet-level correctness (88%) at 56% more cost than always-Sonnet; no setting beats always-Sonnet |
 
 The potential saving is real, but none of the off-the-shelf routers captures it yet.
 Knowing the *kind* of task isn't enough; a router also has to judge how hard it is.
@@ -51,7 +52,7 @@ Requires macOS or Linux, [uv](https://docs.astral.sh/uv/) and an Anthropic API k
 ```bash
 git clone git@github.com:sahajsoft/intelligent-routing-pov.git
 cd intelligent-routing-pov/harness
-uv sync --extra plots --extra routellm --extra arch   # Python 3.12 is picked automatically
+uv sync --extra plots --extra routellm --extra arch --extra notdiamond   # Python 3.12 is picked automatically
 uv run pytest -q                                      # offline, no keys needed
 export ANTHROPIC_API_KEY='sk-ant-...'                 # environment variable only, never a file
 ```
