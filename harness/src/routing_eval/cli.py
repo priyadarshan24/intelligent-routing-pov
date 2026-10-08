@@ -153,10 +153,18 @@ def cmd_report(args) -> int:
 
 
 def cmd_replay(args) -> int:
+    from .label_routers import make_labeller
     from .report import build_report, plot_cost_quality, summarise, to_markdown, write_csv
     from .routers import make_scorer, replay, score_tasks, verdict
 
     run_dir = RESULTS_DIR / args.run_name
+    labeller = make_labeller(args.router)
+    if labeller is not None:
+        return _label_replay(args, run_dir, labeller)
+    if not (args.weak and args.strong):
+        print(f"Cannot start: router '{args.router}' picks between two models: "
+              "give --weak and --strong", file=sys.stderr)
+        return 2
     try:
         scorer = make_scorer(args.router)
     except ProviderConfigError as exc:
@@ -203,6 +211,59 @@ def cmd_replay(args) -> int:
           + ("" if args.curve else "  (add --curve to print it)"))
     if args.curve:
         print("\n" + to_markdown(summaries))
+    return 0
+
+
+def _label_replay(args, run_dir: Path, labeller) -> int:
+    from .label_routers import label_replay, label_tasks
+    from .report import summarise
+
+    tasks = load_tasks(Path(args.data))
+    cache_name = getattr(labeller, "cache_name", labeller.name)
+    labels = label_tasks(tasks, labeller, run_dir / "router_labels" / f"{cache_name}.jsonl")
+    v = label_replay(run_dir, labeller.name, tasks, labels, args.models)
+    n = len(v.task_ids)
+    catalog, setups = load_catalog(), load_setups()
+
+    def model(setup: str) -> str:
+        return catalog[setups[setup].model].model_id
+
+    print(f"Router: {labeller.name}   models (cheapest first): "
+          + ", ".join(f"{m} = {model(m)}" for m in v.models))
+    print("Rule: label each prompt with a task type; send it to the cheapest model that passed "
+          "all the other tasks of that type (leave-one-out). "
+          f"Answers reused from run '{args.run_name}': no new model calls.\n")
+    counts = {m: sum(p == m for p in v.picks.values()) for m in v.models}
+    print(f"0. Labels: matched the true task type on {v.label_correct}/{n} tasks "
+          f"({v.label_correct / n:.0%}). Picks: "
+          + ", ".join(f"{m} {c}" for m, c in counts.items()) + "\n")
+    print(f"1. Accuracy: picked the same model as the oracle on {v.agree}/{n} tasks "
+          f"({v.agree / n:.0%}).")
+    print("   (Oracle = cheapest model that answered correctly.)\n")
+    print("2. Mistakes")
+    print(f"   - Wasted money (pricier model than needed): {len(v.wasted):2d} tasks, "
+          f"+${v.wasted_usd:.3f}, answers still correct")
+    print(f"   - Wrong answers (picked model failed):      {len(v.wrong):2d} tasks"
+          + (f": {', '.join(v.wrong)}" if v.wrong else ""))
+    if v.unsolved:
+        print(f"   - No model passed (not counted):            {len(v.unsolved):2d} tasks")
+    print("\n3. Bottom line\n")
+    print("| | Correct | Cost |\n|---|---|---|")
+    rows = [(f"Always {m}", summarise(m, v.single[m])) for m in v.models]
+    rows.insert(1, (f"**Router** ({labeller.name})", summarise(labeller.name, v.records)))
+    rows.append(("Oracle (perfect picks)", summarise("oracle", [v.oracle[t] for t in v.task_ids])))
+    for label, sm in rows:
+        print(f"| {label} | {sm.pass_rate:.0%} | ${sm.total_cost_usd:.3f} |")
+
+    picks_csv = v.out_dir / "picks.csv"
+    with picks_csv.open("w") as out:
+        out.write("task_id,true_type,route,picked,oracle,picked_passed\n")
+        by_id = {t.id: t for t in tasks}
+        for tid in v.task_ids:
+            picked = next(r for r in v.records if r["task_id"] == tid)
+            out.write(f"{tid},{by_id[tid].task_type},{v.labels[tid]['route']},{v.picks[tid]},"
+                      f"{v.oracle[tid]['oracle_source']},{picked['passed']}\n")
+    print(f"\nPer-task labels and picks: {picks_csv}")
     return 0
 
 
@@ -264,10 +325,14 @@ def main(argv: list[str] | None = None) -> int:
 
     p = sub.add_parser("replay", help="evaluate a router offline from a baseline run")
     add_data(p)
-    p.add_argument("--run-name", required=True, help="baseline run with weak and strong results")
-    p.add_argument("--router", required=True, help="random | routellm-bert | routellm-mf")
-    p.add_argument("--weak", required=True, help="weak single-model setup, e.g. api-cheap")
-    p.add_argument("--strong", required=True, help="strong single-model setup, e.g. api-strong")
+    p.add_argument("--run-name", required=True, help="baseline run with the models' results")
+    p.add_argument("--router", required=True,
+                   help="two models: random | routellm-bert | routellm-mf; "
+                        "any number of models: task-type | arch-router")
+    p.add_argument("--weak", help="two-model routers: weak setup, e.g. api-cheap")
+    p.add_argument("--strong", help="two-model routers: strong setup, e.g. api-strong")
+    p.add_argument("--models", nargs="+", default=["api-cheap", "api-mid", "api-strong"],
+                   help="label routers: setups to pick from (default: api-cheap api-mid api-strong)")
     p.add_argument("--threshold", type=float, default=0.5,
                    help="score >= threshold -> strong model (default 0.5)")
     p.add_argument("--curve", action="store_true",

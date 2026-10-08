@@ -5,6 +5,48 @@ reproduced. Treat early entries as directional: the dataset is still small.
 
 ---
 
+## 2026-10-08 — Arch-Router labels every task correctly; "task type → model" is the weak part
+
+**Setup:** Katanemo Arch-Router 1.5B, run locally (Apple GPU, prompts stay on the machine),
+with 8 routes, one per task type, described in plain English (`harness/config/arch_router.yaml`).
+Each label maps to a model by a rule learned without peeking: the cheapest of Haiku / Sonnet
+/ Opus that passed all the *other* tasks of that type (leave-one-out). Offline replay on run
+`w1-api`, no new Claude calls. Reproduce:
+`cd harness && uv run routing-eval replay --run-name w1-api --router arch-router`
+(`--router task-type` gives the same rule with the true task type: a perfect labeller.)
+
+**Headline:** Arch-Router matched the true task type on **24/24 prompts** (median 0.2 s per
+prompt), so its result equals the perfect-labeller rule: **79% correct at $0.368**. That is
+worse than always using Sonnet (88% at $0.463). Pick accuracy vs the oracle: 11/24 (46%).
+Mistakes: 8 tasks sent to a pricier model than needed (+$0.11) and 5 wrong answers.
+
+| Setup | Correct | Cost |
+|---|---|---|
+| Always Haiku | 62% | $0.084 |
+| Arch-Router (= task-type rule) | 79% | $0.368 |
+| Always Sonnet | 88% | $0.463 |
+| Always Opus | 96% | $0.906 |
+| Oracle | 100% | $0.296 |
+
+### Observations
+
+1. **Recognising the kind of task is easy; that is not where routing fails.** A 1.5B model
+   labels clean, single-turn engineering prompts perfectly. A keyword rule would probably do as
+   well on these prompts; Arch-Router's value is messy, multi-turn traffic (not tested here).
+2. **Task type alone doesn't predict which model is needed.** Difficulty varies within a type:
+   the two easy SQL tasks pass on Haiku, so the rule sends the hard SQL task to Haiku too,
+   and it fails. The rule was perfect only where all tasks of a type behave alike (user
+   stories → Sonnet, RAG Q&A and unit tests → Haiku).
+3. **Leave-one-out with 3 tasks per type is harsh** (each rule learned from 2 examples), so
+   this understates a policy learned from more data. Re-run on the 300–500-task dataset.
+4. **Licence:** Katanemo Community License (DigitalOcean). Free use, but commercial use needs
+   a separate licence (section 4). Accepted for this internal PoV; a client deployment would
+   need the commercial licence.
+5. **Gotcha:** Arch-Router replies Python-style (`{'route': 'sql_generation'}`, single
+   quotes), unlike the JSON shown in its model card; parse both.
+
+---
+
 ## 2026-10-08 — RouteLLM's best router (matrix factorisation) does no better than BERT
 
 **Setup:** RouteLLM 0.2.0 MF router (`routellm/mf_gpt4_augmented`, the best router in the

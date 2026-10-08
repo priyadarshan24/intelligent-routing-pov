@@ -101,6 +101,16 @@ every threshold are saved to `summary.csv` and `cost_quality.png` in
 | `routellm-mf` | RouteLLM's matrix-factorisation router; needs `OPENAI_API_KEY` and **sends every prompt to OpenAI** for embeddings. Its scores are low (max 0.37 on our tasks), so try `--curve` rather than the 0.5 default |
 | `routellm-sw_ranking` | Fails to load with current `datasets`; not supported for now |
 
+**Label routers** pick from any number of models (`--models`, default `api-cheap api-mid
+api-strong`). They name the task type, then send the task to the cheapest model that passed
+all the *other* tasks of that type (leave-one-out, so no task learns from its own result).
+Output adds a line on label accuracy; per-task labels and picks go to `picks.csv`.
+
+| Router | Notes |
+|---|---|
+| `task-type` | The true task type (a perfect labeller): the simple DIY rule |
+| `arch-router` | Katanemo Arch-Router 1.5B guesses the type from the prompt; routes in `config/arch_router.yaml`. Needs `uv sync --extra arch`; downloads ~3 GB once, runs locally. Licence needs a commercial agreement for commercial use |
+
 Prompt scores are cached in `results/<run>/router_scores/`; the router's scoring time is
 added to each answer's latency.
 
@@ -137,7 +147,8 @@ retries those that errored.
 | `run --setup S ... --run-name N` | Runs setups → `results/N/<setup>.jsonl`. Filters: `--task-type`, `--difficulty`, `--limit` |
 | `oracle --run-name N` | Builds `oracle.jsonl` from the single-model results in the run |
 | `report --run-name N [--baseline always-strong] [--group-by task_type\|difficulty]` | Comparison table, `summary.csv`, `cost_quality.png` |
-| `replay --run-name N --router R --weak W --strong S [--threshold T] [--curve]` | Evaluate a router offline: accuracy vs oracle, mistakes, bottom line (no model calls) |
+| `replay --run-name N --router R --weak W --strong S [--threshold T] [--curve]` | Evaluate a two-model router offline: accuracy vs oracle, mistakes, bottom line (no model calls) |
+| `replay --run-name N --router task-type\|arch-router [--models A B C]` | Evaluate a label router across any number of models |
 | `calibrate export\|score --run-name N --file F` | Judge calibration: export a sample for human grading, then compare |
 
 ## Report columns
@@ -195,7 +206,7 @@ Look at pass/fail agreement and the mean bias (judge − human). If agreement is
 config/models.yaml   model IDs, tiers, prices, judge model
 config/setups.yaml   what we compare
 data/seed.yaml       tasks
-src/routing_eval/    config, dataset, providers (Bedrock, Anthropic API, fake), graders, runner, oracle, report, routers (replay), calibrate, cli
+src/routing_eval/    config, dataset, providers (Bedrock, Anthropic API, fake), graders, runner, oracle, report, routers (two-model replay), label_routers (task-type, Arch-Router), calibrate, cli
 scripts/             one-off probes (e.g. which models Bedrock prompt routers accept)
 tests/               offline tests (FakeProvider)
 results/<run>/       per-setup JSONL records, summary.csv, cost_quality.png

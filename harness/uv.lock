@@ -3146,6 +3146,10 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
+arch = [
+    { name = "torch" },
+    { name = "transformers" },
+]
 plots = [
     { name = "matplotlib" },
 ]
@@ -3165,8 +3169,10 @@ requires-dist = [
     { name = "matplotlib", marker = "extra == 'plots'", specifier = ">=3.8" },
     { name = "pyyaml", specifier = ">=6.0" },
     { name = "routellm", marker = "extra == 'routellm'", specifier = ">=0.2.0" },
+    { name = "torch", marker = "extra == 'arch'", specifier = ">=2.2" },
+    { name = "transformers", marker = "extra == 'arch'", specifier = ">=4.45" },
 ]
-provides-extras = ["plots", "routellm"]
+provides-extras = ["plots", "routellm", "arch"]
 
 [package.metadata.requires-dev]
 dev = [{ name = "pytest", specifier = ">=8.0" }]

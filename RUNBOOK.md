@@ -12,6 +12,7 @@ Step 3  baseline run    every task × Haiku, Sonnet, Opus   → paid, about $2
 Step 4  oracle          cheapest model that passed, per task → free
 Step 5  report          cost / quality per model             → free
 Step 6  replay routers  router picks a model; reuse the saved answer → free (MF: < 1 cent)
+Step 7  record results  dated entry in FINDINGS.md
 ```
 
 ---
@@ -25,13 +26,13 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 git clone git@github.com:sahajsoft/intelligent-routing-pov.git
 cd intelligent-routing-pov/harness
 
-uv sync --extra plots --extra routellm   # Python 3.12 is picked up from .python-version
-uv run pytest -q                         # expect: 43 passed (offline, no keys needed)
+uv sync --extra plots --extra routellm --extra arch   # Python 3.12 comes from .python-version
+uv run pytest -q                                      # expect: 53 passed (offline, no keys)
 uv run routing-eval validate --check-references   # dataset sane? reference answers pass?
 ```
 
-`--extra routellm` installs torch and transformers (large). Leave it out if you only need the
-baseline.
+The `routellm` and `arch` extras install torch and transformers (large). Leave them out if
+you only need the baseline (Steps 3–5).
 
 ## 2. API keys (environment variables only)
 
@@ -122,8 +123,17 @@ results (model answers vary between runs):
 ## 6. Test routers (replay)
 
 A router only **recommends** a model for each task. Replay looks up the saved answer from
-the recommended model, so **no Claude calls are made**. Each router is tested on a pair of
-models: `--weak` and `--strong`.
+the recommended model, so **no Claude calls are made**. There are two kinds of router:
+
+| Kind | Picks between | Routers |
+|---|---|---|
+| **Score routers** | Two models (`--weak`, `--strong`) | `random`, `routellm-bert`, `routellm-mf` |
+| **Label routers** | Any number (`--models`, default Haiku, Sonnet, Opus) | `task-type`, `arch-router` |
+
+### 6a. Score routers (two models)
+
+Each gives a prompt a score for "needs the strong model"; a score of `--threshold` (default
+0.5) or more goes to the strong model.
 
 ```bash
 # Reference point: any real router must beat random
@@ -136,30 +146,63 @@ uv run routing-eval replay --run-name w1-api --router routellm-bert --weak api-c
 uv run routing-eval replay --run-name w1-api --router routellm-mf   --weak api-cheap --strong api-strong
 ```
 
-Repeat each command with `--strong api-mid` to test Haiku vs Sonnet.
+Repeat each command with `--strong api-mid` to test Haiku vs Sonnet. Optional flags:
+`--threshold 0.3` (lower sends more tasks to the strong model) and `--curve` (results at
+every threshold).
 
-**Reading the output:**
+### 6b. Label routers (any number of models)
 
+Each names the task type, then sends the task to the cheapest model that passed all the
+*other* tasks of that type (leave-one-out, so no task learns from its own result).
+
+```bash
+# Sahaj DIY rule: uses the true task type (a perfect labeller). Free, instant
+uv run routing-eval replay --run-name w1-api --router task-type
+
+# Arch-Router 1.5B: guesses the task type from the prompt. Runs locally, downloads ~3 GB once
+uv run routing-eval replay --run-name w1-api --router arch-router
+```
+
+- Arch-Router needs the `arch` extra (Step 1). The first prompt takes about 10 s while the
+  model loads; after that about 0.2 s per prompt on an Apple-silicon Mac.
+- Routes and their plain-English descriptions are in `config/arch_router.yaml`. Editing a
+  description re-labels on the next run.
+- **Licence:** Arch-Router uses the Katanemo Community License (DigitalOcean). Commercial use
+  needs a separate licence (section 4): check before using it beyond internal evaluation.
+
+### Reading the output
+
+0. **Labels** (label routers only): how often the guessed task type was right.
 1. **Accuracy**: on how many tasks the router picked the same model as the oracle.
 2. **Mistakes**:
-   - *Wasted money*: sent to the strong model when the weak one was enough.
-   - *Wrong answers*: kept on the weak model, and it failed.
-3. **Bottom line**: % correct and cost, compared with always-weak, always-strong and the
-   oracle.
+   - *Wasted money*: picked a pricier model than needed (answer still right).
+   - *Wrong answers*: the picked model failed.
+3. **Bottom line**: % correct and cost, compared with each single model and the oracle.
 
-Optional flags: `--threshold 0.3` (lower means more tasks go to the strong model; default
-0.5) and `--curve` (results at every threshold).
+### Where results go
 
-Files go to `results/w1-api/replay/<router>__<weak>__<strong>/`. Router scores are cached in
-`results/w1-api/router_scores/`, so re-running a replay costs nothing. Delete the router's
-file there to score again.
+| What | Where |
+|---|---|
+| Replay output | `results/w1-api/replay/<router>__<models>/` (`summary.csv` and `cost_quality.png` for score routers; `picks.csv` for label routers) |
+| Cached scores and labels | `results/w1-api/router_scores/`, `results/w1-api/router_labels/` |
 
-**Sanity check (October 2026, Haiku vs Opus):** random 46% accuracy, RouteLLM BERT 33%. RouteLLM MF sends every task to Haiku at the 0.5 default (scores max out at 0.37); use `--curve` to see other thresholds.
+Re-running a replay reuses the cache, so it costs nothing. Delete the router's cache file to
+score or label again.
+
+### Sanity check (October 2026)
+
+| Router | Models | Pick accuracy | Correct | Cost |
+|---|---|---|---|---|
+| random | Haiku / Opus | 46% | 79% | $0.562 |
+| RouteLLM BERT | Haiku / Opus | 33% | 79% | $0.567 |
+| RouteLLM MF (0.5 default) | Haiku / Opus | 62% (sends everything to Haiku) | 62% | $0.084 |
+| task-type | Haiku / Sonnet / Opus | 46% | 79% | $0.368 |
+| Arch-Router (24/24 labels right) | Haiku / Sonnet / Opus | 46% | 79% | $0.368 |
 
 ## 7. Record the results
 
-Add a dated entry at the top of [`FINDINGS.md`](FINDINGS.md): router, model pair, accuracy,
-wasted money, wrong answers, and bottom line vs the oracle. Tick off or add items in
+Add a dated entry at the top of [`FINDINGS.md`](FINDINGS.md): router, models, pick accuracy,
+wasted money, wrong answers, and bottom line vs the oracle, plus the command to reproduce it. Tick off or add items in
 [`TODO.md`](TODO.md).
 
 ---
@@ -173,6 +216,8 @@ wasted money, wrong answers, and bottom line vs the oracle. Tick off or add item
 | `401 Incorrect API key provided` | Key truncated when pasted, or revoked | Copy it again with the copy button; check its length (`sk-proj-` keys are about 164 characters) |
 | `429 ... credit_balance_exhausted` | OpenAI account has no credit | Add credit in OpenAI billing settings |
 | `routellm-sw_ranking`: `features can't be aligned ... large_string` | Bug between RouteLLM's downloaded Arena data and current `datasets` | Not supported for now; use `routellm-mf` |
+| Arch-Router: labels all `other`, 0% matched | Reply not parsed (it uses single quotes), or a stale cache | Delete `results/<run>/router_labels/arch-router-*.jsonl` and re-run |
+| `Cannot start: router 'random' picks between two models` | Score router run without a model pair | Add `--weak` and `--strong` |
 | Torch or transformers fail to install | Wrong Python version | Keep Python 3.12 (`.python-version`); run `uv sync` again |
 | Bedrock `INVALID_PAYMENT_INSTRUMENT` | AWS Marketplace billing on the account | Use the `api-*` setups (Anthropic API) instead |
 
@@ -183,7 +228,7 @@ wasted money, wrong answers, and bottom line vs the oracle. Tick off or add item
 | 1, 4, 5, 7 | Free |
 | 3: smoke test | A few cents |
 | 3: full baseline (24 tasks × 3 models + judge) | About $2.15 |
-| 6: random, BERT | Free |
+| 6: random, BERT, task-type, Arch-Router | Free |
 | 6: MF | Under 1 cent (OpenAI embeddings) |
 
 Costs grow roughly in line with the number of tasks. A 300-task dataset would be about $27
