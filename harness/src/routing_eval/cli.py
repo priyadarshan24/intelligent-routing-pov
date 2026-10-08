@@ -152,6 +152,60 @@ def cmd_report(args) -> int:
     return 0
 
 
+def cmd_replay(args) -> int:
+    from .report import build_report, plot_cost_quality, summarise, to_markdown, write_csv
+    from .routers import make_scorer, replay, score_tasks, verdict
+
+    run_dir = RESULTS_DIR / args.run_name
+    try:
+        scorer = make_scorer(args.router)
+    except ProviderConfigError as exc:
+        print(f"Cannot start: {exc}", file=sys.stderr)
+        return 2
+    tasks = load_tasks(Path(args.data))
+    scores = score_tasks(tasks, scorer, run_dir / "router_scores" / f"{scorer.name}.jsonl")
+    rp = replay(run_dir, scorer.name, scores, args.weak, args.strong)
+    name = f"{scorer.name}@t{args.threshold:.2f}"
+    v = verdict(rp, name, args.threshold)
+
+    def model(setup: str) -> str:
+        return load_catalog()[load_setups()[setup].model].model_id
+
+    weak_s, strong_s, oracle_s, router_s = (
+        summarise(n, recs) for n, recs in (
+            (args.weak, [rp.weak[t] for t in rp.ranked]),
+            (args.strong, [rp.strong[t] for t in rp.ranked]),
+            ("oracle", [rp.oracle[t] for t in rp.ranked]),
+            (name, v.records)))
+
+    print(f"Router: {scorer.name}   weak = {model(args.weak)}, strong = {model(args.strong)}")
+    print(f"Rule: score >= {v.threshold:.2f} -> strong model ({v.sent_to_strong}/{v.tasks} tasks). "
+          f"Answers reused from run '{args.run_name}': no new model calls.\n")
+    print(f"1. Accuracy: picked the same model as the oracle on {v.agree}/{v.tasks} tasks "
+          f"({v.agree / v.tasks:.0%}).")
+    print("   (Oracle = cheapest model that answered correctly.)\n")
+    print("2. Mistakes")
+    print(f"   - Wasted money (sent to strong, weak was enough): {len(v.wasted):2d} tasks, "
+          f"+${v.wasted_usd:.3f}, answers still correct")
+    print(f"   - Wrong answers (kept on weak, weak failed):       {len(v.wrong):2d} tasks"
+          + (f": {', '.join(v.wrong)}" if v.wrong else ""))
+    print("\n3. Bottom line\n")
+    print("| | Correct | Cost |\n|---|---|---|")
+    for label, sm in ((f"Always weak ({args.weak})", weak_s), (f"**Router** ({scorer.name})", router_s),
+                      (f"Always strong ({args.strong})", strong_s), ("Oracle (perfect picks)", oracle_s)):
+        print(f"| {label} | {sm.pass_rate:.0%} | ${sm.total_cost_usd:.3f} |")
+
+    summaries, _ = build_report(rp.out_dir, [args.weak, *rp.curve, args.strong, "oracle"],
+                                baseline=args.strong)
+    write_csv(summaries, rp.out_dir / "summary.csv")
+    plot_cost_quality(summaries, rp.out_dir / "cost_quality.png")
+    print(f"\nEvery threshold (cost-quality curve): {rp.out_dir / 'summary.csv'}"
+          + ("" if args.curve else "  (add --curve to print it)"))
+    if args.curve:
+        print("\n" + to_markdown(summaries))
+    return 0
+
+
 def cmd_calibrate(args) -> int:
     from .calibrate import compare, export_sample
 
@@ -207,6 +261,18 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--baseline", default="always-strong")
     p.add_argument("--group-by", choices=["task_type", "difficulty"])
     p.set_defaults(func=cmd_report)
+
+    p = sub.add_parser("replay", help="evaluate a router offline from a baseline run")
+    add_data(p)
+    p.add_argument("--run-name", required=True, help="baseline run with weak and strong results")
+    p.add_argument("--router", required=True, help="random | routellm-bert | routellm-mf")
+    p.add_argument("--weak", required=True, help="weak single-model setup, e.g. api-cheap")
+    p.add_argument("--strong", required=True, help="strong single-model setup, e.g. api-strong")
+    p.add_argument("--threshold", type=float, default=0.5,
+                   help="score >= threshold -> strong model (default 0.5)")
+    p.add_argument("--curve", action="store_true",
+                   help="also print results at every strong-model share (0%%..100%%)")
+    p.set_defaults(func=cmd_replay)
 
     p = sub.add_parser("calibrate", help="check the LLM judge against human grades")
     p.add_argument("action", choices=["export", "score"])

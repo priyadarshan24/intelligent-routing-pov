@@ -67,6 +67,40 @@ Refusal fallbacks (where the API silently re-runs a declined request on another 
 deliberately not enabled: they would mix models within one setup and corrupt the per-model
 measurements. A refusal is recorded as `stop_reason: refusal` and fails grading.
 
+## Evaluating a router (offline replay)
+
+A router only **recommends** a model per task; it never answers. Because a baseline run
+already has every task answered (and graded) by both the weak and the strong model, `replay`
+looks up the saved answer from whichever model the router picked. **No new model calls.**
+
+```bash
+uv sync --extra plots --extra routellm          # one-off: installs RouteLLM (torch, transformers)
+uv run routing-eval replay --run-name w1-api --router routellm-bert --weak api-cheap --strong api-strong
+uv run routing-eval replay --run-name w1-api --router random        --weak api-cheap --strong api-strong
+```
+
+The output has three parts:
+
+1. **Accuracy**: on how many tasks the router picked the same model as the oracle
+   (the cheapest model that answered correctly).
+2. **Mistakes**, split by consequence:
+   - *Wasted money*: sent to the strong model when the weak one was enough (answer still right)
+   - *Wrong answers*: kept on the weak model, which failed
+3. **Bottom line**: % correct and total cost vs always-weak, always-strong and the oracle.
+
+The router turns its score into a pick with `score >= --threshold` (default 0.5). Results at
+every threshold are saved to `summary.csv` and `cost_quality.png` in
+`results/<run>/replay/<router>__<weak>__<strong>/`; add `--curve` to print them.
+
+| Router | Notes |
+|---|---|
+| `random` | Reference point: any real router must beat it |
+| `routellm-bert` | RouteLLM's BERT classifier, runs locally (downloads ~400 MB once); prompts stay on this machine |
+| `routellm-mf`, `routellm-sw_ranking` | RouteLLM's matrix-factorisation / similarity routers; need `OPENAI_API_KEY` and **send every prompt to OpenAI** for embeddings |
+
+Prompt scores are cached in `results/<run>/router_scores/`; the router's scoring time is
+added to each answer's latency.
+
 ## Real run on Amazon Bedrock
 
 1. **AWS credentials** in the usual boto3 chain (`AWS_PROFILE`, SSO, env vars). The AWS CLI
@@ -100,6 +134,7 @@ retries those that errored.
 | `run --setup S ... --run-name N` | Runs setups → `results/N/<setup>.jsonl`. Filters: `--task-type`, `--difficulty`, `--limit` |
 | `oracle --run-name N` | Builds `oracle.jsonl` from the single-model results in the run |
 | `report --run-name N [--baseline always-strong] [--group-by task_type\|difficulty]` | Comparison table, `summary.csv`, `cost_quality.png` |
+| `replay --run-name N --router R --weak W --strong S [--threshold T] [--curve]` | Evaluate a router offline: accuracy vs oracle, mistakes, bottom line (no model calls) |
 | `calibrate export\|score --run-name N --file F` | Judge calibration: export a sample for human grading, then compare |
 
 ## Report columns
@@ -157,7 +192,7 @@ Look at pass/fail agreement and the mean bias (judge − human). If agreement is
 config/models.yaml   model IDs, tiers, prices, judge model
 config/setups.yaml   what we compare
 data/seed.yaml       tasks
-src/routing_eval/    config, dataset, providers (Bedrock, Anthropic API, fake), graders, runner, oracle, report, calibrate, cli
+src/routing_eval/    config, dataset, providers (Bedrock, Anthropic API, fake), graders, runner, oracle, report, routers (replay), calibrate, cli
 scripts/             one-off probes (e.g. which models Bedrock prompt routers accept)
 tests/               offline tests (FakeProvider)
 results/<run>/       per-setup JSONL records, summary.csv, cost_quality.png

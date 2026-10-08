@@ -31,6 +31,9 @@ plan in [PLAN.md](PLAN.md).
   - Tier 1: Sahaj DIY (task type), LLMRouter (trained on our data), Not Diamond,
     Arch-Router (check licence)
   - Tier 2: Azure Foundry Model Router, OpenRouter Auto, RouteLLM pretrained
+  - [x] RouteLLM BERT (local) via `replay`: worse than random on our tasks (FINDINGS.md)
+  - [ ] RouteLLM MF router (needs OPENAI_API_KEY; prompts go to OpenAI): decide if worth it
+  - [ ] Re-run RouteLLM replays on the larger dataset, and for Haiku vs Sonnet
   - Non-router alternatives: effort sweep, Anthropic advisor tool, prompt caching
 - [ ] Optional: IPR routing quality on a supported family (Nova Lite ↔ Nova Pro)
 - [ ] Consider 2–3 samples per task for tighter numbers
