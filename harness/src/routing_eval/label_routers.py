@@ -181,6 +181,9 @@ def make_labeller(name: str) -> Labeller | None:
         return TaskTypeLabeller()
     if name == "arch-router":
         return ArchRouterLabeller()
+    if name == "jev":
+        from .jev import JevPicker
+        return JevPicker()
     if name == "notdiamond":
         return NotDiamondPicker()
     if name.startswith("notdiamond-"):

@@ -5,6 +5,60 @@ reproduced. Treat early entries as directional: the dataset is still small.
 
 ---
 
+## 2026-10-09 — Jev (TypeSafe) is the first router that ranks difficulty better than random
+
+**Setup:** TypeSafe's Jev (`jev-1.13`, called through OpenRouter's System One API, prompts
+sent to OpenRouter / TypeSafe; about $0.00002 per call, under 1 cent for everything). Called
+directly, not through jev-router. Two questions per prompt (`harness/config/jev.yaml`):
+- `jev`: **choice** between our actual models (Haiku 4.5, Sonnet 5.5, Opus 5.5, described in
+  plain English with prices), so no stand-ins.
+- `jev-score`: **score**, "how demanding is this: low / medium / high?". Jev's 0–2 weighted
+  position, scaled to 0–1, is the score for the two-model replay.
+
+Offline replay on run `w1-api`, no new Claude calls. Reproduce (needs `OPENROUTER_API_KEY`):
+`cd harness && uv run routing-eval replay --run-name w1-api --router jev-score --weak api-cheap --strong api-mid`
+
+**Ranking (AUC; 0.5 = random, 1.0 = perfect):** Jev **0.65**, RouteLLM MF 0.40, BERT 0.36.
+Caution: the random router itself scores 0.36 on these 24 tasks, so differences of this size
+are within noise. Re-check on the larger dataset.
+
+**Haiku vs Sonnet, by share of tasks sent to Sonnet (most demanding first):**
+
+| Share to Sonnet | Correct | Cost |
+|---|---|---|
+| 0% (always Haiku) | 62% | $0.084 |
+| 50% | 83% | $0.408 |
+| 70% | 88% | $0.426 |
+| **80%** | **96%** | **$0.447** |
+| 100% (always Sonnet) | 88% | $0.463 |
+| Oracle | 100% | $0.296 |
+
+**Haiku vs Opus:** at 80% to Opus, 96% correct at $0.864 vs always-Opus 96% at $0.906 (5%
+cheaper at equal quality). Random at 70–90% to Opus: 79–88% correct.
+
+**Choice question (`jev`, picks across all three):** Haiku 17, Sonnet 7, Opus 0. 71% correct at
+$0.350; matched the oracle on 14/24; 3 wasted, 7 wrong answers. Below always-Sonnet.
+
+### Observations
+
+1. **Scoring difficulty beats picking a model.** The same model, asked "how demanding?", gives
+   a usable ranking; asked "which model?", it leans cheap and gets 7 answers wrong. Use the
+   score with a threshold you set, not its pick.
+2. **The best point beats always-Sonnet, but by luck as much as skill.** Keeping the 5 least
+   demanding tasks on Haiku gives 96% vs Sonnet's 88%, because Haiku passed tasks Sonnet
+   failed. The saving is only $0.016; the quality gain is the model mix, not routing.
+3. **Its misses are the same kind as everyone's:** a password-reset user story, an SQL-injection
+   review and a merge-intervals function all look routine but Haiku failed them.
+4. **The default threshold (0.5) is too low for Sonnet-level quality** (75% correct). The useful
+   setting was "send 70–80% to the stronger model", which saves little. On these 24 tasks,
+   Jev helps avoid quality loss more than it cuts cost.
+5. **Gotchas:** score questions take `criteria` as an ordered *list* (choice questions take a
+   mapping); `score` is the 0..n-1 weighted position, not 0–1; Jev is also available through
+   OpenRouter with no TypeSafe account (`typesafe/jev-1.13`, input tokens billed only).
+6. Maturity: launched September 2026; file under "emerging" in the PoV.
+
+---
+
 ## 2026-10-08 — Not Diamond (commercial router) doesn't beat "always Sonnet"
 
 **Setup:** Not Diamond pre-trained router (SDK `notdiamond` 1.7.0), asked to pick between

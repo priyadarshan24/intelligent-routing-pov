@@ -5,6 +5,19 @@ plan in [PLAN.md](PLAN.md).
 
 ## Now (finish Week 1)
 
+- [ ] **`compare` command: one leaderboard for all routers** (~half a day). Read the routers
+      to run from a config file (`config/compare.yaml`: each router, model pair or model list,
+      and settings such as Not Diamond's tradeoff), run every replay, and print one table:
+      correct %, cost, pick accuracy vs oracle, wasted money, wrong answers, AUC where there
+      is a score. Write it as CSV and as markdown ready to paste into FINDINGS.md. Today this
+      is ~15 separate commands plus copying numbers by hand.
+- [ ] **Train/test split** (~half a day). Fixed, stratified split (by task type and difficulty,
+      saved to a file so it never changes between runs). Trained routers (LLMRouter, Not
+      Diamond custom) learn on the train part only; every router, including pre-trained ones,
+      is scored on the same test part so the leaderboard is fair.
+- Order: build `compare` + split while the dataset is small → Jev → grow the dataset → new
+  baseline → one `compare` run for the full leaderboard. The bottleneck is writing tasks
+  (prompt, grader, reference passing `validate`), not the tooling.
 - [ ] **Calibrate the judge** — check the AI judge grades like a human
   1. `cd harness && uv run routing-eval calibrate export --run-name w1-api --n 15 --file judge_calibration.csv`
   2. Score each row 1–5 in the `human_score` column using the rubric column
@@ -38,7 +51,11 @@ plan in [PLAN.md](PLAN.md).
   - [x] Sahaj DIY task-type rule (`--router task-type`): same 79% / $0.368
   - [x] Not Diamond pre-trained (stand-in versions Sonnet 4.6 / Opus 4.7): no setting beats always-Sonnet (FINDINGS.md)
   - [ ] Not Diamond custom router trained on our results (needs the 300–500-task dataset + train/test split)
-  - [ ] OpenRouter Auto Router (popularity-based; read the pick with a tiny max output, then replay)
+  - [x] **Jev (TypeSafe AI)** via OpenRouter: score AUC 0.65 (first above random); at 80% to
+        Sonnet, 96% correct at $0.447 vs always-Sonnet 88% at $0.463. Choice question weaker
+        (71%). Re-check on the larger dataset (FINDINGS.md)
+  - [ ] OpenRouter Auto Router (popularity-based; read the pick with a tiny max output, then replay;
+        same OPENROUTER_API_KEY as Jev)
   - [ ] Label routers with difficulty-aware routes (e.g. "complex SQL with window functions" → Sonnet)
   - [ ] Re-run RouteLLM replays on the larger dataset, and for Haiku vs Sonnet
   - Non-router alternatives: effort sweep, Anthropic advisor tool, prompt caching

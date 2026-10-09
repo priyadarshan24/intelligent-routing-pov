@@ -336,8 +336,8 @@ def main(argv: list[str] | None = None) -> int:
     add_data(p)
     p.add_argument("--run-name", required=True, help="baseline run with the models' results")
     p.add_argument("--router", required=True,
-                   help="two models: random | routellm-bert | routellm-mf; "
-                        "any number of models: task-type | arch-router | notdiamond"
+                   help="two models: random | routellm-bert | routellm-mf | jev-score; "
+                        "any number of models: task-type | arch-router | jev | notdiamond"
                         "[-cost|-latency|-0..10]")
     p.add_argument("--weak", help="two-model routers: weak setup, e.g. api-cheap")
     p.add_argument("--strong", help="two-model routers: strong setup, e.g. api-strong")

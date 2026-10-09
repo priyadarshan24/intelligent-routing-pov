@@ -1,0 +1,39 @@
+# Jev (TypeSafe AI): a decision model that answers typed questions with probabilities.
+# Called directly over HTTP (the System One API that jev-router uses), with the full prompt.
+# Two ways in, same request format; the client uses whichever key is set:
+#   OPENROUTER_API_KEY -> via OpenRouter (billed to your OpenRouter balance, input tokens only)
+#   TYPESAFE_API_KEY   -> TypeSafe directly
+# Prompts are sent to OpenRouter / TypeSafe.
+urls:
+  openrouter: https://openrouter.ai/api/v1/systemone
+  typesafe: https://api.typesafe.ai/v1/systemone
+model: jev-1.13      # pinned stable version, so results are reproducible
+timeout_s: 30
+
+# --router jev: Jev picks the model. Keys are our setups, so there are no stand-ins.
+choice:
+  instructions: >-
+    Choose the single best model to serve this request. Prefer the cheapest model that
+    clears the task's quality bar, and choose a stronger model only when the task is hard
+    enough to justify the extra cost. Every listed model can serve the request.
+  models:
+    api-cheap: >-
+      Claude Haiku 4.5. Fast and cheapest ($1 / $5 per million input / output tokens).
+      Reliable on routine, well-specified tasks.
+    api-mid: >-
+      Claude Sonnet 5.5. Strong all-round model, 2x Haiku's price ($2 / $10). Handles
+      nuanced writing, careful code review and multi-step reasoning.
+    api-strong: >-
+      Claude Opus 5.5. Most capable, 4x Haiku's price ($4 / $20). For the hardest,
+      ambiguous or high-stakes tasks.
+
+# --router jev-score: Jev rates how demanding the task is; its 0-1 position on this scale
+# (probability-weighted, scaled to 0 = low ... 1 = high) is the score.
+score:
+  instructions: >-
+    How demanding is this request for an AI model? Judge the reasoning, precision and
+    domain judgement it needs to be answered correctly, not its length.
+  levels:   # ordered, least to most demanding
+    low: Routine. A small, well-specified task that a fast, cheap model handles reliably.
+    medium: Moderate. Needs care or several steps; a cheap model may make mistakes.
+    high: Demanding. Subtle reasoning, ambiguity, edge cases or domain judgement; needs a strong model.

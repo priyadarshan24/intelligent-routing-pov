@@ -100,6 +100,7 @@ every threshold are saved to `summary.csv` and `cost_quality.png` in
 | `routellm-bert` | RouteLLM's BERT classifier, runs locally (downloads ~400 MB once); prompts stay on this machine |
 | `routellm-mf` | RouteLLM's matrix-factorisation router; needs `OPENAI_API_KEY` and **sends every prompt to OpenAI** for embeddings. Its scores are low (max 0.37 on our tasks), so try `--curve` rather than the 0.5 default |
 | `routellm-sw_ranking` | Fails to load with current `datasets`; not supported for now |
+| `jev-score` | TypeSafe's Jev rates "how demanding: low / medium / high?"; P(high) is the score. Needs `OPENROUTER_API_KEY` or `TYPESAFE_API_KEY`; **sends every prompt to OpenRouter / TypeSafe**. Levels in `config/jev.yaml` |
 
 **Label routers** pick from any number of models (`--models`, default `api-cheap api-mid
 api-strong`). They name the task type, then send the task to the cheapest model that passed
@@ -109,6 +110,7 @@ Output adds a line on label accuracy; per-task labels and picks go to `picks.csv
 | Router | Notes |
 |---|---|
 | `task-type` | The true task type (a perfect labeller): the simple DIY rule |
+| `jev` | TypeSafe's Jev picks among our models from their descriptions in `config/jev.yaml` (no stand-ins). Needs `OPENROUTER_API_KEY` or `TYPESAFE_API_KEY`; **sends every prompt to OpenRouter / TypeSafe** |
 | `notdiamond[-cost\|-latency\|-0..10]` | Not Diamond's pre-trained router picks the model itself (suffix = its tradeoff setting). Needs `NOT_DIAMOND_API_KEY` and `uv sync --extra notdiamond`; **sends every prompt to Not Diamond**. Model mapping in `config/notdiamond.yaml` |
 | `arch-router` | Katanemo Arch-Router 1.5B guesses the type from the prompt; routes in `config/arch_router.yaml`. Needs `uv sync --extra arch`; downloads ~3 GB once, runs locally. Licence needs a commercial agreement for commercial use |
 
@@ -207,7 +209,7 @@ Look at pass/fail agreement and the mean bias (judge − human). If agreement is
 config/models.yaml   model IDs, tiers, prices, judge model
 config/setups.yaml   what we compare
 data/seed.yaml       tasks
-src/routing_eval/    config, dataset, providers (Bedrock, Anthropic API, fake), graders, runner, oracle, report, routers (two-model replay), label_routers (task-type, Arch-Router), calibrate, cli
+src/routing_eval/    config, dataset, providers (Bedrock, Anthropic API, fake), graders, runner, oracle, report, routers (two-model replay), label_routers (task-type, Arch-Router, Not Diamond), jev, calibrate, cli
 scripts/             one-off probes (e.g. which models Bedrock prompt routers accept)
 tests/               offline tests (FakeProvider)
 results/<run>/       per-setup JSONL records, summary.csv, cost_quality.png

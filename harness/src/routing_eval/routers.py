@@ -86,7 +86,10 @@ def make_scorer(name: str) -> PromptScorer:
         return RandomScorer()
     if name.startswith("routellm-"):
         return RouteLLMScorer(name.removeprefix("routellm-"))
-    raise ValueError(f"Unknown router '{name}'. Try: random, routellm-bert, routellm-mf")
+    if name == "jev-score":
+        from .jev import JevScorer
+        return JevScorer()
+    raise ValueError(f"Unknown router '{name}'. Try: random, routellm-bert, routellm-mf, jev-score")
 
 
 def score_tasks(tasks: list[Task], scorer: PromptScorer, cache: Path) -> dict[str, dict]:

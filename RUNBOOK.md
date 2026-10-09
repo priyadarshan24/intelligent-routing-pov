@@ -27,7 +27,7 @@ git clone git@github.com:sahajsoft/intelligent-routing-pov.git
 cd intelligent-routing-pov/harness
 
 uv sync --extra plots --extra routellm --extra arch --extra notdiamond   # Python 3.12 from .python-version
-uv run pytest -q                                      # expect: 56 passed (offline, no keys)
+uv run pytest -q                                      # expect: 71 passed (offline, no keys)
 uv run routing-eval validate --check-references   # dataset sane? reference answers pass?
 ```
 
@@ -44,6 +44,7 @@ and never paste them into chat or a ticket.
 | `ANTHROPIC_API_KEY` | Baseline run and the LLM judge (Step 3) | Anthropic API |
 | `OPENAI_API_KEY` | Only the RouteLLM MF router (Step 6) | OpenAI embeddings: **task prompts are sent to OpenAI** |
 | `NOT_DIAMOND_API_KEY` | Only the Not Diamond router (Step 6) | Not Diamond: **task prompts are sent to Not Diamond** |
+| `OPENROUTER_API_KEY` (or `TYPESAFE_API_KEY`) | Only the Jev routers (Step 6) | Jev via OpenRouter (or TypeSafe directly): **task prompts are sent there** |
 
 Set them in your shell profile (or a secrets manager that exports them), then open a new
 terminal:
@@ -52,6 +53,7 @@ terminal:
 export ANTHROPIC_API_KEY='sk-ant-...'
 export OPENAI_API_KEY='sk-proj-...'       # optional, MF router only
 export NOT_DIAMOND_API_KEY='...'          # optional, Not Diamond router only
+export OPENROUTER_API_KEY='sk-or-...'     # optional, Jev routers (or TYPESAFE_API_KEY)
 ```
 
 Check they're set without printing them:
@@ -129,8 +131,8 @@ the recommended model, so **no Claude calls are made**. There are two kinds of r
 
 | Kind | Picks between | Routers |
 |---|---|---|
-| **Score routers** | Two models (`--weak`, `--strong`) | `random`, `routellm-bert`, `routellm-mf` |
-| **Label routers** | Any number (`--models`, default Haiku, Sonnet, Opus) | `task-type`, `arch-router`, `notdiamond` |
+| **Score routers** | Two models (`--weak`, `--strong`) | `random`, `routellm-bert`, `routellm-mf`, `jev-score` |
+| **Label routers** | Any number (`--models`, default Haiku, Sonnet, Opus) | `task-type`, `arch-router`, `notdiamond`, `jev` |
 
 ### 6a. Score routers (two models)
 
@@ -146,6 +148,10 @@ uv run routing-eval replay --run-name w1-api --router routellm-bert --weak api-c
 
 # RouteLLM MF: needs OPENAI_API_KEY with credit; sends prompts to OpenAI (< 1 cent)
 uv run routing-eval replay --run-name w1-api --router routellm-mf   --weak api-cheap --strong api-strong
+
+# Jev score: "how demanding is this: low / medium / high?"; P(high) is the score.
+# Needs OPENROUTER_API_KEY (or TYPESAFE_API_KEY); sends prompts to OpenRouter / TypeSafe
+uv run routing-eval replay --run-name w1-api --router jev-score     --weak api-cheap --strong api-strong
 ```
 
 Repeat each command with `--strong api-mid` to test Haiku vs Sonnet. Optional flags:
@@ -185,6 +191,17 @@ It doesn't support Sonnet 5.5 / Opus 5.5 yet, so it picks between Haiku 4.5, Son
 Opus 4.7, mapped to our tiers in `config/notdiamond.yaml`. Update that file when it adds
 newer models.
 
+**Jev** (TypeSafe AI) picks the model itself from plain-English descriptions of our three
+models, so there are no stand-ins. Needs `OPENROUTER_API_KEY` (billed to your OpenRouter
+balance) or `TYPESAFE_API_KEY`; sends every prompt to OpenRouter / TypeSafe:
+
+```bash
+uv run routing-eval replay --run-name w1-api --router jev
+```
+
+Model descriptions, the "how demanding" levels and the instructions are in `config/jev.yaml`.
+The call goes straight to Jev's API (no jev-router / LiteLLM needed) with the full prompt.
+
 ### Reading the output
 
 0. **Labels** (label routers only): how often the guessed task type was right.
@@ -215,6 +232,9 @@ score or label again.
 | Arch-Router (24/24 labels right) | Haiku / Sonnet / Opus | 46% | 79% | $0.368 |
 | Not Diamond (default) | Haiku / Sonnet 4.6 / Opus 4.7, mapped to ours | 17% | 88% | $0.722 |
 | Not Diamond, slider 2 | same | 38% | 71% | $0.288 |
+| Jev score (0.5 threshold) | Haiku / Sonnet | 58% | 75% | $0.358 |
+| Jev score, 80% to Sonnet | Haiku / Sonnet | | 96% | $0.447 |
+| Jev choice | Haiku / Sonnet / Opus | 58% | 71% | $0.350 |
 
 ## 7. Record the results
 
@@ -236,6 +256,8 @@ wasted money, wrong answers, and bottom line vs the oracle, plus the command to 
 | Arch-Router: labels all `other`, 0% matched | Reply not parsed (it uses single quotes), or a stale cache | Delete `results/<run>/router_labels/arch-router-*.jsonl` and re-run |
 | Not Diamond `400 Provider ... not recognized` | Model name it doesn't support, or wrong spelling (`claude-sonnet-4.6` uses a dot) | Check its supported-models page; update `config/notdiamond.yaml` |
 | `Cannot start: Not Diamond needs NOT_DIAMOND_API_KEY` | Key not set in this shell | Step 2 |
+| `Cannot start: Jev needs OPENROUTER_API_KEY or TYPESAFE_API_KEY` | Key not set in this shell | Step 2 |
+| `Can't read level probabilities from Jev answer` | Jev's reply format differs from what the parser expects | Share the printed answer; adjust `level_probabilities` in `src/routing_eval/jev.py` |
 | `Cannot start: router 'random' picks between two models` | Score router run without a model pair | Add `--weak` and `--strong` |
 | Torch or transformers fail to install | Wrong Python version | Keep Python 3.12 (`.python-version`); run `uv sync` again |
 | Bedrock `INVALID_PAYMENT_INSTRUMENT` | AWS Marketplace billing on the account | Use the `api-*` setups (Anthropic API) instead |
@@ -250,6 +272,7 @@ wasted money, wrong answers, and bottom line vs the oracle, plus the command to 
 | 6: random, BERT, task-type, Arch-Router | Free |
 | 6: MF | Under 1 cent (OpenAI embeddings) |
 | 6: Not Diamond | Under 1 cent per run ($0.05 per million tokens routed) |
+| 6: Jev | Input tokens only; each reply reports its cost (see the `typesafe/jev-1.13` page on OpenRouter) |
 
 Costs grow roughly in line with the number of tasks. A 300-task dataset would be about $27
 for the baseline.
