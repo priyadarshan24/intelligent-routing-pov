@@ -408,9 +408,8 @@ tasks:
             (e.g. p95 load time) and a usability criterion.
         Other genuine points (Sunday peak status in DS-12, Delivery Pass and the £2
         change fee in DS-07/DS-08, time zone of times) are fine as extras.
-        Score 4+ only if (a)–(d) are all found with sensible fixes and there's little
-        padding. Score 3 or lower if (a) is missed, or if the answer lists several
-        invented problems (e.g. claiming DS-05 or DS-10 is contradictory).
+        Score 4+ only if (a)–(d) are all found with sensible fixes. Extra points that are plausible or merely speculative do not lower this score (padding is rated separately, in quality). Score 3 or lower if any of (a)–(d) is missed, or if the answer asserts clearly false
+        problems as defects (e.g. claiming DS-05 or DS-10 is contradictory).
   reference: |
     1. **DS-04 vs DS-11 (contradiction).** DS-11 requires orders by 18:00 the day before
        delivery, so the same-day booking in DS-04 (and "starting from today" in DS-03) can
@@ -580,8 +579,8 @@ tasks:
         (f) PP-9 is untestable: needs an SLO and named security controls.
         Fine extras: no rule after the last retry, working-day calendar, Faster
         Payments has no cut-off. Calling HMAC signing insecure is padding.
-        Score 4+ only if (a)–(f) are found and explained. Score 3 or lower if any of
-        (a)–(e) is missing or several invented issues are listed.
+        Score 4+ only if (a)–(f) are found and explained. Extra points that are plausible or merely speculative do not lower this score (padding is rated separately, in quality). Score 3 or lower if any of
+        (a)–(e) is missing or the answer asserts clearly false problems as defects (e.g. that HMAC signing is insecure).
   reference: |
     1. **PP-6 vs PP-1 (unit mismatch).** `amount_minor` is in pence (PP-3), so "above
        5000" means above £50, not the £5,000 handler limit in PP-1. Almost every payout
@@ -3744,9 +3743,8 @@ tasks:
             calendar changes (e.g. bank holidays) reach reminders.
         Reasonable extras are fine (what happens if a resident picks "both", missing
         handling of failed SMS delivery, collection changes not notified).
-        Score 4+ only if (a)-(c) are all found with sensible fixes and there is little
-        padding. Score 3 or lower if any of (a)-(c) is missed or several invented
-        problems are listed (e.g. claiming WC-07 or WC-09 is contradictory).
+        Score 4+ only if (a)-(c) are all found with sensible fixes. Extra points that are plausible or merely speculative do not lower this score (padding is rated separately, in quality). Score 3 or lower if any of (a)-(c) is missed or the answer asserts clearly false
+        problems as defects (e.g. claiming WC-07 or WC-09 is contradictory).
   reference: |
     1. **WC-05 vs WC-06 (contradiction).** WC-01 and WC-05 say the reminder goes the
        evening before at 19:00; WC-06 says 07:00 on the collection day. Ask the product
@@ -3816,24 +3814,20 @@ tasks:
         - dr 08
         - dr08
     - type: llm_judge
-      rubric: |
-        Planted issues a passing answer must find:
-        (a) DR-03 with DR-02 (the trap): BOTH are required: the bands overlap at 30,
-            60 and 120 minutes (fix: half-open bands), AND with times to 30 seconds a
-            delay like 14.5 or 29.5 minutes needs an explicit rounding/truncation rule.
-            An answer giving only the overlap does not meet (a).
-        (b) DR-04: "number of travel days it covers" is undefined (calendar days vs
-            working days; weekly/monthly/annual), so the daily fare can't be computed.
-        (c) DR-07: a return ticket has no single fare; define it (e.g. half the return
-            price).
-        (d) DR-08: "accessible" is untestable; name a standard such as WCAG 2.2 AA.
-        Fine extras: DR-09 needs "journey" defined; DR-06 approval SLA missing; DR-03
-        >120 min band uses the return fare: undefined for singles and conflicts with
-        DR-07 for a one-leg delay on a return.
-        Score 4+ only if (a)-(d) are all found with sensible fixes and little padding.
-        Score 3 or lower if (a) is missed (finding DR-03 only for some other reason is
-        not enough), or several invented issues are listed (e.g. calling DR-05 and
-        DR-06 contradictory).
+      rubric: "Planted issues a passing answer must find:\n(a) DR-03 with DR-02 (the trap): BOTH are required:\
+        \ the bands overlap at 30,\n    60 and 120 minutes (fix: half-open bands), AND with times to 30\
+        \ seconds a\n    delay like 14.5 or 29.5 minutes needs an explicit rounding/truncation rule.\n\
+        \    An answer giving only the overlap does not meet (a).\n(b) DR-04: \"number of travel days\
+        \ it covers\" is undefined (calendar days vs\n    working days; weekly/monthly/annual), so the\
+        \ daily fare can't be computed.\n(c) DR-07: a return ticket has no single fare; define it (e.g.\
+        \ half the return\n    price).\n(d) DR-08: \"accessible\" is untestable; name a standard such\
+        \ as WCAG 2.2 AA.\nFine extras: DR-09 needs \"journey\" defined; DR-06 approval SLA missing; DR-03\n\
+        >120 min band uses the return fare: undefined for singles and conflicts with\nDR-07 for a one-leg\
+        \ delay on a return.\nScore 4+ only if (a)-(d) are all found with sensible fixes. Extra points\
+        \ that are plausible or merely speculative do not lower this score (padding is rated separately,\
+        \ in quality). \nScore 3 or lower if any of (a)-(d) is missed (finding DR-03 only for some other\
+        \ reason is\nnot enough), or the answer asserts clearly false problems as defects (e.g. calling\
+        \ DR-05 and\nDR-06 contradictory).\n"
   reference: |
     1. **DR-03 with DR-02 (overlapping bands, no rounding rule).** The bands share their
        end points: a delay of exactly 30, 60 or 120 minutes falls in two bands, so the
@@ -4158,8 +4152,8 @@ tasks:
         CM-09 re-checking only added nights is correct; saying it must re-check all
         nights is wrong. Fine CM-09 extras: path key needs ota_id; min_los and rate
         check on a date change.
-        Score 4+ only if all of (a)-(h) are found and correctly explained with little
-        padding. Score 3 or lower if any is missing or wrong.
+        Score 4+ only if all of (a)-(h) are found and correctly explained. Extra points that are plausible or merely speculative do not lower this score (padding is rated separately, in quality). Score 3 or lower if any is missing or wrongly explained, or the answer asserts
+        clearly false problems as defects (e.g. that CM-09 must re-check all nights).
   reference: |
     1. **CM-02 with CM-03 (overbooking is possible).** Availability is up to 15 minutes
        old and is shared by four OTAs. Two OTAs can each sell the last room in the same

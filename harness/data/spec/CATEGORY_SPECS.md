@@ -100,6 +100,11 @@ Rules that make graders discriminate:
 - **llm_judge rubric:** list the specific points a passing answer must contain, the
   trap and the errors that fail it, and an explicit bar: *"Score 4+ only if ...; score 3
   or lower if ..."*. Not "is it good?". Keep it under ~1,200 characters.
+- **Correctness rubrics fail only for missed or wrong content, never for padding.** An
+  answer that finds every planted issue but adds plausible extra points still passes;
+  padding and precision are rated by the quality rubric. Fail it only for a missed
+  required point or a clearly false claim. (In the 99-task baseline, "little padding" in
+  five rubrics made every model fail tasks they had in fact solved.)
 - Prefer `all_of` (contains + judge) over judge-only whenever there's something checkable
   (planted issues, a required decision, a number).
 
