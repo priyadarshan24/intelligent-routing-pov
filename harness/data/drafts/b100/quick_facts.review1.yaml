@@ -1,0 +1,29 @@
+round: 1
+summary: "Five quick_facts tasks (1 easy, 3 medium, 1 hard); validate --check-references passes and every fact checked out against the RFCs, the JLS, the Kafka 3.7 producer config/source and PostgreSQL 16 lock/RI behaviour. The Kafka hard task is legitimately hard (a realistic multi-service config audit with interacting silent-downgrade vs throw rules, which Haiku failed), and the Postgres task is correctly relabelled medium after Haiku passed it. One grader gap: the TLS task's 'answer: 1' substring also accepts a wrong 'ANSWER: 1.5'. Spread nit: 3 of 5 tasks are domain:healthcare. No near-duplicates of the pilot quick_facts tasks (fact-k8s-daemonset, fact-kafka-segment-ms-retention)."
+tasks:
+  - id: fact-http-429-rate-limit
+    verdict: accept
+    failed_checks: []
+    evidence: "RFC 6585 s4 is correct. 'Use 429 ... ANSWER: 429' passes; 'ANSWER: 503' and 'ANSWER: 403' fail. Easy routine question, which is fine for this label."
+    fixes: []
+  - id: fact-java-integer-cache-equality
+    verdict: accept
+    failed_checks: []
+    evidence: "The JLS 5.1.7 guaranteed cache range -128..127 is correct, and the prompt rules out AutoBoxCacheMax. 'ANSWER: `127`' passes; 'ANSWER: 128' and 'ANSWER: 255' fail. The trap (reference equality on boxed Integers) is real. A classic, so it may measure as easy, but the medium label is defensible."
+    fixes: []
+  - id: fact-tls13-mtls-round-trips
+    verdict: revise
+    failed_checks: [C2]
+    evidence: "The fact is correct (RFC 8446: 1-RTT full handshake, CertificateRequest in the server's first flight, client app data after its Finished). 'ANSWER: 1' and 'ANSWER: one' pass; 'ANSWER: 2' and 'ANSWER: 3' fail. But 'ANSWER: 1.5' also PASSES because 'answer: 1' is a substring match. 1.5 RTT is a real misconception for mutual auth (it counts the client's second flight), so a plausible wrong answer is graded correct."
+    fixes:
+      - "Change the required line to 'ANSWER: <integer> RTT' and match ['answer: 1 rtt', 'answer: `1` rtt', 'answer: 1 round trip', 'answer: one rtt', 'answer: one round trip'] so that 'ANSWER: 1.5 RTT' no longer matches. Update the reference's last line to 'ANSWER: 1 RTT'."
+  - id: fact-kafka-producer-idempotence-ordering
+    verdict: accept
+    failed_checks: []
+    evidence: "I checked each producer against ProducerConfig.postProcessAndValidateIdempotenceConfigs (3.7). Implicit idempotence plus a conflict downgrades silently (B, D, F); explicit idempotence plus a conflict throws (E); transactional.id is validated after the downgrade, so H throws. KafkaProducer.configureDeliveryTimeout throws for an explicit 20000 < 0+30000 (I; linger.ms is 0 in 3.x). C is ordered (in-flight 1) but duplicates. F has no retries, so neither reorders nor duplicates. The reference is correct. The correct answer passes in spaced and unspaced forms. These fail: Haiku-style [B,D,E,F,H,I] for fails-to-start, missing I, missing H, missing C in DUPLICATES, and F wrongly included in REORDER/DUPLICATES. The probe shows Haiku fails. The difficulty comes from documented interacting rules in a realistic config audit, so it passes C8. Version 3.7.1 is stated and tagged recency."
+    fixes: []
+  - id: fact-postgres-lock-queue-migration
+    verdict: accept
+    failed_checks: []
+    evidence: "The reference is correct for PG16. The lock.c waitMask check queues every new request on appointments behind T2's ACCESS EXCLUSIVE. S7 is already held by T1 (locallock), so it runs. S3 takes RowShare on appointments via RI_FKey_check. S5 and S12 take RowShare via ri_restrict, with table_open before any row match; S12's key change makes RI_FKey_pk_upd_check_required true. S4 and S9 skip RI via the *_upd_check_required shortcuts. S11 has no delete-side RI. S10 parse-analysis takes ACCESS SHARE. The correct answer passes in both spacings. These fail: no-FK [S1,S6,S10], including S7, missing S12, missing S10, and over-including S4/S9/S11. Relabelling to medium after the Haiku pass is correct; it keeps trap and concurrency tags. Minor nit (non-blocking): the prompt doesn't say that ids 9001 and 100 don't already exist. You could add 'and new ids are unused' next to 'All referenced rows exist'."
+    fixes: []

@@ -1,0 +1,105 @@
+round: 2
+summary: >-
+  The round-1 fixes were applied to all four tasks and `validate --check-references` passes.
+  story-audit-findings-backlog and adr-provisioning-event-stream are now clean. The payout
+  task has earned its frontier tag (the £5,000 limit now sits in PP-1 and the PP-4/PP-10
+  retry trap is planted), but two contains groups still need work: the new PP-10 group
+  rejects correct answers worded differently, and in the slot-booking task the "hold" phrase
+  I suggested in round 1 matches "stakeholder" and "holders", so its DS-06 group passes
+  almost any answer.
+tasks:
+  - id: story-audit-findings-backlog
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      Round-1 fixes applied. The grader is now llm_judge only (check-answer reports
+      "judge-only grader, nothing objective to check"), and the rubric is down to 1,041
+      characters with item (1) shortened as suggested. The rubric lists (1)–(4), names the
+      three traps (card data already logged, big-bang AUD-1 cutover, 15-minute tokens for
+      every app user at once) and has an explicit 4+/3- bar. The prompt gives every fact
+      the traps depend on: 400-day OpenSearch retention, the APM vendor, 30% of users a
+      release behind for about 3 months, no refresh tokens in the current apps, other teams
+      planning 2 weeks ahead, rolling deploys. The reference meets every rubric point. The
+      hard label fits: three interacting traps plus cross-team sequencing.
+      Nit, not blocking: "treated as a PCI incident" sits inside required point (1). A judge
+      might mark down an answer that purges the data and brings in Security but doesn't say
+      "PCI". Consider "(e.g. treated as a PCI incident)".
+    fixes: []
+
+  - id: reqrev-delivery-slot-booking
+    verdict: revise
+    failed_checks: [C2]
+    evidence: >-
+      Round-1 fixes applied. The "contradict/conflict" group is replaced by a DS-04 id
+      group, and the DS-06 group is widened. But the bare "hold" I suggested in round 1
+      matches inside "stakeholder", "Delivery Pass holders", "threshold" and "household",
+      so almost any answer passes the DS-06 explanation group.
+      check-answer (scratch slot_wrong.md, slot_wrong2.md, slot_wrong_nohold.md): three
+      wrong answers pass the whole contains part. Each misses the DS-04 vs DS-11
+      contradiction and says nothing about releasing the DS-06 hold. Instead DS-06 is only
+      "what happens to the payment if the card is declined". They pass on "stakeholder(s)"
+      or "Delivery Pass holders".
+      I tested the fix below on a scratch copy (g1-fixed.yaml):
+        - all three wrong answers fail;
+        - correct answers worded differently still pass (slot_right.md via "abandon",
+          slot_right2.md via "lapse");
+        - the reference still passes.
+      The DS-04 vs DS-11 contradiction itself can't be checked by id groups (the wrong
+      answer cites both ids for other reasons). That's acceptable because rubric (a) makes
+      it a hard fail. C5 is still fine: medium, tagged trap and conflicting_requirements.
+    fixes:
+      - "In the DS-06 explanation group, replace the bare \"hold\" with specific forms: \"hold time\", \"hold period\", \"hold expir\", \"hold window\", \"hold timeout\", \"on hold\", \"-minute hold\", \" minute hold\", \"hold the slot\", \"holds the slot\", \"hold lapse\"."
+      - "In the same group, replace the bare \"locked\" with \"locked up\", \"locks up\", \"lock the slot\", \"locks the slot\". Bare \"locked\" matches e.g. \"account locked\"."
+
+  - id: reqrev-claims-payout-api
+    verdict: revise
+    failed_checks: [C3]
+    evidence: >-
+      Round-1 fixes applied:
+        - the pence group now has "£50:", "50 gbp", "gbp 50", "500_000" etc.;
+        - the timezone group has "london time", "clocks change", "wall clock";
+        - the £5,000 rule moved to PP-1;
+        - PP-10 now says X-Timestamp is the time of the status change, with a new contains
+          group and rubric point (e).
+      The rubric is 1,088 characters.
+      I checked the facts. Retries go out at 1, 3, 7, 15, 31 and 63 minutes cumulative, so
+      from the third retry on every attempt is more than 5 minutes past the event time.
+      During BST, 15:30 local is 14:30 UTC, so the reference's 15:30–16:30 window is right.
+      C5 is now credible for frontier: finding (a) means reading PP-1, PP-3 and PP-6
+      together, and (e) means combining PP-4 with PP-10.
+      check-answer: wrong answers fail as they should:
+        - no PP-10 point (pay_wrong_noPP10.md);
+        - PP-10 padded with "HMAC is weak, short replay window" (pay_wrong_pad.md);
+        - PP-6 read only as an at/above boundary question (pay_wrong_pence.md).
+      But two correct PP-10 explanations fail the new group:
+        - pay_right1.md: "by the 7-minute retry it is older than 5 minutes and the garage
+          refuses it; stamp each attempt with when it is dispatched";
+        - pay_right2.md: "retries reuse the original X-Timestamp, so from the 7-minute retry
+          garages reject every attempt as expired. Put the delivery time in the header".
+      Answers that use "fresh timestamp" or "re-sign" pass (pay_right3.md, pay_right4.md).
+      I tested the synonyms below on a scratch copy. All four correct variants pass, all
+      wrong answers still fail, including a padding answer that says a signature is
+      "refused" (pay_wrong_pad2.md, which is why bare "refused" is not on the list), and
+      the reference passes.
+    fixes:
+      - "Add to the PP-4 + PP-10 group: \"delivery time\", \"time of delivery\", \"dispatch\", \"when it is sent\", \"when it's sent\", \"when it was sent\", \"as expired\", \"reject every\", \"rejects every\", \"refuses it\", \"per attempt\", \"each attempt\", \"every attempt\", \"original timestamp\", \"original x-timestamp\", \"same x-timestamp\", \"same timestamp\". Don't add bare \"refused\" or \"older than 5 minutes\": both show up in padding answers about the replay window."
+
+  - id: adr-provisioning-event-stream
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      Round-1 fix applied: `long_context` is replaced by `conflicting_requirements`. Tags are
+      now [trap, conflicting_requirements], which matches the real trap (the developers'
+      Kafka preference against the platform team's no-self-hosted-stateful rule, and SQS
+      FIFO as the tempting "simplest" option that fails 30-day replay).
+      check-answer:
+        - 'DECISION: 2' fails;
+        - 'Decision: Option 3' passes;
+        - 'DECISION: 3 (Kinesis Data Streams)' after a line listing options 1, 2, 4 passes.
+      The reference passes validate. The facts are unchanged and correct:
+        - SQS retention is at most 14 days and messages are deleted once consumed;
+        - EventBridge has no ordering guarantee;
+        - Kinesis retention extends up to 365 days;
+        - on-demand mode handles 300/s.
+      The rubric is 1,064 characters with an explicit bar. The medium label fits.
+    fixes: []

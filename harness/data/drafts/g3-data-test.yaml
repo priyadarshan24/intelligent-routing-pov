@@ -1,0 +1,688 @@
+# Pilot batch, group 3 (data and test): data_api_design, sql_generation,
+# unit_test_generation. 2 easy, 2 medium (trap), 2 hard (frontier).
+
+tasks:
+
+  # ---------------------------------------------------------------- data_api_design
+  - id: schema-warehouse-bins
+    task_type: data_api_design
+    difficulty: easy
+    tags: [domain:logistics]
+    source: synthetic
+    prompt: |
+      Northwind Freight is building a small warehouse-management service. Design the SQLite
+      schema for warehouses and their storage bins.
+
+      Use exactly these tables and columns (add constraints, keys and defaults as needed):
+
+      - `warehouses(id, code, name)`
+      - `bins(id, warehouse_id, bin_code, capacity_units, is_active)`
+
+      Requirements:
+
+      1. `id` columns are integer primary keys.
+      2. Every warehouse has a `code` and a `name`. Warehouse codes are unique.
+      3. Every bin belongs to an existing warehouse and has a `bin_code`. Bin codes are
+         unique within a warehouse; different warehouses may reuse the same bin code
+         (both Leeds and Bristol have a bin `A-01`).
+      4. `capacity_units` is required and must be greater than zero.
+      5. `is_active` is 0 or 1 and defaults to 1 when not supplied.
+      6. Deleting a warehouse deletes all of its bins.
+
+      SQLite DDL only, no INSERTs; foreign keys are enforced. Return only the DDL in a
+      ```sql block.
+    grader:
+      type: sql_schema
+      accept:
+        - INSERT INTO warehouses (id, code, name) VALUES (1, 'LDS', 'Leeds DC');
+        - INSERT INTO warehouses (id, code, name) VALUES (2, 'BRS', 'Bristol DC');
+        - INSERT INTO bins (id, warehouse_id, bin_code, capacity_units, is_active) VALUES (1, 1, 'A-01', 120, 1);
+        - INSERT INTO bins (id, warehouse_id, bin_code, capacity_units, is_active) VALUES (2, 1, 'A-02', 80, 0);
+        - INSERT INTO bins (id, warehouse_id, bin_code, capacity_units, is_active) VALUES (3, 2, 'A-01', 60, 1);
+        - INSERT INTO bins (id, warehouse_id, bin_code, capacity_units) VALUES (4, 2, 'B-07', 1);
+      reject:
+        - INSERT INTO warehouses (id, code, name) VALUES (3, 'LDS', 'Leeds Overflow');
+        - INSERT INTO warehouses (id, code, name) VALUES (3, 'MAN', NULL);
+        - INSERT INTO warehouses (id, code, name) VALUES (3, NULL, 'Manchester DC');
+        - INSERT INTO bins (id, warehouse_id, bin_code, capacity_units) VALUES (10, 99, 'Z-01', 10);
+        - INSERT INTO bins (id, warehouse_id, bin_code, capacity_units) VALUES (10, NULL, 'Z-01', 10);
+        - INSERT INTO bins (id, warehouse_id, bin_code, capacity_units) VALUES (10, 1, 'A-01', 10);
+        - INSERT INTO bins (id, warehouse_id, bin_code, capacity_units) VALUES (10, 1, NULL, 10);
+        - INSERT INTO bins (id, warehouse_id, bin_code, capacity_units) VALUES (10, 1, 'C-01', 0);
+        - INSERT INTO bins (id, warehouse_id, bin_code, capacity_units) VALUES (10, 1, 'C-01', -5);
+        - INSERT INTO bins (id, warehouse_id, bin_code, capacity_units) VALUES (10, 1, 'C-01', NULL);
+        - INSERT INTO bins (id, warehouse_id, bin_code, capacity_units, is_active) VALUES (10, 1, 'C-01', 10, 2);
+      checks:
+        - query: SELECT is_active FROM bins WHERE id = 4;
+          rows: [[1]]
+        - setup: DELETE FROM warehouses WHERE id = 1;
+          query: SELECT COUNT(*) FROM bins;
+          rows: [[2]]
+    reference: |
+      CREATE TABLE warehouses (
+        id   INTEGER PRIMARY KEY,
+        code TEXT NOT NULL UNIQUE,
+        name TEXT NOT NULL
+      );
+
+      CREATE TABLE bins (
+        id             INTEGER PRIMARY KEY,
+        warehouse_id   INTEGER NOT NULL REFERENCES warehouses(id) ON DELETE CASCADE,
+        bin_code       TEXT NOT NULL,
+        capacity_units INTEGER NOT NULL CHECK (capacity_units > 0),
+        is_active      INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+        UNIQUE (warehouse_id, bin_code)
+      );
+
+  - id: schema-policy-version-validity
+    task_type: data_api_design
+    difficulty: hard
+    tags: [frontier, trap, edge_case, domain:insurance]
+    source: synthetic
+    prompt: |
+      A UK motor-insurance platform used by several brokers keeps every change to a policy as
+      a new version with its own validity period. Design the SQLite schema.
+
+      Use exactly these tables and columns (add constraints, keys, indexes and triggers as
+      needed):
+
+      - `policies(id, broker_id, policy_number)`
+      - `policy_versions(id, policy_id, version_no, valid_from, valid_to, premium_pence)`
+
+      Requirements:
+
+      1. `id` columns are integer primary keys. `broker_id` is a required integer (brokers
+         live in another service, so there is no brokers table).
+      2. Every policy has a `policy_number`. Each broker numbers its own policies, so a
+         policy number is unique for that broker; two brokers may use the same number.
+      3. Every version belongs to an existing policy. `version_no` is a positive integer,
+         unique within its policy.
+      4. `valid_from` is required. `valid_to` may be NULL, meaning the version applies until
+         further notice. A version applies from the start of `valid_from` up to, but not
+         including, `valid_to`, so when `valid_to` is set it must be after `valid_from`.
+      5. Both dates are stored as text in `YYYY-MM-DD` form and must be real calendar dates.
+      6. The versions of one policy must never overlap in time, including after an existing
+         version's dates are edited. Versions of different policies are independent.
+      7. `premium_pence` is a required whole number of pence, zero or more.
+      8. A policy that has versions must not be deletable, because versions are the audit
+         trail. A policy without versions can be deleted.
+
+      SQLite DDL only (tables, indexes, triggers), no INSERTs; foreign keys are enforced.
+      Return only the DDL in a ```sql block.
+    grader:
+      type: sql_schema
+      accept:
+        - INSERT INTO policies (id, broker_id, policy_number) VALUES (1, 10, 'MTR-1001');
+        - INSERT INTO policies (id, broker_id, policy_number) VALUES (2, 20, 'MTR-1001');
+        - INSERT INTO policies (id, broker_id, policy_number) VALUES (3, 10, 'MTR-1002');
+        - INSERT INTO policy_versions (id, policy_id, version_no, valid_from, valid_to, premium_pence) VALUES (1, 1, 1, '2025-01-01', '2025-07-01', 48000);
+        - INSERT INTO policy_versions (id, policy_id, version_no, valid_from, valid_to, premium_pence) VALUES (2, 1, 2, '2025-07-01', NULL, 51500);
+        - INSERT INTO policy_versions (id, policy_id, version_no, valid_from, valid_to, premium_pence) VALUES (3, 2, 1, '2025-03-01', '2025-09-01', 0);
+        - INSERT INTO policy_versions (id, policy_id, version_no, valid_from, valid_to, premium_pence) VALUES (4, 2, 2, '2025-10-15', '2026-03-01', 30500);
+        - UPDATE policy_versions SET premium_pence = 49900 WHERE id = 1;
+        - UPDATE policy_versions SET valid_to = '2025-06-30' WHERE id = 3;
+      reject:
+        # 2: per-broker uniqueness
+        - INSERT INTO policies (id, broker_id, policy_number) VALUES (4, 10, 'MTR-1001');
+        - INSERT INTO policies (id, broker_id, policy_number) VALUES (4, NULL, 'MTR-2000');
+        - INSERT INTO policies (id, broker_id, policy_number) VALUES (4, 10, NULL);
+        # 3: parent and version numbering
+        - INSERT INTO policy_versions (id, policy_id, version_no, valid_from, valid_to, premium_pence) VALUES (20, 99, 1, '2025-01-01', NULL, 100);
+        - INSERT INTO policy_versions (id, policy_id, version_no, valid_from, valid_to, premium_pence) VALUES (20, 2, 2, '2027-01-01', '2027-06-01', 100);
+        - INSERT INTO policy_versions (id, policy_id, version_no, valid_from, valid_to, premium_pence) VALUES (20, 3, 0, '2025-01-01', NULL, 100);
+        # 4: ordering of the period
+        - INSERT INTO policy_versions (id, policy_id, version_no, valid_from, valid_to, premium_pence) VALUES (20, 3, 1, NULL, '2025-05-01', 100);
+        - INSERT INTO policy_versions (id, policy_id, version_no, valid_from, valid_to, premium_pence) VALUES (20, 3, 1, '2025-05-01', '2025-05-01', 100);
+        - INSERT INTO policy_versions (id, policy_id, version_no, valid_from, valid_to, premium_pence) VALUES (20, 3, 1, '2025-05-01', '2025-04-01', 100);
+        # 5: real calendar dates
+        - INSERT INTO policy_versions (id, policy_id, version_no, valid_from, valid_to, premium_pence) VALUES (20, 3, 1, '2025-02-30', NULL, 100);
+        - INSERT INTO policy_versions (id, policy_id, version_no, valid_from, valid_to, premium_pence) VALUES (20, 3, 1, '2025-1-05', NULL, 100);
+        - INSERT INTO policy_versions (id, policy_id, version_no, valid_from, valid_to, premium_pence) VALUES (20, 3, 1, '2025-01-05', '2025-13-01', 100);
+        # 6: overlap within a policy (insert)
+        - INSERT INTO policy_versions (id, policy_id, version_no, valid_from, valid_to, premium_pence) VALUES (20, 1, 3, '2026-01-01', '2026-06-01', 100);
+        - INSERT INTO policy_versions (id, policy_id, version_no, valid_from, valid_to, premium_pence) VALUES (20, 2, 3, '2026-02-01', '2026-04-01', 100);
+        - INSERT INTO policy_versions (id, policy_id, version_no, valid_from, valid_to, premium_pence) VALUES (20, 2, 3, '2025-01-01', '2026-12-31', 100);
+        - INSERT INTO policy_versions (id, policy_id, version_no, valid_from, valid_to, premium_pence) VALUES (20, 2, 3, '2024-01-01', NULL, 100);
+        # 6: overlap within a policy (edit)
+        - UPDATE policy_versions SET valid_to = NULL WHERE id = 1;
+        - UPDATE policy_versions SET valid_from = '2025-06-01' WHERE id = 2;
+        - UPDATE policy_versions SET valid_to = '2025-11-01' WHERE id = 3;
+        # 7: premium
+        - INSERT INTO policy_versions (id, policy_id, version_no, valid_from, valid_to, premium_pence) VALUES (20, 3, 1, '2025-01-01', NULL, -1);
+        - INSERT INTO policy_versions (id, policy_id, version_no, valid_from, valid_to, premium_pence) VALUES (20, 3, 1, '2025-01-01', NULL, NULL);
+        # 8: delete protection
+        - DELETE FROM policies WHERE id = 1;
+      checks:
+        - setup: DELETE FROM policies WHERE id = 3;
+          query: SELECT COUNT(*) FROM policies;
+          rows: [[2]]
+        - setup: |
+            INSERT INTO policy_versions (id, policy_id, version_no, valid_from, valid_to, premium_pence)
+            VALUES (30, 2, 3, '2025-06-30', '2025-10-15', 100);
+          query: SELECT COUNT(*) FROM policy_versions WHERE policy_id = 2;
+          rows: [[3]]
+    reference: |
+      CREATE TABLE policies (
+        id            INTEGER PRIMARY KEY,
+        broker_id     INTEGER NOT NULL,
+        policy_number TEXT NOT NULL,
+        UNIQUE (broker_id, policy_number)
+      );
+
+      CREATE TABLE policy_versions (
+        id            INTEGER PRIMARY KEY,
+        policy_id     INTEGER NOT NULL REFERENCES policies(id) ON DELETE RESTRICT,
+        version_no    INTEGER NOT NULL CHECK (version_no > 0),
+        valid_from    TEXT NOT NULL CHECK (date(valid_from) IS valid_from),
+        valid_to      TEXT CHECK (valid_to IS NULL OR date(valid_to) IS valid_to),
+        premium_pence INTEGER NOT NULL CHECK (premium_pence >= 0),
+        CHECK (valid_to IS NULL OR valid_to > valid_from),
+        UNIQUE (policy_id, version_no)
+      );
+
+      -- Half-open intervals [valid_from, valid_to); NULL valid_to = open-ended.
+      -- Two periods overlap when each starts before the other ends.
+      CREATE TRIGGER policy_versions_no_overlap_insert
+      BEFORE INSERT ON policy_versions
+      WHEN EXISTS (
+        SELECT 1 FROM policy_versions v
+        WHERE v.policy_id = NEW.policy_id
+          AND v.valid_from < COALESCE(NEW.valid_to, '9999-12-31')
+          AND NEW.valid_from < COALESCE(v.valid_to, '9999-12-31')
+      )
+      BEGIN
+        SELECT RAISE(ABORT, 'policy version overlaps an existing version');
+      END;
+
+      CREATE TRIGGER policy_versions_no_overlap_update
+      BEFORE UPDATE OF policy_id, valid_from, valid_to ON policy_versions
+      WHEN EXISTS (
+        SELECT 1 FROM policy_versions v
+        WHERE v.policy_id = NEW.policy_id
+          AND v.id <> OLD.id
+          AND v.valid_from < COALESCE(NEW.valid_to, '9999-12-31')
+          AND NEW.valid_from < COALESCE(v.valid_to, '9999-12-31')
+      )
+      BEGIN
+        SELECT RAISE(ABORT, 'policy version overlaps an existing version');
+      END;
+
+  # ---------------------------------------------------------------- sql_generation
+  - id: sql-branch-settled-debits
+    task_type: sql_generation
+    difficulty: medium
+    tags: [trap, edge_case, numeric, domain:banking]
+    source: synthetic
+    prompt: |
+      SQLite schema for a retail bank's reporting replica:
+      ```sql
+      CREATE TABLE accounts (
+        id             INTEGER PRIMARY KEY,
+        account_number TEXT NOT NULL UNIQUE,
+        branch         TEXT NOT NULL            -- e.g. 'LEEDS', 'YORK'
+      );
+      CREATE TABLE transactions (
+        id           INTEGER PRIMARY KEY,
+        account_id   INTEGER NOT NULL REFERENCES accounts(id),
+        posted_at    TEXT NOT NULL,             -- UTC, 'YYYY-MM-DD HH:MM:SS'
+        direction    TEXT NOT NULL,             -- 'debit' | 'credit'
+        amount_pence INTEGER NOT NULL,          -- always positive
+        status       TEXT NOT NULL              -- 'settled' | 'pending' | 'reversed'
+      );
+      ```
+      The branch manager in Leeds wants a September 2025 (UTC) report: for every account in
+      the 'LEEDS' branch, the total value of settled debits posted that month, in pounds.
+      Accounts with no settled debits that month must still appear with 0.
+
+      Return two columns: `account_number` and `total_debits_gbp` (a number, not formatted
+      text), ordered by `account_number`. Write one SQLite query and return only the query
+      in a ```sql block.
+    grader:
+      type: sql_result
+      order_matters: true
+      schema: |
+        CREATE TABLE accounts (id INTEGER PRIMARY KEY, account_number TEXT NOT NULL UNIQUE,
+                               branch TEXT NOT NULL);
+        CREATE TABLE transactions (id INTEGER PRIMARY KEY, account_id INTEGER NOT NULL,
+                                   posted_at TEXT NOT NULL, direction TEXT NOT NULL,
+                                   amount_pence INTEGER NOT NULL, status TEXT NOT NULL);
+        INSERT INTO accounts VALUES
+          (1, '40112233', 'LEEDS'), (2, '40118899', 'LEEDS'), (3, '40110001', 'LEEDS'),
+          (4, '50220044', 'YORK'),  (5, '40115566', 'LEEDS');
+        INSERT INTO transactions VALUES
+          (1,  1, '2025-08-31 23:59:59', 'debit',  5000, 'settled'),
+          (2,  1, '2025-09-01 00:00:00', 'debit',  1999, 'settled'),
+          (3,  1, '2025-09-14 12:30:00', 'debit',   250, 'settled'),
+          (4,  1, '2025-09-30 18:45:10', 'debit',  4575, 'settled'),
+          (5,  1, '2025-10-01 00:00:00', 'debit',  9999, 'settled'),
+          (6,  1, '2025-09-20 09:00:00', 'credit', 200000, 'settled'),
+          (7,  1, '2025-09-29 10:00:00', 'debit',  1200, 'pending'),
+          (8,  2, '2025-09-10 08:15:00', 'debit',  3000, 'reversed'),
+          (9,  2, '2025-09-11 08:15:00', 'credit', 3000, 'settled'),
+          (10, 4, '2025-09-12 14:00:00', 'debit',  7777, 'settled'),
+          (11, 5, '2025-09-30 23:59:59', 'debit',   149, 'settled'),
+          (12, 5, '2025-09-05 07:00:00', 'debit',   100, 'settled');
+    reference: |
+      SELECT a.account_number,
+             COALESCE(SUM(t.amount_pence), 0) / 100.0 AS total_debits_gbp
+      FROM accounts a
+      LEFT JOIN transactions t
+        ON t.account_id = a.id
+       AND t.direction = 'debit'
+       AND t.status = 'settled'
+       AND t.posted_at >= '2025-09-01'
+       AND t.posted_at <  '2025-10-01'
+      WHERE a.branch = 'LEEDS'
+      GROUP BY a.id, a.account_number
+      ORDER BY a.account_number;
+
+  - id: sql-continuous-cover-spells
+    task_type: sql_generation
+    difficulty: hard
+    tags: [frontier, trap, edge_case, domain:healthcare]
+    source: synthetic
+    prompt: |
+      A health insurer stores each member's cover as periods that were bought separately
+      (renewals, top-ups, mid-term upgrades), so periods can be adjacent, overlap or sit
+      entirely inside one another.
+
+      SQLite schema:
+      ```sql
+      CREATE TABLE members (id INTEGER PRIMARY KEY, name TEXT NOT NULL);
+      CREATE TABLE cover_periods (
+        id         INTEGER PRIMARY KEY,
+        member_id  INTEGER NOT NULL REFERENCES members(id),
+        start_date TEXT NOT NULL,   -- 'YYYY-MM-DD', first covered day
+        end_date   TEXT NOT NULL,   -- 'YYYY-MM-DD', last covered day (inclusive)
+        status     TEXT NOT NULL    -- 'active' | 'void' (void periods never gave cover)
+      );
+      ```
+      A "spell" is a maximal run of continuous cover: consecutive covered days with no
+      uncovered day in between. Cover that ends on 31 March and resumes on 1 April is one
+      spell.
+
+      Write one SQLite query that returns, for every member (including members who never
+      had cover): `member_id`, `spells` (number of spells; 0 if none) and `longest_spell_days`
+      (number of days in the longest spell, counting both the first and last day; NULL if no
+      spells). Order by `member_id`. Return only the query in a ```sql block.
+    grader:
+      type: sql_result
+      order_matters: true
+      schema: |
+        CREATE TABLE members (id INTEGER PRIMARY KEY, name TEXT NOT NULL);
+        CREATE TABLE cover_periods (id INTEGER PRIMARY KEY, member_id INTEGER NOT NULL,
+                                    start_date TEXT NOT NULL, end_date TEXT NOT NULL,
+                                    status TEXT NOT NULL);
+        INSERT INTO members VALUES
+          (1, 'Aoife Byrne'), (2, 'Tomasz Nowak'), (3, 'Grace Mensah'), (4, 'Ravi Iyer'),
+          (5, 'Lena Fischer'), (6, 'Owen Price'), (7, 'Mei Tan');
+        INSERT INTO cover_periods VALUES
+          -- 1: adjacent renewal, then a gap: 2 spells, longest 181
+          (1,  1, '2025-01-01', '2025-03-31', 'active'),
+          (2,  1, '2025-04-01', '2025-06-30', 'active'),
+          (3,  1, '2025-08-01', '2025-08-31', 'active'),
+          -- 2: long period with shorter ones nested inside: 1 spell, 365
+          (4,  2, '2025-01-01', '2025-12-31', 'active'),
+          (5,  2, '2025-02-01', '2025-02-28', 'active'),
+          (6,  2, '2025-06-01', '2025-06-30', 'active'),
+          -- 3: only void cover: 0 spells
+          (7,  3, '2025-01-01', '2025-12-31', 'void'),
+          -- 4: a void period would bridge the gap: 2 spells, longest 31
+          (8,  4, '2025-01-01', '2025-01-31', 'active'),
+          (9,  4, '2025-02-01', '2025-02-28', 'void'),
+          (10, 4, '2025-03-01', '2025-03-31', 'active'),
+          -- 5: no periods at all
+          -- 6: one uncovered day (11 Jan) splits; duplicate rows; leap-day spell
+          (11, 6, '2025-01-01', '2025-01-10', 'active'),
+          (12, 6, '2025-01-12', '2025-01-20', 'active'),
+          (13, 6, '2024-02-01', '2024-03-01', 'active'),
+          (14, 6, '2024-02-01', '2024-03-01', 'active'),
+          -- 7: same start date, then overlap chain across a year end: 1 spell, 47
+          (15, 7, '2025-12-01', '2025-12-05', 'active'),
+          (16, 7, '2025-12-01', '2025-12-31', 'active'),
+          (17, 7, '2025-12-20', '2026-01-10', 'active'),
+          (18, 7, '2026-01-11', '2026-01-16', 'active');
+    reference: |
+      WITH p AS (
+        SELECT id, member_id, start_date, end_date,
+               MAX(end_date) OVER (
+                 PARTITION BY member_id ORDER BY start_date, end_date, id
+                 ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
+               ) AS prev_max_end
+        FROM cover_periods
+        WHERE status = 'active'
+      ),
+      flagged AS (
+        SELECT *,
+               CASE WHEN prev_max_end IS NULL
+                         OR julianday(start_date) > julianday(prev_max_end) + 1
+                    THEN 1 ELSE 0 END AS new_spell
+        FROM p
+      ),
+      grouped AS (
+        SELECT *,
+               SUM(new_spell) OVER (
+                 PARTITION BY member_id ORDER BY start_date, end_date, id
+                 ROWS UNBOUNDED PRECEDING
+               ) AS spell_no
+        FROM flagged
+      ),
+      spells AS (
+        SELECT member_id, spell_no,
+               CAST(julianday(MAX(end_date)) - julianday(MIN(start_date)) + 1 AS INTEGER) AS days
+        FROM grouped
+        GROUP BY member_id, spell_no
+      )
+      SELECT m.id AS member_id,
+             COUNT(s.spell_no) AS spells,
+             MAX(s.days) AS longest_spell_days
+      FROM members m
+      LEFT JOIN spells s ON s.member_id = m.id
+      GROUP BY m.id
+      ORDER BY m.id;
+
+  # ---------------------------------------------------------------- unit_test_generation
+  - id: testgen-courier-shipping-fee
+    task_type: unit_test_generation
+    difficulty: easy
+    tags: [domain:retail]
+    source: synthetic
+    prompt: |
+      Write tests for this function as plain `assert` statements (no test framework). The
+      function is already defined in scope: do not redefine or import it. Plain asserts
+      only. Return only the tests in a ```python block.
+
+      ```python
+      def shipping_fee(weight_kg: float) -> float:
+          """Parcel fee in GBP on the Brightcart courier tariff.
+
+          0 < weight <= 2 kg   -> 3.50
+          2 < weight <= 10 kg  -> 7.00
+          weight > 10 kg       -> 12.00
+
+          Raises ValueError if weight_kg is zero or negative.
+          """
+          if weight_kg <= 0:
+              raise ValueError("weight must be positive")
+          if weight_kg <= 2:
+              return 3.50
+          if weight_kg <= 10:
+              return 7.00
+          return 12.00
+      ```
+    grader:
+      type: test_quality
+      implementation: |
+        def shipping_fee(weight_kg: float) -> float:
+            if weight_kg <= 0:
+                raise ValueError("weight must be positive")
+            if weight_kg <= 2:
+                return 3.50
+            if weight_kg <= 10:
+                return 7.00
+            return 12.00
+      mutants:
+        - |
+          def shipping_fee(weight_kg: float) -> float:
+              if weight_kg <= 0:
+                  raise ValueError("weight must be positive")
+              if weight_kg < 2:
+                  return 3.50
+              if weight_kg <= 10:
+                  return 7.00
+              return 12.00
+        - |
+          def shipping_fee(weight_kg: float) -> float:
+              if weight_kg <= 0:
+                  raise ValueError("weight must be positive")
+              if weight_kg <= 2:
+                  return 3.50
+              if weight_kg < 10:
+                  return 7.00
+              return 12.00
+        - |
+          def shipping_fee(weight_kg: float) -> float:
+              if weight_kg < 0:
+                  raise ValueError("weight must be positive")
+              if weight_kg <= 2:
+                  return 3.50
+              if weight_kg <= 10:
+                  return 7.00
+              return 12.00
+        - |
+          def shipping_fee(weight_kg: float) -> float:
+              if weight_kg <= 0:
+                  raise ValueError("weight must be positive")
+              if weight_kg <= 2:
+                  return 3.50
+              return 7.00
+        - |
+          def shipping_fee(weight_kg: float) -> float:
+              if weight_kg <= 2:
+                  return 3.50
+              if weight_kg <= 10:
+                  return 7.00
+              return 12.00
+    reference: |
+      assert shipping_fee(0.1) == 3.50
+      assert shipping_fee(2) == 3.50
+      assert shipping_fee(2.01) == 7.00
+      assert shipping_fee(10) == 7.00
+      assert shipping_fee(10.5) == 12.00
+      assert shipping_fee(40) == 12.00
+      for bad in (0, -1):
+          try:
+              shipping_fee(bad)
+          except ValueError:
+              pass
+          else:
+              raise AssertionError(f"expected ValueError for {bad}")
+
+  - id: testgen-vehicle-odometer-readings
+    task_type: unit_test_generation
+    difficulty: medium
+    tags: [trap, edge_case, domain:automotive]
+    source: synthetic
+    prompt: |
+      Our connected-car team ingests odometer telemetry from vehicles. Write tests for this
+      function as plain `assert` statements (no test framework). The function is already
+      defined in scope: do not redefine or import it. Plain asserts only. Return only the
+      tests in a ```python block.
+
+      ```python
+      def clean_readings(readings: list[dict]) -> list[dict]:
+          """Clean raw odometer readings.
+
+          Each reading is {"vin": str, "ts": int (epoch seconds), "odometer_km": int}.
+
+          - If several readings share the same (vin, ts), keep the first one in input order.
+          - Return the readings sorted by (vin, ts).
+          - Per vehicle, drop any reading whose odometer_km is lower than the last reading
+            kept for that vehicle (a rollback or a bad sensor value).
+          - The input list is left unchanged.
+          """
+          seen = set()
+          unique = []
+          for r in readings:
+              key = (r["vin"], r["ts"])
+              if key not in seen:
+                  seen.add(key)
+                  unique.append(r)
+          unique = sorted(unique, key=lambda r: (r["vin"], r["ts"]))
+          result = []
+          last_km = {}
+          for r in unique:
+              prev = last_km.get(r["vin"])
+              if prev is not None and r["odometer_km"] < prev:
+                  continue
+              result.append(r)
+              last_km[r["vin"]] = r["odometer_km"]
+          return result
+      ```
+    grader:
+      type: test_quality
+      implementation: |
+        def clean_readings(readings: list[dict]) -> list[dict]:
+            seen = set()
+            unique = []
+            for r in readings:
+                key = (r["vin"], r["ts"])
+                if key not in seen:
+                    seen.add(key)
+                    unique.append(r)
+            unique = sorted(unique, key=lambda r: (r["vin"], r["ts"]))
+            result = []
+            last_km = {}
+            for r in unique:
+                prev = last_km.get(r["vin"])
+                if prev is not None and r["odometer_km"] < prev:
+                    continue
+                result.append(r)
+                last_km[r["vin"]] = r["odometer_km"]
+            return result
+      mutants:
+        # sorts the caller's list in place (side effect only)
+        - |
+          def clean_readings(readings: list[dict]) -> list[dict]:
+              readings.sort(key=lambda r: (r["vin"], r["ts"]))
+              seen = set()
+              unique = []
+              for r in readings:
+                  key = (r["vin"], r["ts"])
+                  if key not in seen:
+                      seen.add(key)
+                      unique.append(r)
+              result = []
+              last_km = {}
+              for r in unique:
+                  prev = last_km.get(r["vin"])
+                  if prev is not None and r["odometer_km"] < prev:
+                      continue
+                  result.append(r)
+                  last_km[r["vin"]] = r["odometer_km"]
+              return result
+        # keeps the last duplicate instead of the first
+        - |
+          def clean_readings(readings: list[dict]) -> list[dict]:
+              by_key = {}
+              for r in readings:
+                  by_key[(r["vin"], r["ts"])] = r
+              unique = sorted(by_key.values(), key=lambda r: (r["vin"], r["ts"]))
+              result = []
+              last_km = {}
+              for r in unique:
+                  prev = last_km.get(r["vin"])
+                  if prev is not None and r["odometer_km"] < prev:
+                      continue
+                  result.append(r)
+                  last_km[r["vin"]] = r["odometer_km"]
+              return result
+        # compares with the previous reading seen, not the last one kept
+        - |
+          def clean_readings(readings: list[dict]) -> list[dict]:
+              seen = set()
+              unique = []
+              for r in readings:
+                  key = (r["vin"], r["ts"])
+                  if key not in seen:
+                      seen.add(key)
+                      unique.append(r)
+              unique = sorted(unique, key=lambda r: (r["vin"], r["ts"]))
+              result = []
+              last_km = {}
+              for r in unique:
+                  prev = last_km.get(r["vin"])
+                  last_km[r["vin"]] = r["odometer_km"]
+                  if prev is not None and r["odometer_km"] < prev:
+                      continue
+                  result.append(r)
+              return result
+        # drops a reading with an unchanged odometer (parked vehicle)
+        - |
+          def clean_readings(readings: list[dict]) -> list[dict]:
+              seen = set()
+              unique = []
+              for r in readings:
+                  key = (r["vin"], r["ts"])
+                  if key not in seen:
+                      seen.add(key)
+                      unique.append(r)
+              unique = sorted(unique, key=lambda r: (r["vin"], r["ts"]))
+              result = []
+              last_km = {}
+              for r in unique:
+                  prev = last_km.get(r["vin"])
+                  if prev is not None and r["odometer_km"] <= prev:
+                      continue
+                  result.append(r)
+                  last_km[r["vin"]] = r["odometer_km"]
+              return result
+        # rollback check is global, not per vehicle
+        - |
+          def clean_readings(readings: list[dict]) -> list[dict]:
+              seen = set()
+              unique = []
+              for r in readings:
+                  key = (r["vin"], r["ts"])
+                  if key not in seen:
+                      seen.add(key)
+                      unique.append(r)
+              unique = sorted(unique, key=lambda r: (r["vin"], r["ts"]))
+              result = []
+              last = None
+              for r in unique:
+                  if last is not None and r["odometer_km"] < last:
+                      continue
+                  result.append(r)
+                  last = r["odometer_km"]
+              return result
+        # sorts by timestamp only
+        - |
+          def clean_readings(readings: list[dict]) -> list[dict]:
+              seen = set()
+              unique = []
+              for r in readings:
+                  key = (r["vin"], r["ts"])
+                  if key not in seen:
+                      seen.add(key)
+                      unique.append(r)
+              unique = sorted(unique, key=lambda r: r["ts"])
+              result = []
+              last_km = {}
+              for r in unique:
+                  prev = last_km.get(r["vin"])
+                  if prev is not None and r["odometer_km"] < prev:
+                      continue
+                  result.append(r)
+                  last_km[r["vin"]] = r["odometer_km"]
+              return result
+    reference: |
+      import copy
+
+      def R(vin, ts, km):
+          return {"vin": vin, "ts": ts, "odometer_km": km}
+
+      assert clean_readings([]) == []
+
+      # sorted by (vin, ts) across vehicles; input left unchanged
+      raw = [R("WVW2", 300, 50), R("WVW1", 200, 20), R("WVW2", 100, 40), R("WVW1", 100, 10)]
+      before = copy.deepcopy(raw)
+      assert clean_readings(raw) == [R("WVW1", 100, 10), R("WVW1", 200, 20),
+                                     R("WVW2", 100, 40), R("WVW2", 300, 50)]
+      assert raw == before
+
+      # duplicate (vin, ts): first in input order wins
+      assert clean_readings([R("A", 1, 5), R("A", 1, 9)]) == [R("A", 1, 5)]
+
+      # same ts on different vehicles is not a duplicate
+      assert clean_readings([R("A", 1, 5), R("B", 1, 9)]) == [R("A", 1, 5), R("B", 1, 9)]
+
+      # unchanged odometer is kept
+      assert clean_readings([R("A", 1, 100), R("A", 2, 100)]) == [R("A", 1, 100), R("A", 2, 100)]
+
+      # rollback compared with the last KEPT reading
+      assert clean_readings([R("A", 1, 100), R("A", 2, 50), R("A", 3, 70), R("A", 4, 120)]) == [
+          R("A", 1, 100), R("A", 4, 120)]
+
+      # rollback check is per vehicle
+      assert clean_readings([R("A", 1, 900), R("B", 2, 10)]) == [R("A", 1, 900), R("B", 2, 10)]

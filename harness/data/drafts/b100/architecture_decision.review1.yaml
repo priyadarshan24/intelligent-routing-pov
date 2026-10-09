@@ -1,0 +1,121 @@
+round: 1
+summary: >-
+  The three easy/medium tasks are sound and are accepted. Their decision lines discriminate
+  (wrong option numbers fail, and alternative formats such as "**DECISION:** 2" or "DECISION: Option 2"
+  pass), and their facts check out. Both hard tasks are well built, with correct references
+  and contains groups that catch the Haiku-style misses. But neither hard label is credible
+  on the probe evidence: Haiku 5.5 got every substantive trap right and failed only on
+  wording or number ambiguities the author has since fixed. Each hard task also has one
+  remaining fairness gap: in eMAR, "refining details" could cover an ACT verdict on C2; in
+  remote-unlock, the phone clock is trusted in K2. Batch: 3 of 5 tasks (4 of 7 with the pilot) are healthcare and
+  4 of 5 hinge on UK/eu-west-2 residency or policy, so later chunks should go elsewhere.
+tasks:
+  - id: adr-patient-portal-login
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      validate --check-references passes. "DECISION: 1" fails the contains part; "**DECISION:** 2"
+      passes. This is routine work with a single forced choice, which is right for easy. The
+      rubric is 773 chars and has an explicit bar. It isn't a duplicate of the pilot's
+      adr-clinic-notes-search (that one is about search and residency; this one is about
+      auth policy), though it has the same "a stated policy forces the option" shape.
+    fixes: []
+  - id: adr-car-club-booking-store
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      "DECISION: 3" (the tempting serverless option) fails; "DECISION: Option 2" passes. The facts
+      are right: TransactWriteItems is capped at 100 items, so 100 x 15 min = 25 h against
+      30 days = 2,880 slots. btree_gist and the partial EXCLUDE constraint are supported on
+      Aurora PostgreSQL, SQLSTATE 23P01 is correct, and the Data API is available for Serverless
+      v2. The trap is real and fits medium. It has the same trap type as the pilot's
+      adr-provisioning-event-stream (a managed-service limit breaks a requirement), but a
+      different service, number and decision, so it's not a duplicate. Nits only: (1) the reference says
+      Serverless v2 "has a minimum capacity cost even when idle", but v2 can now scale to
+      0 ACU with auto-pause; better to say "unless you accept auto-pause and its resume delay,
+      which a booking API wouldn't". (2) The rubric is 1,223 chars, just over the
+      ~1,200 guide.
+    fixes: []
+  - id: adr-lab-result-notifications
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      "DECISION: 1" fails; "Decision: 3" passes. The DPIA sentence is the "constraint stated in
+      passing" trap the spec describes, and the PO pressure makes it a credible medium. The rubric names
+      the test-name sensitivity and the decline of the PO's request, with an explicit bar.
+      It is fairly easy for a medium because the DPIA states "including which test", so expect
+      it to measure as easy. That is acceptable for a trap task and not blocking.
+    fixes: []
+  - id: adr-emar-event-sourcing-review
+    verdict: revise
+    failed_checks: [C3, C5]
+    evidence: >-
+      The reference is correct on all 14 comments (C1). I checked C2's arithmetic: push at t=0,
+      dose at t=0.1, next push at t=5, then ~1 s refresh = 6.1 s, over R4. C7 (8 years from discharge vs
+      monthly server_time partitions), C11 (01:00-01:59 repeats at the October fall-back) and C14
+      (the shared-device token at sync) are all right. Contains: the Haiku-probe-2 answer (C14: ACT)
+      fails, missing only the c14 group. An answer with C2: ACT and C11: NIT fails. A correct answer
+      in "Push back" casing with reasoning text around it passes. C3: ACT still allows
+      "refining details", and C2's whole flaw is its 5-second parameter. So "C2: ACT, but
+      throttle to at most 1 s so R4 holds" has the right insight and arguably fits the
+      ACT definition, yet the contains part fails it. This is the same ambiguity that sank C14 in
+      probe 2. C5: probe 1 had Haiku pass 13/13 verdicts. In probe 2 it got the new C2 and C11
+      traps right and gave the right reasoning for C14, and failed only on the ACT wording, which
+      the author has since tightened. No trap has been shown to beat Haiku, so "hard" and
+      especially "frontier" are not credible as the task stands. Optional realism note: PostgreSQL 16 won't
+      accept UNIQUE (stream_id, version) on a table partitioned by server_time (a unique key
+      must include the partition key). The judge shouldn't penalise an answer that points this out.
+    fixes:
+      - >-
+        Tighten the ACT definition so a changed parameter or mechanism counts as PUSH BACK. For example:
+        "ACT: make the change the comment asks for, keeping its mechanism and any numbers it
+        gives (you may fill in details it leaves open); if you would change its mechanism or
+        numbers, that is PUSH BACK with your alternative." This keeps C6 ("push from there" ->
+        push on commit) as ACT and makes C2 and C14 unambiguous.
+      - >-
+        Relabel difficulty: medium and drop the `frontier` tag (keep `trap`). Alternatively, keep hard only
+        if a re-probe with the tightened wording shows Haiku 5.5 failing. Do not add more traps
+        just to beat Haiku: 14 comments is already at the realistic limit.
+      - >-
+        Optional: in the rubric, add "do not penalise noting that a unique key on a table
+        partitioned by server_time must include server_time".
+  - id: adr-remote-unlock-design-review
+    verdict: revise
+    failed_checks: [C3, C5, C7]
+    evidence: >-
+      The reference is correct for K1 (the SIEM in eu-central-1 receives UK customer IDs and locations), K3
+      (both the cloud-reorder path and the queued-cloud vs Bluetooth path are valid, and the
+      shared last-issued_at fix works), K4 and K5. The K2 arithmetic holds under the stated facts: expiry =
+      issued_at + 25 s <= tap + 27 s, plus <1 s delivery = 28 s, even with whole-second MEI rounding (29 s).
+      Contains: "K2: VIOLATED" fails, "K1: OK" fails, and "K1: Violated / K2: Ok ..." with analysis
+      above passes. C3: decision 3 computes age = API clock - issued_at and sets MEI = 25 - age with
+      no lower bound. A phone with automatic time turned off (or with a wrong manual clock) that
+      is 10 minutes fast gives age around -600 s and MEI around 625 s, so IoT Core keeps the queued
+      Unlock for over 10 minutes. That is the delayed-unlock theft risk K2 exists for. "Within 2 s in our fleet
+      telemetry" is an observation, not a guarantee, and a security-minded senior engineer
+      would mark K2 VIOLATED with this scenario. The rubric fails that answer, so two
+      reasonable readings exist. The rubric also makes "order every command by issue time" the
+      required fix. A sound alternative may be failed: for example, the API rejects a command whose
+      issued_at isn't newer than the car's last-accepted one (a conditional write), plus Bluetooth
+      commands carry the IDs of queued cloud commands they supersede. C7: the fact "Mobile
+      requests sent a second apart can reach the API in either order" points straight at
+      K3 path (a). Haiku found that path unaided in probe 1, so the sentence only leaks. C5: in probe 2 Haiku got
+      K1, both K3 paths, K4 and K5 right and missed only K2, on an ambiguity that has since been fixed. "Hard"
+      and "frontier" aren't supported; the author agrees it is likely medium.
+    fixes:
+      - >-
+        Remove the K2 ambiguity by bounding the client clock in decision 3, e.g. "...rejects it if
+        the age is 25 seconds or more, or if issued_at is more than 2 seconds in the future".
+        Then MEI can never exceed 27 s, and K2: OK is the only defensible verdict. Mention this
+        bound in the K2 line of the rubric and the reference.
+      - >-
+        Delete "Mobile requests sent a second apart can reach the API in either order." Keep
+        the cold-start fact, which is enough to derive the reordering.
+      - >-
+        Reword the K3 fix requirement in the rubric: "the fix must make the TCU honour the
+        customer's last command across both channels, e.g. a shared last-executed issued_at in
+        flash; accept any sound equivalent (e.g. API rejects out-of-order issued_at AND Bluetooth
+        commands supersede queued cloud commands)".
+      - >-
+        Relabel difficulty: medium and drop the `frontier` tag. Alternatively, keep hard only if a re-probe after
+        these edits shows Haiku 5.5 failing on a substantive point.

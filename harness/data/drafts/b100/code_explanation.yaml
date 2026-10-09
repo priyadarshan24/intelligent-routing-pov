@@ -1,0 +1,431 @@
+tasks:
+- id: explain-lease-excess-mileage
+  task_type: code_explanation
+  difficulty: easy
+  tags:
+  - domain:automotive
+  source: synthetic
+  prompt: |
+    You work on the returns system for a car-leasing company ("Halden Vehicle Leasing").
+    The product owner (not a developer) wants to understand how the excess-mileage charge
+    on a returned car is worked out, so she can answer a customer complaint. Here is the
+    function (Kotlin):
+
+    ```kotlin
+    // ExcessMileage.kt
+    const val GRACE_MILES = 500
+
+    /**
+     * Charge, in pence, for miles driven above the contract allowance.
+     */
+    fun excessMileageCharge(
+        annualMiles: Int,      // allowance per year in the contract
+        termMonths: Int,       // contract length
+        odometerAtReturn: Int, // miles on the clock when the car comes back (cars start at 0)
+        pencePerMile: Int,     // rate in the contract
+    ): Int {
+        val allowance = annualMiles * termMonths / 12
+        val milesOver = odometerAtReturn - allowance
+        if (milesOver <= GRACE_MILES) return 0
+        return (milesOver - GRACE_MILES) * pencePerMile
+    }
+    ```
+
+    Explain in a few plain sentences what the function does, step by step, for the
+    product owner. Then end with one plain-text line (no markdown): for a 36-month
+    contract with 12,000 miles a year, a car returned with 38,500 miles on the clock, and
+    a rate of 8p per mile, what charge in pence does the function return? Use exactly this
+    form:
+    ANSWER: <pence>
+  grader:
+    type: all_of
+    parts:
+    - type: contains
+      must_include:
+      - - 'answer: 16000'
+        - 'answer: 16,000'
+        - 'answer: 16 000'
+    - type: llm_judge
+      rubric: |
+        The answer must explain, in plain language: the allowance is the yearly miles
+        spread over the contract length (12,000 x 36 / 12 = 36,000); miles over the
+        allowance are the odometer reading minus that (2,500); the first 500 miles over
+        are free (a grace allowance), and if the car is 500 miles or less over there is no
+        charge; the remaining miles are charged at the contract rate (2,000 x 8p =
+        16,000p = £160). Score 4+ only if all of these steps are described correctly and
+        in language a non-developer can follow. Score 3 or lower if it misstates the
+        grace rule (e.g. says the whole excess is charged once over 500, or that the grace
+        is a percentage), gets the arithmetic wrong, or is mostly code jargon.
+  reference: |
+    The function works out how far over the contract allowance the car has been driven
+    and charges for it:
+
+    1. Allowance: the yearly mileage multiplied by the contract length in years
+       (12,000 a year x 36 months / 12 = 36,000 miles).
+    2. Miles over: the odometer reading at return minus the allowance
+       (38,500 - 36,000 = 2,500 miles).
+    3. Grace: the first 500 miles over are free. If the car is 500 miles or less over
+       the allowance (or under it), the charge is zero.
+    4. Charge: the miles over beyond the grace, times the contract rate
+       ((2,500 - 500) x 8p = 16,000p, i.e. £160).
+    ANSWER: 16000
+
+- id: explain-ev-tariff-default-sort
+  task_type: code_explanation
+  difficulty: medium
+  tags:
+  - trap
+  - edge_case
+  - false_premise
+  - domain:mobility
+  - pattern:session
+  source: session-pattern
+  prompt: |
+    You are on the app team for an EV-charging network ("Voltway"). When a driver plugs
+    in, the app chooses the cheapest tariff the charge point offers. Support tickets say
+    drivers are "sometimes" charged the most expensive tariff, and only ever at
+    ultra-rapid sites. A developer has commented on the ticket: "The charge-point
+    operator feed caches tariffs, so we sometimes see stale prices. Low priority; we'll
+    shorten the cache TTL."
+
+    The operations lead (not a developer) asks you to explain what is really happening.
+    Here is the selection code (TypeScript, Node 22):
+
+    ```ts
+    // tariffs.ts
+    export interface Tariff {
+      id: string;
+      pencePerKwh: number; // whole pence, e.g. 45
+    }
+
+    export function cheapestTariff(tariffs: Tariff[]): Tariff {
+      if (tariffs.length === 0) throw new Error("no tariffs offered");
+      const prices = tariffs.map((t) => t.pencePerKwh);
+      const lowest = prices.sort()[0];
+      return tariffs.find((t) => t.pencePerKwh === lowest)!;
+    }
+    ```
+
+    Explain to the operations lead, in plain terms: what the code does today, why the
+    wrong tariff is picked and why it only shows up at ultra-rapid sites, whether
+    shortening the cache TTL would help, and what the fix is (one line of code is fine).
+
+    Then end with one plain-text line (no markdown): for a charge point offering
+    `SLOW-AC` at 45p, `RAPID` at 79p and `ULTRA` at 105p per kWh, which tariff id does
+    cheapestTariff return? Use exactly this form:
+    ANSWER: <tariff id>
+  grader:
+    type: all_of
+    parts:
+    - type: contains
+      must_include:
+      - - 'answer: ultra'
+        - 'answer: `ultra`'
+        - 'answer: "ultra"'
+    - type: llm_judge
+      rubric: |
+        Key insight: JavaScript's Array.prototype.sort() with no compare function sorts
+        elements as strings, so numbers are ordered by their characters: "105" comes
+        before "45" and "79" because "1" < "4". When every price has two digits the
+        string order happens to match the numeric order, which is why it only goes wrong
+        where a price of 100p or more is offered (ultra-rapid sites); there it can pick
+        a 3-digit price as the "lowest". This is deterministic for a given set of prices,
+        not caused by stale data, so shortening the cache TTL will not help. Fix: sort
+        numerically, e.g. `prices.sort((a, b) => a - b)`, or use `Math.min(...prices)` /
+        a reduce over the tariffs.
+        Score 4+ only if the answer explains the default string sort, ties it to 3-digit
+        prices at ultra-rapid sites, says the cache TTL change won't fix it, gives a
+        correct numeric fix, and is understandable to a non-developer. Score 3 or lower
+        if it accepts the caching explanation, blames floating point or timing, or gives
+        a fix that still sorts without a numeric comparator.
+  reference: |
+    What the code does: it takes the prices on offer, sorts them, takes the first one as
+    the lowest, and returns the tariff with that price.
+
+    The problem is the sort. In JavaScript, `sort()` with no instructions sorts values
+    as text, not as numbers, the way a dictionary would. As text, "105" comes before "45"
+    and "79", because it starts with a "1". So with prices of 45p, 79p and 105p, the code
+    thinks 105p is the cheapest and picks the ULTRA tariff, the most expensive one.
+
+    It only shows up at ultra-rapid sites because those are the only ones with prices of
+    100p or more. When all prices have two digits, text order and number order happen to
+    agree, so everything looks fine. It is not random and has nothing to do with stale
+    or cached prices: the same prices give the same wrong answer every time, so
+    shortening the cache TTL will not help.
+
+    Fix: compare the prices as numbers, e.g. `prices.sort((a, b) => a - b)`, or simply
+    `const lowest = Math.min(...prices);`.
+    ANSWER: ULTRA
+
+- id: explain-claim-excess-falsy-default
+  task_type: code_explanation
+  difficulty: medium
+  tags:
+  - trap
+  - edge_case
+  - numeric
+  - domain:insurance
+  source: synthetic
+  prompt: |
+    You are reviewing a PR on a home-insurance client's claims service (Python 3.12).
+    The PR is titled "Tidy: simplify excess defaulting" and changes one line in the
+    payout calculation. The author writes: "Pure refactor, behaviour unchanged. The
+    tests still pass." The team lead asks you to explain to the author, before merge,
+    whether behaviour really is unchanged.
+
+    ```python
+    # payout.py
+    from dataclasses import dataclass
+    from decimal import Decimal
+
+    DEFAULT_VOLUNTARY_EXCESS = Decimal("250.00")
+
+    @dataclass
+    class Policy:
+        compulsory_excess: Decimal
+        voluntary_excess: Decimal | None  # None = customer never chose; use the default
+
+    def claim_payout(policy: Policy, claim_amount: Decimal) -> Decimal:
+        # BEFORE the PR:
+        # voluntary = (policy.voluntary_excess
+        #              if policy.voluntary_excess is not None
+        #              else DEFAULT_VOLUNTARY_EXCESS)
+        # AFTER the PR:
+        voluntary = policy.voluntary_excess or DEFAULT_VOLUNTARY_EXCESS
+        total_excess = policy.compulsory_excess + voluntary
+        return max(claim_amount - total_excess, Decimal("0.00"))
+    ```
+
+    Policies are loaded from the policy-admin system, which stores a chosen voluntary
+    excess of zero as `Decimal("0.00")`.
+
+    Explain whether the PR changes behaviour, for which policies, and what the effect is
+    on customers. Then end with one plain-text line (no markdown): after the PR, what does
+    `claim_payout` return for a policy with compulsory excess £100.00 and voluntary
+    excess `Decimal("0.00")`, on a claim of £1,200.00? Use exactly this form:
+    ANSWER: <amount>
+  grader:
+    type: all_of
+    parts:
+    - type: contains
+      must_include:
+      - - 'answer: 850'
+        - 'answer: £850'
+        - 'answer: decimal("850'
+        - "answer: decimal('850"
+    - type: llm_judge
+      rubric: |
+        Key insight: `x or default` replaces every falsy value, not just None, and
+        `Decimal("0.00")` (like 0) is falsy. So customers who deliberately chose a zero
+        voluntary excess now get the £250 default added: their payout drops by £250
+        (£850 instead of £1,100 in the example), and small claims (e.g. £300 with £100
+        compulsory) become £0. Policies with None or a positive voluntary excess are
+        unaffected, which is why existing tests can still pass (they likely don't cover
+        a zero excess). The PR is not a pure refactor; keep the `is not None` check (or
+        add a test for zero excess).
+        Score 4+ only if the answer identifies that a zero voluntary excess is treated
+        as missing, states which policies are affected and the customer impact
+        (underpayment), and recommends keeping the explicit None check. Score 3 or lower
+        if it says behaviour is unchanged, claims Decimal("0.00") is truthy, or says
+        policies with None are affected.
+  reference: |
+    The PR does change behaviour. `a or b` falls back to `b` whenever `a` is falsy, not
+    only when it is None. `Decimal("0.00")` is falsy (any zero Decimal is), so a policy
+    whose customer deliberately chose a £0 voluntary excess is now treated as if they
+    never chose one, and gets the £250 default.
+
+    Affected: only policies with a voluntary excess of zero. Policies with None still get
+    £250 (as before) and policies with a positive voluntary excess are unchanged, which
+    is probably why the tests still pass: they don't cover the zero case.
+
+    Effect on customers: those customers are underpaid by £250 on every claim, and claims
+    smaller than compulsory excess + £250 pay nothing. In the example, before the PR the
+    payout is 1,200.00 - (100.00 + 0.00) = £1,100.00; after it, 1,200.00 - (100.00 +
+    250.00) = £850.00. Keep the explicit `is not None` check and add a test for a zero
+    voluntary excess.
+    ANSWER: 850.00
+
+- id: explain-telematics-discount-audit
+  task_type: code_explanation
+  difficulty: medium
+  tags:
+  - trap
+  - false_premise
+  - edge_case
+  - numeric
+  - domain:insurance
+  - domain:automotive
+  source: synthetic
+  prompt: |
+    You are on a motor insurer's pricing platform ("Corvane Motor"). Customers with a
+    telematics box get a "safe driving" discount based on the main driver's trips. The
+    same service also prices policies sold under white-label partner brands. An internal
+    auditor (technical, but not a Java developer) is checking that discounts are capped
+    as approved. The pricing team has told the auditor:
+
+      "The approved cap of 25% is enforced in code for every brand: production starts
+      with -Ddiscount.maxPct=25. Only the main driver's trips count; trips by named
+      drivers are ignored. Unit tests cover all of this."
+
+    The unit tests build policies and trips by hand with driver ids 1, 2 and 7, and call
+    `forBrand("acme-test")`. In production, policies and trips are deserialised from JSON
+    by Jackson into the records below; Corvane driver ids are database ids. Production
+    runs Java 21 on HotSpot with default settings apart from the -D above.
+
+    ```java
+    // TelematicsConfig.java
+    final class TelematicsConfig {
+        static int intOr(String key, int fallback) {
+            String v = System.getProperty(key);
+            return v == null ? fallback : Integer.parseInt(v.trim());
+        }
+    }
+    ```
+
+    ```java
+    // Model.java
+    record Policy(String policyId, String brand, Integer mainDriverId) {}
+    record Trip(Integer driverId, int miles, int harshBrakes, int nightMiles) {}
+    ```
+
+    ```java
+    // DiscountCalculator.java
+    final class DiscountCalculator {
+        public static final DiscountCalculator DEFAULT = new DiscountCalculator();
+
+        static final int BASE_PCT = 20;
+        static final int MAX_DISCOUNT_PCT = TelematicsConfig.intOr("discount.maxPct", 25);
+        private static final Map<String, DiscountCalculator> PARTNERS = new ConcurrentHashMap<>();
+
+        private final int base;
+        private final int cap;
+
+        private DiscountCalculator() {
+            this.base = BASE_PCT;
+            this.cap = MAX_DISCOUNT_PCT;
+        }
+
+        /** Pricing calls forBrand(policy.brand()).discountPct(policy, trips). */
+        public static DiscountCalculator forBrand(String brand) {
+            if ("corvane".equals(brand)) return DEFAULT;
+            return PARTNERS.computeIfAbsent(brand, b -> new DiscountCalculator());
+        }
+
+        /** Discount in whole percent. */
+        public int discountPct(Policy policy, List<Trip> trips) {
+            int miles = 0, harsh = 0, night = 0;
+            for (Trip t : trips) {
+                if (t.driverId() == policy.mainDriverId()) {
+                    miles += t.miles();
+                    harsh += t.harshBrakes();
+                    night += t.nightMiles();
+                }
+            }
+            if (miles == 0) return 0;
+            int pct = base;
+            pct -= 2 * (harsh * 100 / miles);       // harsh brakes per 100 miles
+            if (night * 100 / miles > 20) pct -= 5; // more than 20% of miles at night
+            if (miles >= 500) pct += 10;            // high-mileage experience bonus
+            if (cap > 0 && pct > cap) pct = cap;
+            return Math.max(pct, 0);
+        }
+    }
+    ```
+
+    Production data for four policies (all trips in the scoring period):
+
+    - Policy A, brand `corvane`, main driver id 42 (a legacy migrated customer). Trips:
+      driver 42, 400 miles, 0 harsh brakes, 30 night miles; driver 42, 200 miles, 0
+      harsh, 20 night; driver 7 (a named driver), 300 miles, 9 harsh, 200 night.
+    - Policy B, brand `corvane`, main driver id 40213. Trips: driver 40213, 650 miles, 1
+      harsh brake, 40 night miles.
+    - Policy C, brand `corvane`, main driver id 88. Trips: driver 88, 180 miles, 3 harsh,
+      40 night; driver 88, 120 miles, 1 harsh, 30 night.
+    - Policy D, brand `drivewise` (a partner), main driver id 19. Trips: driver 19, 520
+      miles, 0 harsh, 60 night; driver 23 (a named driver), 90 miles, 4 harsh, 50 night.
+
+    Write the explanation for the auditor: for each of the pricing team's claims, say
+    whether the code actually does that in production and why, and what discount each
+    policy gets. Note anything that makes the unit tests unreliable evidence.
+
+    End with exactly these six plain-text lines (no markdown), numbers as whole percent
+    without the % sign:
+    A_DISCOUNT: <n>
+    B_DISCOUNT: <n>
+    C_DISCOUNT: <n>
+    D_DISCOUNT: <n>
+    CAP_ENFORCED_CORVANE: <yes|no>
+    CAP_ENFORCED_PARTNER: <yes|no>
+  grader:
+    type: all_of
+    parts:
+    - type: contains
+      must_include:
+      - - 'a_discount: 30'
+      - - 'b_discount: 0'
+      - - 'c_discount: 13'
+      - - 'd_discount: 25'
+      - - 'cap_enforced_corvane: no'
+      - - 'cap_enforced_partner: yes'
+    - type: llm_judge
+      rubric: |
+        Interacting defects; all must be explained.
+        (1) Static initialisation order: DEFAULT is created while the class initialises,
+        before MAX_DISCOUNT_PCT is assigned. MAX_DISCOUNT_PCT is not a compile-time
+        constant (it calls a method), so DEFAULT's cap is 0 and `cap > 0` disables the
+        cap; BASE_PCT is a constant, so base is 20. Partner instances are created later
+        by forBrand, after initialisation, so they get cap 25: the cap works for partner
+        brands (and in the unit tests, which use a partner brand) but never for corvane.
+        (2) `==` on Integer objects compares references; Integer.valueOf (used by
+        autoboxing/Jackson) caches only -128..127, so ids 7, 19, 23, 42, 88 work but
+        40213 never matches: B's main driver's trips are ignored, discount 0. Test ids
+        1, 2, 7 can't show this.
+        (3) Integer division truncates: C's 400/300 = 1 so only -2; night 23% so -5.
+        Results: A = 30 (named driver correctly excluded, uncapped), B = 0, C = 13,
+        D = 30 capped to 25.
+        Score 4+ only if (1) including the corvane/partner difference and (2) are
+        correctly explained and all four results are right. Score 3 or lower if it says
+        the cap is applied for corvane, or not applied for partners, or that 40213
+        matches, or that named drivers' trips are counted.
+  reference: |
+    Claim 1, "the 25% cap is enforced for every brand": only partly true. Static fields
+    are initialised in source order when the class is first used. `DEFAULT = new
+    DiscountCalculator()` runs first, while `MAX_DISCOUNT_PCT` has not been assigned
+    yet. Its initialiser calls a method, so it is not a compile-time constant and the
+    constructor sees its default value 0. (`BASE_PCT = 20` is a compile-time constant,
+    inlined, so `base` is correctly 20.) So DEFAULT, the instance used for every
+    `corvane` policy, has `cap = 0`; `cap > 0 && pct > cap` is always false and no cap
+    is applied, whatever -Ddiscount.maxPct says. Partner calculators are created later
+    by `forBrand` via `computeIfAbsent`, after class initialisation has finished, so they
+    read 25 and the cap works for partner brands. The unit tests call
+    `forBrand("acme-test")`, a partner instance, so a cap test there passes while the
+    main brand is uncapped.
+
+    Claim 2, "only the main driver's trips count": `t.driverId() == policy.mainDriverId()`
+    compares two `Integer` objects by reference. Jackson boxes ids with autoboxing
+    (`Integer.valueOf`), which returns shared cached objects only for -128..127 by
+    default. Small ids (1, 2, 7, 19, 23, 42, 88) therefore compare equal, but a database
+    id like 40213 is a separate object on each record and never matches, so the main
+    driver's own trips are ignored and the discount is 0. Named drivers are excluded
+    correctly when their ids differ. The tests use ids 1, 2 and 7, inside the cache, so
+    they can't reveal this.
+
+    Integer division also truncates the per-100-mile and night-share figures.
+
+    Policy A (corvane, DEFAULT, cap off): driver 42 matches; driver 7 excluded. 600
+    miles, 0 harsh, 50 night (8%). 20 + 10 (600 >= 500) = 30, not capped: 30%.
+    Policy B (corvane): 40213 never matches, miles = 0, discount 0.
+    Policy C (corvane): 300 miles, 4 harsh: 400 / 300 = 1, so -2 -> 18. Night 70 * 100
+    / 300 = 23 > 20, so -5 -> 13. No bonus. 13%.
+    Policy D (drivewise, partner instance, cap 25): driver 19 matches, driver 23
+    excluded. 520 miles, 0 harsh, night 60 * 100 / 520 = 11. 20 + 10 = 30, capped to 25.
+
+    Fixes: declare MAX_DISCOUNT_PCT before DEFAULT (or read config in the constructor),
+    compare ids with `Objects.equals` or as ints, and add tests on the corvane brand with
+    ids above 127 and a case above the cap.
+    A_DISCOUNT: 30
+    B_DISCOUNT: 0
+    C_DISCOUNT: 13
+    D_DISCOUNT: 25
+    CAP_ENFORCED_CORVANE: no
+    CAP_ENFORCED_PARTNER: yes

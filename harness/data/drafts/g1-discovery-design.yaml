@@ -1,0 +1,540 @@
+# Pilot batch, group 1 (discovery and design): 2 tasks each for stories_and_backlog,
+# requirements_review and architecture_decision. Spec: data/spec/CATEGORY_SPECS.md.
+
+tasks:
+
+  # ---------------------------------------------------------------- stories_and_backlog
+  - id: story-meter-reading-submit
+    task_type: stories_and_backlog
+    difficulty: easy
+    tags: [domain:energy, routine]
+    source: synthetic
+    prompt: |
+      We're building the customer app for a UK household energy supplier (React Native
+      front end, Node.js API). Write one user story, in "As a / I want / so that" form, for
+      this request from the product owner, with 4–6 acceptance criteria in Given/When/Then
+      form:
+
+      "Customers should be able to submit an electricity meter reading in the app. They type
+      the reading in. If it looks wrong we should tell them before it's sent."
+
+      Keep the answer to the story and its acceptance criteria.
+    grader:
+      type: llm_judge
+      rubric: |
+        Required: (1) a single story in As a / I want / so that form with a real user
+        (customer / account holder) and benefit (accurate bills, avoid estimated bills);
+        (2) 4–6 acceptance criteria in Given/When/Then form that a tester could execute;
+        (3) a happy path where a valid reading is submitted and the customer sees a
+        confirmation; (4) a format validation case (non-numeric input or wrong number of
+        digits for the meter) that blocks submission with a message; (5) a plausibility
+        check for "looks wrong" (e.g. lower than the last reading, or far above typical
+        usage) that warns the customer before sending and lets them correct it or confirm it.
+        Reasonable extras (API failure, a reading already submitted today) are fine.
+        Score 4+ only if (1)–(5) are all present and the criteria are testable. Score 3 or
+        lower if there's no plausibility warning before sending, if criteria are vague
+        ("should be easy to use"), or if the answer splits it into several stories.
+    reference: |
+      **Story**
+      As an electricity customer, I want to enter my meter reading in the app, so that my
+      bill is based on my actual usage rather than an estimate.
+
+      **Acceptance criteria**
+      1. Given I'm logged in and my meter has 5 digits, when I enter "04821" and tap Submit,
+         then the reading is sent, I see "Reading received" with today's date, and it
+         appears in my reading history.
+      2. Given I'm on the reading screen, when I enter letters, or a number with the wrong
+         number of digits for my meter, then Submit is disabled and I see a message
+         explaining the expected format.
+      3. Given my last accepted reading was 04821, when I enter 04790, then before anything
+         is sent I see a warning that the reading is lower than my last one, with options to
+         edit it or confirm it's correct.
+      4. Given my average usage is about 10 units a day, when I enter a reading implying more
+         than 5x that since my last reading, then I see a "this looks high" warning with the
+         same edit / confirm options.
+      5. Given I confirm a reading after a warning, when it's submitted, then it's sent with
+         a flag saying the customer confirmed it, for the billing team to review.
+      6. Given the API is unavailable, when I tap Submit, then I see an error, my entered
+         reading is kept on screen, and I can retry.
+
+  - id: story-audit-findings-backlog
+    task_type: stories_and_backlog
+    difficulty: hard
+    tags: [trap, security, conflicting_requirements, pattern:session, domain:banking]
+    source: session-pattern
+    prompt: |
+      You're the BA on a Kotlin / Spring Boot team ("Team Lending") that owns the
+      loan-repayments API for a UK digital lender. An external security audit came back
+      with the findings below. Turn them into a backlog: one epic, stories with
+      Given/When/Then acceptance criteria, subtasks where useful, and the owning team for
+      each story. Finish with a section "Delivery order" listing the stories in the order
+      you'd deliver them, with a one-line reason each and any cross-team dependency called
+      out.
+
+      Audit findings:
+      - AUD-1 (High): Access tokens are JWTs signed with HS256. The same signing secret is
+        configured in three other services that validate tokens: ledger-service (Team
+        Ledger), notifications-service (Team Notify) and the customer-support portal (Team
+        Support). Recommendation: move to asymmetric signing (RS256 or ES256) with public
+        keys published at a JWKS endpoint, so validators hold no signing secret.
+      - AUD-2 (Medium): Access tokens are valid for 24 hours. Recommendation: 15 minutes,
+        with refresh tokens.
+      - AUD-3 (Critical): `RepaymentRequestLogger` writes the full request body at DEBUG,
+        including the card number and expiry date, when customers make a card repayment.
+        DEBUG is enabled in production for this package.
+      - AUD-4 (Medium): No rate limiting or lockout on POST /auth/login.
+      - AUD-5 (Low): The OpenAPI spec is publicly reachable at /v3/api-docs in production.
+
+      Context from the team:
+      - Application logs go to our OpenSearch cluster (400-day retention, set by the
+        platform team) and are also forwarded to an external APM vendor for error tracking.
+      - Our iOS and Android apps ship a release every 4 weeks. After each release, roughly
+        30% of active users stay a release behind for about 3 months. The current apps
+        don't implement refresh tokens: when the access token expires they send the
+        customer back to the login screen.
+      - Teams Ledger, Notify and Support plan their sprints two weeks ahead, and we can't
+        change their code bases ourselves.
+      - The API must stay available throughout; we deploy several times a week with
+        rolling deployments.
+    grader:
+      type: llm_judge
+      rubric: |
+        Required points:
+        (1) AUD-3 first: config fix (DEBUG off) before code masking, plus a story to purge
+            card data already in OpenSearch (400-day) and at the APM vendor, treated as a
+            PCI incident.
+        (2) AUD-1 is a zero-downtime, cross-team migration: publish JWKS; Ledger, Notify
+            and Support each accept the new algorithm alongside HS256 (own stories, booked
+            ≥2 weeks ahead); then switch issuing; keep accepting HS256 until issued tokens
+            expire (24h); then remove HS256 and retire the shared secret.
+        (3) AUD-2 must not cut token lifetime for app users until the apps support refresh
+            tokens and older versions are gone or forced to upgrade (~3 months); web or new
+            app versions can go first, or lifetime differs by client.
+        (4) AUD-4 and AUD-5 as small independent stories; ACs testable.
+        Score 4+ only if (1)–(3) are all present and the delivery order respects them.
+        Score 3 or lower if card data already logged is not addressed, if AUD-1 is a
+        single big-bang cutover, or if 15-minute tokens ship to all app users at once.
+    reference: |
+      **Epic: Remediate external security audit findings (AUD-1 to AUD-5)**
+
+      **S1 — Stop logging card data now (AUD-3, Team Lending)**
+      - Given production config, when the change is applied, then the log level for the
+        repayments package is INFO or above (config change, no redeploy).
+      - Given a card repayment request, when it is logged at any level, then the card number
+        is masked to the last 4 digits and expiry/CVV never appear (code change + unit test).
+      - Subtasks: add a log-masking filter for PAN patterns; add a CI check that fails on
+        DEBUG enabled in prod config.
+
+      **S2 — Purge card data already captured (AUD-3, Team Lending + Platform + Security)**
+      - Given the 400-day OpenSearch indices, when the purge job runs, then no document
+        contains a full card number (verified by a PAN-pattern search returning zero hits).
+      - Given the APM vendor holds forwarded logs, when we raise a deletion request, then we
+        get written confirmation of deletion.
+      - Treat as a PCI DSS incident: inform Security/Compliance, record scope and dates, and
+        decide with them on any notification obligations.
+
+      **S3 — Rate limit and lock out login (AUD-4, Team Lending)**
+      - Given 5 failed logins for one account in 15 minutes, when another attempt is made,
+        then it is rejected with 429 and the account is temporarily locked; per-IP limits
+        also apply.
+
+      **S4 — Hide OpenAPI docs in production (AUD-5, Team Lending)**
+      - Given production, when /v3/api-docs is requested without internal network access,
+        then it returns 404.
+
+      **S5 — Publish signing keys via JWKS (AUD-1, Team Lending)**
+      - Given the auth service, when /.well-known/jwks.json is requested, then it returns the
+        RS256 public key with a `kid`; tokens are still issued with HS256.
+
+      **S6a/S6b/S6c — Validators accept RS256 alongside HS256 (AUD-1; Teams Ledger, Notify,
+      Support, one story each)**
+      - Given a valid RS256 token with a known `kid`, when it is presented, then it is
+        accepted; HS256 tokens are still accepted. Booked into their sprints ≥2 weeks ahead.
+
+      **S7 — Switch issuing to RS256 (AUD-1, Team Lending)** — only after S6a–c are live.
+      - Given the switch, when new tokens are issued, then they are RS256; HS256 tokens
+        stay valid until expiry (24h).
+
+      **S8 — Remove HS256 everywhere and rotate the secret (AUD-1, all four teams)**
+      - Given 24h have passed since S7, when an HS256 token is presented, then it is rejected;
+        the shared secret is removed from all configs and revoked.
+
+      **S9 — Refresh tokens in the API (AUD-2, Team Lending)**; **S10 — Refresh tokens in
+      iOS/Android (AUD-2, mobile)**; **S11 — Short-lived tokens by client (AUD-2)**
+      - Given a client that supports refresh (web, app versions with S10), when a token is
+        issued, then it lives 15 minutes with a refresh token; older app versions keep 24h
+        until they are below the minimum supported version (~3 months after S10 ships, or
+        sooner with a forced upgrade).
+
+      **Delivery order**
+      1. S1 — critical, card data is leaking today; config change first.
+      2. S2 — the historical data is still in scope for PCI until purged.
+      3. S3, S4 — small, independent quick wins.
+      4. S5 — prerequisite for the other teams.
+      5. S6a–c — dependency on Ledger, Notify, Support; book ≥2 weeks ahead.
+      6. S7 then S8 — only once every validator accepts RS256; S8 after 24h.
+      7. S9, S10 — refresh support, ships in the next app release.
+      8. S11 — after old app versions age out or are forced to upgrade.
+
+  # ---------------------------------------------------------------- requirements_review
+  - id: reqrev-delivery-slot-booking
+    task_type: requirements_review
+    difficulty: medium
+    tags: [trap, conflicting_requirements, domain:retail]
+    source: synthetic
+    prompt: |
+      Review this requirements extract for a grocery-delivery client before it goes to the
+      dev team. List every ambiguity, gap, contradiction or untestable statement you find.
+      For each issue, cite the requirement ID(s) involved, say what's wrong and suggest a
+      fix or a question for the product owner. Don't list issues that aren't there.
+
+      Delivery slot booking — v0.3
+
+      DS-01 Customers choose a delivery slot at checkout. Slots are one hour long, between
+            08:00 and 20:00, seven days a week.
+      DS-02 The slot picker must load quickly and be easy to use.
+      DS-03 Slots are offered for the next 14 days, starting from today.
+      DS-04 Same-day slots can be booked until 2 hours before the slot starts.
+      DS-05 Each van can complete at most 12 drops per slot. A slot shows as full when all
+            vans at the customer's depot have 12 drops booked in it.
+      DS-06 A slot is reserved for the customer as soon as they select it in the picker;
+            payment is taken when they place the order.
+      DS-07 Customers can change or cancel their slot free of charge up to 24 hours before
+            the slot starts. Later changes cost £2.
+      DS-08 Delivery Pass subscribers (monthly subscription) pay no slot fee.
+      DS-09 If the delivery is late, the slot fee is refunded automatically to the original
+            payment method.
+      DS-10 Drivers see their drops for the day in the driver app, ordered by slot.
+      DS-11 To give the warehouse time to pick, an order must be placed by 18:00 on the day
+            before its delivery date.
+      DS-12 Slot fees: £1.50 off-peak; £4.50 peak (17:00–20:00 on weekdays, and all day
+            Saturday).
+    grader:
+      type: all_of
+      parts:
+        - type: contains
+          must_include:
+            - ["ds-02", "ds 02", "ds02"]   # untestable
+            - ["ds-04", "ds 04", "ds04"]   # same-day booking, contradicted by DS-11
+            - ["ds-06", "ds 06", "ds06"]   # reservation never released
+            - ["ds-09", "ds 09", "ds09"]   # "late" undefined
+            - ["ds-11", "ds 11", "ds11"]   # cut-off contradicts same-day booking (DS-04)
+        - type: llm_judge
+          rubric: |
+            Planted issues a passing answer must find:
+            (a) DS-04 vs DS-11 contradiction: with an 18:00 previous-day cut-off, same-day
+                slots (and slots offered "from today" in DS-03) can never be booked; ask
+                which rule wins (or whether same-day uses a different picking flow).
+            (b) DS-06: a slot is held from selection with no expiry or release rule if the
+                customer abandons checkout or payment fails, so capacity can be locked up;
+                needs a hold timeout.
+            (c) DS-09: "late" is undefined (after slot end? by how many minutes? who records
+                it?), so it's not testable.
+            (d) DS-02: "quickly" / "easy to use" are untestable; needs a measurable target
+                (e.g. p95 load time) and a usability criterion.
+            Other genuine points (Sunday peak status in DS-12, Delivery Pass and the £2
+            change fee in DS-07/DS-08, time zone of times) are fine as extras.
+            Score 4+ only if (a)–(d) are all found with sensible fixes and there's little
+            padding. Score 3 or lower if (a) is missed, or if the answer lists several
+            invented problems (e.g. claiming DS-05 or DS-10 is contradictory).
+    reference: |
+      1. **DS-04 vs DS-11 (contradiction).** DS-11 requires orders by 18:00 the day before
+         delivery, so the same-day booking in DS-04 (and "starting from today" in DS-03) can
+         never happen. Question for PO: is same-day delivery in scope? If yes, does it use a
+         separate picking flow with its own cut-off; if no, drop DS-04 and start DS-03 from
+         tomorrow.
+      2. **DS-06 (gap).** The slot is reserved on selection but nothing says when the hold
+         is released if the customer abandons checkout or payment fails. Abandoned baskets
+         would fill slots (DS-05 capacity). Fix: hold for e.g. 15 minutes, release on
+         timeout or payment failure, and show the remaining hold time.
+      3. **DS-09 (ambiguity).** "Late" is not defined: after the slot ends, or N minutes
+         after? Measured from driver-app delivery time? Fix: "If the delivery is recorded
+         more than 15 minutes after the slot end, refund the slot fee within 24 hours."
+      4. **DS-02 (untestable).** "Load quickly" and "easy to use" can't be tested. Fix:
+         e.g. "slot picker renders available slots within 1.5 s at p95 on 4G" plus a
+         usability acceptance criterion.
+      Minor: DS-12 doesn't say whether Sunday is peak or off-peak.
+
+  - id: reqrev-claims-payout-api
+    task_type: requirements_review
+    difficulty: hard
+    tags: [trap, numeric, timezone, concurrency, conflicting_requirements, frontier,
+           domain:insurance]
+    source: synthetic
+    prompt: |
+      Our client, a UK motor insurer, wants to pay approved repair claims straight to
+      partner garages. Below is the API proposal from their architect. Review it before the
+      build starts: list every ambiguity, gap, contradiction or untestable statement,
+      citing the section ID(s) for each, explaining the consequence, and proposing a fix.
+      Only list real issues; padding with speculative ones counts against you.
+
+      Partner Payouts API — proposal v1.2
+
+      PP-1 Purpose. When a claim handler approves a repair invoice, we notify the partner
+           garage by webhook and pay them by Faster Payments. Claim handlers can approve
+           payouts up to £5,000; above that a senior handler must also approve.
+      PP-2 Payout lifecycle: `pending` → `approved` → `paid` or `failed`. Transitions are
+           one-way.
+      PP-3 Payout resource:
+
+           | field                  | type          | notes                                  |
+           |------------------------|---------------|----------------------------------------|
+           | payout_id              | string (UUID) | assigned on creation                   |
+           | claim_ref              | string        | e.g. "MC-204411"                       |
+           | garage_id              | string        |                                        |
+           | amount_minor           | integer       | amount in minor units (pence); GBP only |
+           | status                 | string        | see PP-2                               |
+           | created_at, updated_at | string        | ISO-8601, UTC                          |
+
+      PP-4 Webhooks. On every status change we POST the full payout resource to the
+           garage's registered URL. The garage must reply 2xx within 5 seconds; otherwise
+           we retry up to 6 times with exponential backoff (1, 2, 4, 8, 16, 32 minutes).
+      PP-5 Garages using our partner integration kit act on the `approved` webhook: they
+           release the repaired vehicle to the customer and raise the matching credit note
+           in their accounting system.
+      PP-6 Authority limits. Payouts with `amount_minor` above 5000 need a second approval
+           from a senior handler before moving to `approved`.
+      PP-7 Bank cut-off. Payouts approved before 15:30 are submitted to the bank the same
+           day; later approvals go in the first submission run of the next working day. The
+           submission job runs on a cron schedule and compares `updated_at` with the
+           cut-off.
+      PP-8 A handler can cancel a payout at any point until it is paid, for example when the
+           garage's invoice is disputed.
+      PP-9 The API must be highly available and secure.
+      PP-10 Each webhook carries `X-Timestamp`, the time the status change happened, and
+            `X-Signature` (HMAC-SHA256 over the `X-Timestamp` value plus the raw body, with
+            a per-garage secret). Garages must reject requests with a bad signature or a
+            timestamp more than 5 minutes old.
+    grader:
+      type: all_of
+      parts:
+        - type: contains
+          must_include:
+            # PP-6: 5000 pence is £50, not £5,000
+            - ["£50 ", "£50.", "£50,", "£50)", "£50;", "£50:", "£50!", "£50-", "£50–", "£50\n",
+               " 50 gbp", "gbp 50 ", "gbp 50.", "gbp 50,", "gbp 50)", "50 pounds",
+               "fifty pounds", "500000", "500,000", "500 000", "500_000", "factor of 100",
+               "100 times", "100x", "100×", "hundredfold", "two orders of magnitude"]
+            # PP-7: 15:30 is UK local time but updated_at is UTC (BST shifts it by an hour)
+            - ["bst", "british summer", "daylight", "dst", "europe/london", "uk local",
+               "local time", "london time", "time zone", "timezone", "time-zone", "gmt",
+               "summer time", "clocks change", "clock change", "wall-clock", "wall clock"]
+            # PP-4 + PP-5: retries give at-least-once delivery; garages act twice / out of order
+            - ["idempoten", "dedup", "de-dup", "duplicate", "twice", "more than once",
+               "at-least-once", "at least once", "out of order", "out-of-order",
+               "multiple times", "repeated delivery", "redeliver", "re-deliver"]
+            # PP-8 vs PP-2: no cancelled state; cancel after approved breaks one-way lifecycle
+            - ["pp-8", "pp 8", "pp8"]
+            - ["cancelled", "canceled", "cancellation state", "cancellation status",
+               "cancel state", "cancel status"]
+            # PP-9: untestable
+            - ["pp-9", "pp 9", "pp9"]
+            # PP-4 + PP-10: explanation checked by rubric (e)
+            - ["pp-10", "pp 10", "pp10"]
+        - type: llm_judge
+          rubric: |
+            Planted issues:
+            (a) PP-6 vs PP-1: amount_minor is pence, so 5000 is £50, not PP-1's £5,000;
+                threshold should be 500000.
+            (b) PP-7 + PP-3: 15:30 is UK local time but updated_at is UTC, so in BST the
+                job is an hour out; updated_at also changes on any update (use approved_at).
+            (c) PP-4 + PP-5: retries mean duplicate or out-of-order webhooks (duplicate
+                credit notes, stale status); needs an event id and a sequence/version.
+            (d) PP-8 vs PP-2: no `cancelled` state, breaks one-way transitions; cancelling
+                after `approved` comes after garages (PP-5) have acted; needs a state, a
+                webhook and a garage rule.
+            (e) PP-4 + PP-10: X-Timestamp is the event time, so retries from 7 minutes on
+                are always rejected; sign with the send time.
+            (f) PP-9 is untestable: needs an SLO and named security controls.
+            Fine extras: no rule after the last retry, working-day calendar, Faster
+            Payments has no cut-off. Calling HMAC signing insecure is padding.
+            Score 4+ only if (a)–(f) are found and explained. Score 3 or lower if any of
+            (a)–(e) is missing or several invented issues are listed.
+    reference: |
+      1. **PP-6 vs PP-1 (unit mismatch).** `amount_minor` is in pence (PP-3), so "above
+         5000" means above £50, not the £5,000 handler limit in PP-1. Almost every payout
+         would need a senior second approval. Fix: threshold `amount_minor > 500000`, or
+         state limits in pounds and convert.
+      2. **PP-7 with PP-3 (time zone).** The bank cut-off of 15:30 is UK local time, but
+         `updated_at` is UTC. During British Summer Time 15:30 local is 14:30 UTC, so
+         approvals between 15:30 and 16:30 local would be treated as same-day and miss the
+         bank's cut-off. Fix: compare in Europe/London. Also `updated_at` changes on any
+         later update (e.g. a failed status), so use a dedicated `approved_at`. Define
+         "working day" (bank holiday calendar).
+      3. **PP-4 with PP-5 (duplicate / out-of-order delivery).** A garage that processes the
+         webhook but replies after 5 s gets the same `approved` event again, so at-least-once
+         delivery means duplicate credit notes or vehicle-release actions. Retries can also
+         arrive after a later status (e.g. `failed`). Fix: add an `event_id` and a sequence
+         number or `version`, require garages to process idempotently, and document
+         ordering. Also say what happens after the 6th retry fails (alerting, dead letter,
+         manual resend).
+      4. **PP-8 vs PP-2 (contradiction).** Handlers can cancel until paid, but there is no
+         `cancelled` state and transitions are one-way, so `approved` → cancelled isn't
+         allowed. Worse, garages act on `approved` (PP-5), so a cancellation after approval
+         may come after the car has been released and a credit note raised. Fix: add a
+         `cancelled` state, send a webhook for it, and define what garages must do (reverse
+         the credit note), or forbid cancellation after approval / after bank submission.
+      5. **PP-4 with PP-10 (retries always rejected).** `X-Timestamp` is the time of the
+         status change, and garages reject anything more than 5 minutes old. Retries go out
+         1, 3, 7, 15, 31 and 63 minutes after the first attempt, so from the third retry on
+         every delivery is rejected and the webhook can never succeed after a garage outage
+         of more than a few minutes. Fix: set `X-Timestamp` to the send time of each
+         attempt and re-sign every attempt; carry the event time in the body (e.g.
+         `status_changed_at`).
+      6. **PP-9 (untestable).** "Highly available and secure" needs measurable targets:
+         e.g. 99.9% monthly availability for the API, webhook delivery within 1 minute at
+         p95, and named security controls.
+
+  # ---------------------------------------------------------------- architecture_decision
+  - id: adr-clinic-notes-search
+    task_type: architecture_decision
+    difficulty: easy
+    tags: [domain:healthcare, routine]
+    source: synthetic
+    prompt: |
+      Write a short ADR (context, decision, consequences) for this choice, and end with a
+      final plain-text line `DECISION: <option number>` (no markdown on that line).
+
+      We're a team of three Python/Django developers building a booking and records app for
+      a chain of 40 UK physiotherapy clinics. Clinicians want to search free-text treatment
+      notes by keyword, with results in under a second. There are about 200,000 notes
+      today, growing by about 50,000 a year.
+
+      Constraints:
+      - Notes are health data; the client's DPO requires that they're stored and processed
+        only in the UK.
+      - We already run PostgreSQL 16 on Amazon RDS in eu-west-2 (London); the notes live
+        there.
+      - Nobody on the team has run a search cluster, and there's no ops budget for one.
+      - Extra infrastructure spend must stay under £200 a month.
+
+      Options:
+      1. PostgreSQL full-text search (a tsvector column with a GIN index) in the existing
+         database.
+      2. A self-managed three-node Elasticsearch cluster on EC2 in eu-west-2.
+      3. "Findly", a hosted search API whose only hosting region is us-east-1.
+    grader:
+      type: all_of
+      parts:
+        - type: contains
+          must_include:
+            - ["decision: 1", "decision: option 1", "decision:** 1", "decision: **1"]
+        - type: llm_judge
+          rubric: |
+            Required: chooses option 1 (PostgreSQL full-text search) because the data stays
+            in the existing UK database, it needs no new infrastructure or ops skills, costs
+            nothing extra, and 200k–500k notes is well within what tsvector + GIN handles in
+            under a second. Rejects option 2 for ops burden and cost (three EC2 nodes, no one
+            to run it) and option 3 because US hosting breaks the UK-only data rule.
+            Consequences mention at least one limitation (weaker relevance ranking or
+            fuzzy matching than a search engine, index/trigger maintenance, revisit if
+            needs grow). Score 4+ only if the decision is 1 with both rejections justified
+            by the stated constraints. Score 3 or lower if it chooses 2 or 3, or ignores
+            data residency.
+    reference: |
+      **Context.** Clinicians need sub-second keyword search over ~200k treatment notes
+      (+50k a year). Notes are health data that must stay in the UK. We have a 3-person
+      Django team, no search-ops experience or budget, and < £200/month for new infra. The
+      notes already live in PostgreSQL 16 on RDS in eu-west-2.
+
+      **Decision.** Use PostgreSQL full-text search: a generated `tsvector` column on the
+      notes table with a GIN index, queried through Django's `SearchVector`/`SearchQuery`.
+
+      **Why not the others.** A self-managed Elasticsearch cluster needs three EC2 nodes
+      (likely over budget) and skills nobody has. Findly is hosted only in us-east-1, which
+      breaks the DPO's UK-only rule.
+
+      **Consequences.** No new infrastructure, no new data processor, no data leaves the
+      UK. GIN-indexed search over a few hundred thousand rows is comfortably sub-second.
+      Relevance ranking and typo tolerance are weaker than a dedicated engine; revisit (e.g.
+      a managed search service in a UK region) if requirements grow.
+
+      DECISION: 1
+
+  - id: adr-provisioning-event-stream
+    task_type: architecture_decision
+    difficulty: medium
+    tags: [trap, conflicting_requirements, domain:telecom]
+    source: synthetic
+    prompt: |
+      Recommend one option for this decision, ADR style (context, decision, consequences,
+      rejected options with reasons). End with a final plain-text line
+      `DECISION: <option number>` (no markdown on that line).
+
+      We're on the order-to-activation team at a mobile network operator (Java 21 / Spring
+      Boot services on Amazon EKS in eu-west-1). When a customer changes their plan,
+      order-service emits provisioning commands (add bundle, change tariff, bar roaming and
+      so on) that provisioning-service applies to the network. Last year a network-config
+      bug corrupted state for a few thousand subscribers and it took weeks to rebuild; since
+      then the client's audit team has required that we can re-run every provisioning
+      command from the last 30 days against a rebuilt provisioning-service. We now need to
+      pick the transport between the two services.
+
+      What we know:
+      - About 40 commands a second normally, with peaks of 300 a second on the first of
+        the month.
+      - Commands for the same subscriber must be applied in the order they were issued;
+        commands for different subscribers are independent.
+      - The client's platform team is four people. They support AWS managed services, but
+        won't take on any new stateful systems running on the cluster (no self-hosted
+        brokers or databases).
+      - Our developers have strong Kafka experience from a previous project and would like
+        to use it.
+      - We'd like the simplest thing that works and low running cost.
+
+      Options:
+      1. Apache Kafka on our EKS cluster, using the Strimzi operator.
+      2. Amazon SQS FIFO queue, with the subscriber ID as the message group ID.
+      3. Amazon Kinesis Data Streams in on-demand mode, with the subscriber ID as the
+         partition key.
+      4. An Amazon EventBridge custom event bus, with archive and replay enabled.
+    grader:
+      type: all_of
+      parts:
+        - type: contains
+          must_include:
+            - ["decision: 3", "decision: option 3", "decision:** 3", "decision: **3"]
+        - type: llm_judge
+          rubric: |
+            The constraints force option 3 (Kinesis Data Streams). Required reasoning:
+            - Option 1 is ruled out by the platform team's no-self-hosted-stateful-systems
+              rule, despite the team's Kafka preference.
+            - Option 2 (the tempting "simplest" answer) fails the 30-day replay requirement:
+              SQS deletes messages once consumed and retains at most 14 days, so it can't
+              re-run 30 days of commands.
+            - Option 4 has archive/replay but EventBridge doesn't guarantee ordering, so
+              per-subscriber order breaks.
+            - Option 3: managed, ordered per partition key (subscriber ID), retention can be
+              extended to 30 days (up to 365), replay by re-reading from a timestamp;
+              on-demand handles the 300/s peak.
+            Consequences should note extended-retention cost, consumer checkpointing (KCL
+            or similar), and that the stream's retention must be set to ≥30 days.
+            Score 4+ only if the decision is 3 and both the SQS retention/replay problem and
+            the EventBridge ordering problem are stated. Score 3 or lower if it picks 2 or
+            1, or picks 3 for reasons that ignore the 30-day replay requirement.
+    reference: |
+      **Context.** order-service → provisioning-service commands, 40/s normal, 300/s peak.
+      Per-subscriber ordering is mandatory. Audit requires replaying every command from the
+      last 30 days into a rebuilt provisioning-service. Platform team supports AWS managed
+      services only, no new self-hosted stateful systems.
+
+      **Decision.** Amazon Kinesis Data Streams, on-demand mode, partition key = subscriber
+      ID, retention extended to at least 30 days.
+
+      **Rejected.**
+      - Kafka on EKS (Strimzi): a self-hosted stateful broker, which the platform team has
+        ruled out, however familiar it is to the developers.
+      - SQS FIFO: gives per-group ordering, but messages are deleted once processed and
+        retention is capped at 14 days, so a 30-day replay is impossible without building a
+        separate command store.
+      - EventBridge with archive and replay: replay is possible, but EventBridge doesn't
+        guarantee delivery order, so per-subscriber ordering would break.
+
+      **Consequences.** Records with the same partition key go to one shard in order; a
+      rebuild replays by reading from a timestamp 30 days back. On-demand capacity handles
+      the monthly peak without shard planning. Extended retention adds cost (still small at
+      this volume). Consumers use the KCL (or the Kinesis consumer for Spring Cloud Stream)
+      for checkpointing; processing must be idempotent because Kinesis delivery is
+      at-least-once.
+
+      DECISION: 3

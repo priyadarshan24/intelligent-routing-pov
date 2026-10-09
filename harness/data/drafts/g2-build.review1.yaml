@@ -1,0 +1,105 @@
+round: 1
+summary: >-
+  Solid batch: validate --check-references passes for all 6, every reference passes its
+  grader, and all 22 plausible wrong answers I wrote fail except two for the shipping refactor.
+  Four tasks are accepted. refactor-shipping-rate-table needs two more asserts so it catches
+  a near-miss table encoding, and refactor-cdr-dedupe-linear is labelled hard but the obvious
+  dict-index translation of the loop passes, so it needs a real trap or a medium label (which
+  would leave the group one hard task short).
+tasks:
+  - id: codegen-parse-parcel-dimensions
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      Reference passes. Wrong answers fail: int() truncation (1.001 m -> 1000), checking the
+      "m" suffix before "mm"/"cm" (450X300X120mm), and sorting the dimensions. A Decimal
+      ROUND_HALF_UP version with a different regex, wrapped in prose, passes. Easy label fits:
+      the spec is explicit and the edge cases are listed. Nit (not blocking): no test has an
+      exact .5 mm value, so round() vs ROUND_HALF_UP is never compared. That's fair, because the
+      prompt doesn't say how to round halves.
+    fixes: []
+
+  - id: codegen-clinic-free-slots
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      Reference passes. The natural wrong answer (London-aware datetimes with `s += slot`, so
+      the arithmetic and comparisons use wall-clock time) fails the autumn overnight assert. So
+      do an answer that ignores the buffer and one that adds 24h in UTC for overnight blocks.
+      An alternative using ZoneInfo("UTC"), .replace(tzinfo=...) and a different overlap test
+      passes. I checked the dates: 29 Mar 2026 and 25 Oct 2026 are the UK clock-change Sundays.
+      The frontier tag is plausible because the wall-clock approach is the idiomatic first
+      attempt. Optional: the spring-forward assert (09:00-10:00) never touches the 01:00-02:00
+      gap. A block like (time(0), time(4)) on 2026-03-29 would make that test do something.
+    fixes: []
+
+  - id: bugfix-statement-page-count
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      Reference passes. `len // per_page + 1` fails (25 items -> 2 pages), and so does
+      `max(1, ceil)` (empty list -> 1, but the docstring says 0). A math.ceil version with
+      different names passes. A genuine easy task that matches session pattern 4.
+    fixes: []
+
+  - id: bugfix-meter-summary-generator
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      Reference passes. The fix ops asked for (max(..., default=0.0) or a guard) fails on
+      iter(rows), so the false premise is graded. Calling list() after the `if not readings`
+      guard fails on iter([]). Dropping the round() fails the 0.1+0.2 case. A list()-first
+      rewrite passes. Medium/trap/false_premise labels fit. The hints in the prompt ("since we
+      switched to streaming", "the unit tests pass lists") are realistic context and the
+      traceback shows a generator anyway, so I don't count them as leakage.
+    fixes: []
+
+  - id: refactor-shipping-rate-table
+    verdict: revise
+    failed_checks: [C2]
+    evidence: >-
+      Reference passes, and it matched the original on 20k random (zone, weight, express)
+      inputs. A uniform `<=` table and a "double for every zone" express rule both fail.
+      Two wrong answers pass, though. (1) An inclusive table that writes the EU limits as
+      1.99/9.99 instead of exclusive 2/10 passes, because the only EU weights tested are
+      exactly 1.99, 2, 9.99 and 10. Real weights are floats, so 1.995 kg should be 895, but
+      this answer returns 1495. (2) An answer that keeps the whole if/elif chain unchanged and
+      adds `RATES = {"UK": {}, "EU": {}, "ROW": {}}` passes, so the refactoring constraint
+      isn't checked.
+    fixes:
+      - "add to `cases`: (\"EU\", 1.995): 895, (\"EU\", 9.995): 1495, (\"UK\", 2.001): 695, (\"ROW\", 2.001): 2495"
+      - >-
+        check that the function really reads RATES, without assuming its value shape: after
+        the existing asserts, add `import copy; _saved = copy.deepcopy(RATES); RATES.pop("ROW");`
+        then assert `shipping_cost_pence("ROW", 1)` raises ValueError, then `RATES.update(_saved)`.
+        Removing a zone from the table must make it unknown. Run this last, or restore RATES
+        straight after.
+
+  - id: refactor-cdr-dedupe-linear
+    verdict: revise
+    failed_checks: [C5]
+    evidence: >-
+      The reference matches the original on 20k random small inputs (record identity and
+      order). The tests are good at catching wrong answers: dict.values() order, deduplicating
+      empty MSISDNs, `>=` on ties, parsing timestamps instead of slicing, and moving a
+      replacement to the end all fail. But the most obvious linear rewrite passes first time:
+      translate the loop directly, using a dict from (msisdn, start[:16]) to an index in the
+      result. Because the original key is transitive and keeps one slot per key, each quirk
+      (passing through records with no MSISDN, replacing in place, keeping the first on a tie,
+      treating None as 0) falls out of that translation automatically. Every model is likely
+      to write it, so the hard label doesn't hold. It's a good medium trap task.
+    fixes:
+      - >-
+        Option A (smallest change): set difficulty to medium (keep the trap and edge_case
+        tags). Then add a different hard refactoring or bug_fix so the group still has two
+        hard tasks.
+      - >-
+        Option B (keep it hard): give the original a match rule that a dict key can't
+        express directly. For example, two records are duplicates when the normalised MSISDN
+        matches and the new record starts within 60 seconds of the *currently kept* record's
+        start (parse the ISO timestamp). A replacement then moves the anchor. The quadratic
+        loop is then order-dependent and not transitive, and a correct linear version has to
+        track the kept record per MSISDN in a way that reproduces the anchor movement. Add
+        asserts for a chain a(10:00:00) b(10:00:50, longer) c(10:01:40). With replacement, c
+        is within 60 s of b; without it, c is 100 s from a. Also assert two interleaved
+        MSISDNs. Keep the existing identity/order/mutation/performance asserts.

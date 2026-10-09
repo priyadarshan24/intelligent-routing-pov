@@ -1,0 +1,83 @@
+round: 2
+summary: >-
+  All round-1 fixes were applied to the three revised tasks. validate --check-references passes,
+  and every wrong answer I planted fails check-answer while correctly reworded answers pass. All
+  three are accepted. incident-cdr-rating-rebalance-loop is now internally consistent: the scale
+  to 0 replicas at 09:55:41 explains the quiet period, billing-svc's client is stated, and I
+  re-derived the new duplicate count of 2462 by hand. The batch mix is unchanged (1 easy,
+  3 medium, 1 hard/frontier; telecom x3, banking/payments x2). Domain spread is still narrow,
+  but that is a batch-level note, not a task defect.
+tasks:
+  - id: incident-otp-sms-bind-failure
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      Fixes applied. The ANSWER placeholder is now "<component whose connection to the carrier
+      is failing>", which can only mean smpp-gw, so the vault-agent ambiguity is gone. The
+      rubric now allows a short label ("Status page:") and only penalises status text that runs
+      past one line. check-answer: the reference passes, and a reworded answer with a
+      "Status page:" label, an extra explanation line and "ANSWER: smpp-gw" passes.
+      "ANSWER: otp-svc", "ANSWER: carrier SMSC" and "ANSWER: vault-agent" all fail. The easy
+      label fits (routine status line plus a one-word answer). The placeholder says which
+      component to name, but on an easy task that is format guidance, not a leaked trap (C7 ok).
+      C10: same shape as pilot incident-ledger-cert-expiry (easy, credential at one service,
+      ANSWER: <service>). The audience (public status page, no hostnames) and the mechanism
+      (uncoordinated rotation, not expiry) differ, so this is not blocking.
+    fixes: []
+  - id: incident-card-auth-hsm-pool
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      Fix applied. The CAUSE line now asks for "number or version only, e.g. 1234 or v1.2.3",
+      and the contains group accepts 16 variants (5521, rev/revision/cfg-sync/config/hsm-proxy
+      prefixes, backticks). check-answer: the reference passes and "CAUSE: 5521 (cfg-sync)"
+      passes. "CAUSE: v7.4.0" and "CAUSE: v7.4" fail. Three off-format variants also fail:
+      "CAUSE: rev-5521", "CAUSE: #5521" and "Cause: cfg-sync rev. 5521". Each one breaks the
+      explicit "number only" instruction, so this is a nit and not a C3 failure. I re-checked
+      the facts: the pool went 16 -> 2 per device (4 in total) at 02:03:14, hsm.wait.p99 went
+      4 -> 455 -> ~1,460 ms, fraud.p99 stayed flat at ~60 ms, the remaining budget fell
+      40/22/15/9/4/0 ms, the deploy came at 02:15 (after onset at 02:04-02:07), the rollback
+      changed nothing, and the NPE predates the incident. Medium/trap/long_context fits.
+      Rubric is 897 chars with an explicit bar. C10: the optional round-1 suggestion to swap
+      the deploy red herring was not taken. It still shares the "bot config rev + deploy whose
+      rollback changed nothing + check the on-call claim" skeleton with pilot
+      incident-quote-retry-storm-tz. The mechanism (HSM wait eating the downstream budget)
+      differs, so this is not blocking.
+    fixes:
+      - "Optional nit: add 'cause: #5521' and 'cause: rev-5521' to the CAUSE group."
+  - id: incident-cdr-rating-rebalance-loop
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      All round-1 fixes applied. (1) The log is defined by outcome ("every batch whose commit
+      failed or that was abandoned ... every other batch committed successfully"). (2) The
+      quiet period is now physical: on-call scales to 0 at 09:55:41 and back to 6 at 10:53:10,
+      after V414 at 10:52:30. Lag growth fits ~230-240 rec/s with no consumers (196k -> 402k ->
+      834k). The drain fits 6 x 250/s at 4 ms: ~507k at 11:00, caught up before 11:10.
+      (3) rebalances.last_15m is removed. (4) billing-svc is stated as a Java Kafka 3.7 client
+      on defaults, so E is a clear "no" (read_uncommitted still reads aborted records).
+      (5) The 10:21 commit-retry line is gone.
+      Timing checks: 190 x 0.64 = 121 s, 210 -> 134 s, 500 -> 320 s against a 300 s limit
+      (poll timeouts at batch start + 300 s match: 09:42:02 -> 09:47:02, 09:47:24 -> 09:52:24,
+      09:50:32 -> 09:55:32), 480 -> 307 s. rating-2's third p2 attempt ran 09:52:49 -> 09:55:42,
+      173 s / 0.64 = 270 records, which matches 88100..88369. rating-4's 212 records = ~136 s.
+      rating-0's two unlisted p0 batches after 09:48:56 (633 records) take ~405 s, which lands
+      on the 09:55:42 abandon.
+      I re-derived the duplicates. p2 copies: 88100..88369 x4, 88370..88599 x3, giving
+      270x3 + 230x2 = 1270. p5 500 + 240 = 740, p1 240, p4 212. Total 2462, matching the
+      reference. Everything in this answer is checked by the grader.
+      check-answer: the reference passes. "2,462", "yes (as a stopgap)" and mixed-case yes/no
+      pass. Fails: 2192 (rating-2's partial p2 ignored), 2692 (abandoned p2 counted as 500),
+      1980, 2456 (exclusive ranges), 1222 (only copies in the log), D=no, E=yes, TRIGGER V414.
+      Proposal analysis A-E is correct. Rubric 1066 chars with an explicit bar.
+      C5/C8: hard/frontier is credible. The answer needs 7 exact lines: offset arithmetic over
+      a two-partition batch, three attempts on p2 including a partial abandon, poll-interval
+      vs session-timeout semantics, and EOS isolation-level reasoning. Counting duplicates for
+      billing reversal is real incident work, not trivia. Caveat: the "fully drained" wording
+      and the new partial-abandon p2 line (which changed the answer from 2192 to 2462) were
+      never re-probed on Haiku. The measured difficulty should confirm the label.
+      Nit, not blocking: the log never says who owned p3 after rating-3 left at 09:52:24, and
+      at 09:55:43 no pod shows a p3 batch in flight even though p3 would be lagging. The log's
+      completeness statement means this doesn't change the count.
+    fixes:
+      - "Optional nit: add a line such as '09:52:47 rating-5 assigned p3 (resuming at committed offset ...)' and make the SIGTERM line for whoever owns p3 read 'between polls (last batch committed OK at 09:55:39)', so every partition has an owner at scale-down."

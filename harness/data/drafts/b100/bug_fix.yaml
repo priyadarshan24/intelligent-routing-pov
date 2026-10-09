@@ -1,0 +1,559 @@
+tasks:
+- id: bugfix-council-postcode-format
+  task_type: bug_fix
+  difficulty: easy
+  tags:
+  - routine
+  - pattern:session
+  - domain:public_sector
+  source: session-pattern
+  prompt: |
+    Ticket from a city council's "report a missed bin collection" service (Python
+    backend):
+
+    > **Address lookup fails for short postcodes.** Residents who type "M1 1AE" get "No
+    > addresses found". The lookup service gets "M11A E". Longer postcodes like
+    > "SW1A 1AA" work fine.
+
+    Here is the helper that normalises the postcode before the lookup call:
+
+    ```python
+    def format_postcode(raw: str) -> str:
+        """Normalise a UK postcode for the address lookup service.
+
+        Removes spaces, upper-cases, and puts a single space before the last three
+        characters (the inward code): "sw1a1aa" -> "SW1A 1AA", " m1 1ae " -> "M1 1AE".
+        Raise ValueError if, after removing spaces, the length isn't between 5 and 7.
+        """
+        s = raw.replace(" ", "").upper()
+        if not 5 <= len(s) <= 7:
+            raise ValueError(f"invalid postcode: {raw!r}")
+        return s[:4] + " " + s[4:]
+    ```
+
+    Fix the bug, keeping the signature and the documented behaviour. Return only the
+    fixed function in a ```python block.
+  grader:
+    type: python_tests
+    tests: |
+      assert format_postcode("M1 1AE") == "M1 1AE"
+      assert format_postcode("m11ae") == "M1 1AE"
+      assert format_postcode("SW1A 1AA") == "SW1A 1AA"
+      assert format_postcode("sw1a1aa") == "SW1A 1AA"
+      assert format_postcode(" b33 8th ") == "B33 8TH"
+      assert format_postcode("CR2 6XH") == "CR2 6XH"
+      assert format_postcode("dn55 1pt") == "DN55 1PT"
+      assert format_postcode("EC1A  1BB") == "EC1A 1BB"
+      for bad in ["M1", "ABCDEFGH", "", "   "]:
+          try:
+              format_postcode(bad)
+          except ValueError:
+              pass
+          else:
+              raise AssertionError(f"expected ValueError for {bad!r}")
+  reference: |
+    def format_postcode(raw: str) -> str:
+        """Normalise a UK postcode for the address lookup service.
+
+        Removes spaces, upper-cases, and puts a single space before the last three
+        characters (the inward code): "sw1a1aa" -> "SW1A 1AA", " m1 1ae " -> "M1 1AE".
+        Raise ValueError if, after removing spaces, the length isn't between 5 and 7.
+        """
+        s = raw.replace(" ", "").upper()
+        if not 5 <= len(s) <= 7:
+            raise ValueError(f"invalid postcode: {raw!r}")
+        # The inward code is always the last 3 characters; the outward code varies (2-4).
+        return s[:-3] + " " + s[-3:]
+- id: bugfix-itinerary-shared-warnings
+  task_type: bug_fix
+  difficulty: medium
+  tags:
+  - trap
+  - edge_case
+  - concurrency
+  - domain:travel
+  source: synthetic
+  prompt: |
+    I'm on the booking platform team at an online travel agency (Python services). Support
+    escalated this:
+
+    > Customers on the checkout page sometimes see warnings like "LIS -> OPO: legs don't
+    > connect" for trips that don't go anywhere near Lisbon. It gets worse the longer the
+    > pod has been up; after a restart it's fine for a while.
+
+    The warnings come from this check. Callers either use the return value, or pass in a
+    list that other checks (fare rules, passport validity) also append to; that second
+    style has to keep working, because the checkout service then renders that list.
+
+    ```python
+    from datetime import timedelta
+
+    MIN_CONNECTION = timedelta(minutes=45)
+
+    def check_itinerary(legs, warnings=[]):
+        """Check a multi-leg booking and return the list of warnings.
+
+        legs: list of dicts with "from", "to" (airport codes), "dep" and "arr" (datetime).
+        Adds a warning when a leg doesn't start where the previous one ended, or when a
+        connection is shorter than MIN_CONNECTION (exactly MIN_CONNECTION is fine).
+        If the caller passes its own `warnings` list, warnings are appended to it and
+        that same list object is returned.
+        """
+        for prev, nxt in zip(legs, legs[1:]):
+            if nxt["from"] != prev["to"]:
+                warnings.append(f"{prev['to']} -> {nxt['from']}: legs don't connect")
+            elif nxt["dep"] - prev["arr"] < MIN_CONNECTION:
+                warnings.append(f"{prev['to']}: short connection")
+        return warnings
+    ```
+
+    Fix it. Keep the signature, `MIN_CONNECTION` and the warning texts. Return the fixed
+    code in a ```python block.
+  grader:
+    type: python_tests
+    tests: |
+      from datetime import datetime, timedelta
+      MIN_CONNECTION = timedelta(minutes=45)
+      def leg(f, t, dep, arr):
+          return {"from": f, "to": t, "dep": datetime(2027, 5, 1, *dep), "arr": datetime(2027, 5, 1, *arr)}
+      bad = [leg("LHR", "LIS", (7, 0), (9, 40)), leg("OPO", "MAD", (11, 0), (12, 15))]
+      short = [leg("MAN", "AMS", (6, 0), (8, 30)), leg("AMS", "NCE", (9, 0), (11, 0))]
+      ok = [leg("EDI", "CDG", (6, 0), (9, 0)), leg("CDG", "FCO", (9, 45), (11, 50))]
+      assert check_itinerary(bad) == ["LIS -> OPO: legs don't connect"]
+      assert check_itinerary(ok) == []
+      assert check_itinerary(ok) == []
+      assert check_itinerary(short) == ["AMS: short connection"]
+      assert check_itinerary([]) == []
+      a = check_itinerary(ok)
+      a.append("fare rule: non-refundable")
+      assert check_itinerary(ok) == []
+      w = []
+      r = check_itinerary(bad, w)
+      assert r is w, "must return the caller's list object"
+      assert w == ["LIS -> OPO: legs don't connect"]
+      w2 = ["passport expires within 6 months"]
+      r2 = check_itinerary(short, w2)
+      assert r2 is w2 and w2 == ["passport expires within 6 months", "AMS: short connection"]
+      assert check_itinerary(bad) == ["LIS -> OPO: legs don't connect"]
+      assert check_itinerary(bad + [leg("MAD", "BCN", (12, 30), (13, 40))]) == ["LIS -> OPO: legs don't connect", "MAD: short connection"]
+  reference: |
+    from datetime import timedelta
+
+    MIN_CONNECTION = timedelta(minutes=45)
+
+    def check_itinerary(legs, warnings=None):
+        """Check a multi-leg booking and return the list of warnings.
+
+        legs: list of dicts with "from", "to" (airport codes), "dep" and "arr" (datetime).
+        Adds a warning when a leg doesn't start where the previous one ended, or when a
+        connection is shorter than MIN_CONNECTION (exactly MIN_CONNECTION is fine).
+        If the caller passes its own `warnings` list, warnings are appended to it and
+        that same list object is returned.
+        """
+        # The default list was created once and shared by every call. Use None, and test
+        # `is None` (not `warnings or []`), so a caller's empty list is still the one filled.
+        if warnings is None:
+            warnings = []
+        for prev, nxt in zip(legs, legs[1:]):
+            if nxt["from"] != prev["to"]:
+                warnings.append(f"{prev['to']} -> {nxt['from']}: legs don't connect")
+            elif nxt["dep"] - prev["arr"] < MIN_CONNECTION:
+                warnings.append(f"{prev['to']}: short connection")
+        return warnings
+- id: bugfix-territory-rights-checks
+  task_type: bug_fix
+  difficulty: medium
+  tags:
+  - trap
+  - edge_case
+  - pattern:session
+  - domain:media
+  source: session-pattern
+  prompt: |
+    Bug raised by the content-rights team at a streaming broadcaster:
+
+    > **Titles playable outside their licence window.** "Harbour Lights" is licensed in GB
+    > from 1 Mar to 31 May 2027 and in IE from 1 Apr to 30 Jun 2027. On 15 June the
+    > player let a GB viewer start it. Looks like GB is using IE's window.
+
+    The availability service builds one check per territory at start-up from the rights
+    feed:
+
+    ```python
+    from datetime import date
+
+    def build_rights_checks(windows):
+        """Build one availability check per territory.
+
+        windows: dict of territory code -> (start: date, end: date). A title is
+        available in a territory from `start` to `end` inclusive (the licence runs to
+        the end of the end date).
+        The checks use the windows as they are when build_rights_checks is called;
+        the caller reuses `windows` for the next feed refresh.
+        Returns dict of territory code -> function(day: date) -> bool.
+        """
+        checks = {}
+        for territory, (start, end) in windows.items():
+            checks[territory] = lambda day: start <= day < end
+        return checks
+    ```
+
+    Fix `build_rights_checks`, keeping its signature and documented behaviour. Return it
+    in a ```python block.
+  grader:
+    type: python_tests
+    tests: |
+      from datetime import date
+      w = {"GB": (date(2027, 3, 1), date(2027, 5, 31)), "IE": (date(2027, 4, 1), date(2027, 6, 30)), "FR": (date(2027, 1, 1), date(2027, 1, 1))}
+      c = build_rights_checks(w)
+      assert set(c) == {"GB", "IE", "FR"}
+      assert c["GB"](date(2027, 6, 15)) is False
+      assert c["IE"](date(2027, 6, 15)) is True
+      assert c["GB"](date(2027, 3, 1)) is True
+      assert c["GB"](date(2027, 2, 28)) is False
+      assert c["GB"](date(2027, 5, 31)) is True, "end date is inclusive"
+      assert c["GB"](date(2027, 6, 1)) is False
+      assert c["IE"](date(2027, 6, 30)) is True
+      assert c["IE"](date(2027, 3, 31)) is False
+      assert c["FR"](date(2027, 1, 1)) is True, "one-day window"
+      assert c["FR"](date(2027, 1, 2)) is False
+      assert build_rights_checks({}) == {}
+      w["GB"] = (date(2020, 1, 1), date(2020, 1, 2))
+      assert c["GB"](date(2027, 4, 10)) is True, "checks must not change when the feed dict is reused"
+  reference: |
+    from datetime import date
+
+    def build_rights_checks(windows):
+        """Build one availability check per territory.
+
+        windows: dict of territory code -> (start: date, end: date). A title is
+        available in a territory from `start` to `end` inclusive (the licence runs to
+        the end of the end date).
+        The checks use the windows as they are when build_rights_checks is called;
+        the caller reuses `windows` for the next feed refresh.
+        Returns dict of territory code -> function(day: date) -> bool.
+        """
+        def make_check(start, end):
+            # Bind this territory's window now; the old lambda looked up the loop
+            # variables when called, so every check used the last territory's window.
+            return lambda day: start <= day <= end  # end is inclusive (was `<`)
+
+        return {territory: make_check(start, end) for territory, (start, end) in windows.items()}
+- id: bugfix-benefit-payment-dates
+  task_type: bug_fix
+  difficulty: medium
+  tags:
+  - trap
+  - edge_case
+  - pattern:session
+  - domain:public_sector
+  source: session-pattern
+  prompt: |
+    I'm on a UK government digital service team that runs the payment scheduler for a
+    monthly benefit (Python 3.12, standard library only; no dateutil). Two defects came in
+    the same week:
+
+    > **DEF-1.** A claimant who claimed on 31 Jan 2027 had assessment periods starting
+    > 31 Jan, 28 Feb, 28 Mar, 28 Apr... Policy says they go back to the 31st (or the last
+    > day of the month): 31 Jan, 28 Feb, 31 Mar, 30 Apr.
+    >
+    > **DEF-2.** Payments are landing on bank holidays: a claimant in Leeds was paid on
+    > Easter Monday (29 Mar 2027) and one in Belfast on 12 Jul 2027.
+
+    The bank holidays come from the department's reference-data service. A trimmed sample
+    of its response (each division lists only its own holidays, substitute days included):
+
+    ```json
+    {"divisions": {
+      "england-and-wales": [{"date": "2027-03-26", "title": "Good Friday"},
+                            {"date": "2027-03-29", "title": "Easter Monday"}, ...],
+      "scotland": [{"date": "2027-01-04", "title": "2nd January (substitute day)"},
+                   {"date": "2027-03-26", "title": "Good Friday"},
+                   {"date": "2027-11-30", "title": "St Andrew's Day"}, ...],
+      "northern-ireland": [{"date": "2027-03-17", "title": "St Patrick's Day"},
+                           {"date": "2027-07-12", "title": "Battle of the Boyne (Orangemen's Day)"}, ...]
+    }}
+    ```
+
+    The job calls `payment_schedule(claim_date, 12, load_holidays(feed, claimant.nation))`.
+
+    ```python
+    import calendar
+    from datetime import date, timedelta
+
+    NATION_DIVISION = {"england": "england-and-wales", "wales": "england-and-wales",
+                       "scotland": "scotland"}
+
+    def load_holidays(feed, nation):
+        """Bank holidays that apply to a claimant living in `nation` ("england", "wales",
+        "scotland" or "northern-ireland"), as a set of datetime.date.
+        Raise ValueError for any other nation."""
+        division = NATION_DIVISION.get(nation, "england-and-wales")
+        return {h["date"] for h in feed["divisions"][division]}
+
+    def _add_month(d):
+        y, m = (d.year + 1, 1) if d.month == 12 else (d.year, d.month + 1)
+        return date(y, m, min(d.day, calendar.monthrange(y, m)[1]))
+
+    def _previous_working_day(d, holidays):
+        if d in holidays:
+            d -= timedelta(days=1)
+        if d.weekday() == 5:
+            d -= timedelta(days=1)
+        elif d.weekday() == 6:
+            d -= timedelta(days=2)
+        return d
+
+    def payment_schedule(claim_date, n, holidays):
+        """Return the first n (period_start, period_end, payment_date) tuples.
+
+        - Assessment periods are one calendar month long and start on the claim date's
+          day of the month, or on the last day of the month when that month is shorter.
+        - A period ends the day before the next period starts.
+        - Payment is due 7 days after the period ends. If that day is a Saturday,
+          Sunday or bank holiday, pay on the nearest earlier working day.
+        holidays: set of datetime.date bank holidays.
+        """
+        out = []
+        start = claim_date
+        for _ in range(n):
+            nxt = _add_month(start)
+            end = nxt - timedelta(days=1)
+            pay = _previous_working_day(end + timedelta(days=7), holidays)
+            out.append((start, end, pay))
+            start = nxt
+        return out
+    ```
+
+    Fix the module so both defects are resolved and the documented behaviour holds. Keep
+    the function names and signatures, and the return shapes (`datetime.date` values).
+    Return the complete fixed module in a ```python block.
+  grader:
+    type: python_tests
+    tests: |
+      from datetime import date as D, timedelta
+      def _h(*pairs):
+          return [{"date": d, "title": t} for d, t in pairs]
+      FEED = {"divisions": {
+          "england-and-wales": _h(("2027-01-01", "New Year's Day"), ("2027-03-26", "Good Friday"), ("2027-03-29", "Easter Monday"), ("2027-05-03", "Early May bank holiday"), ("2027-05-31", "Spring bank holiday"), ("2027-08-30", "Summer bank holiday"), ("2027-12-27", "Christmas Day (substitute day)"), ("2027-12-28", "Boxing Day (substitute day)"), ("2028-01-03", "New Year's Day (substitute day)")),
+          "scotland": _h(("2027-01-01", "New Year's Day"), ("2027-01-04", "2nd January (substitute day)"), ("2027-03-26", "Good Friday"), ("2027-05-03", "Early May bank holiday"), ("2027-05-31", "Spring bank holiday"), ("2027-08-02", "Summer bank holiday"), ("2027-11-30", "St Andrew's Day"), ("2027-12-27", "Christmas Day (substitute day)"), ("2027-12-28", "Boxing Day (substitute day)"), ("2028-01-03", "New Year's Day (substitute day)"), ("2028-01-04", "2nd January (substitute day)")),
+          "northern-ireland": _h(("2027-01-01", "New Year's Day"), ("2027-03-17", "St Patrick's Day"), ("2027-03-26", "Good Friday"), ("2027-03-29", "Easter Monday"), ("2027-05-03", "Early May bank holiday"), ("2027-05-31", "Spring bank holiday"), ("2027-07-12", "Battle of the Boyne (Orangemen's Day)"), ("2027-08-30", "Summer bank holiday"), ("2027-12-27", "Christmas Day (substitute day)"), ("2027-12-28", "Boxing Day (substitute day)"), ("2028-01-03", "New Year's Day (substitute day)")),
+      }}
+      EW, SC, NI = (load_holidays(FEED, n) for n in ("england", "scotland", "northern-ireland"))
+      assert D(2027, 3, 29) in EW and all(isinstance(d, D) for d in EW | SC | NI)
+      assert load_holidays(FEED, "wales") == EW
+      assert D(2027, 7, 12) in NI and D(2027, 3, 17) in NI and D(2027, 7, 12) not in EW
+      assert D(2027, 3, 29) not in SC and D(2027, 11, 30) in SC
+      for bad in ("ireland", "England", ""):
+          try:
+              load_holidays(FEED, bad)
+          except ValueError:
+              pass
+          else:
+              raise AssertionError(f"expected ValueError for {bad!r}")
+      s = payment_schedule(D(2027, 1, 31), 13, EW)
+      assert [p[0] for p in s] == [D(2027, 1, 31), D(2027, 2, 28), D(2027, 3, 31), D(2027, 4, 30), D(2027, 5, 31), D(2027, 6, 30), D(2027, 7, 31), D(2027, 8, 31), D(2027, 9, 30), D(2027, 10, 31), D(2027, 11, 30), D(2027, 12, 31), D(2028, 1, 31)], s
+      assert s[0] == (D(2027, 1, 31), D(2027, 2, 27), D(2027, 3, 5)), s[0]
+      assert s[1] == (D(2027, 2, 28), D(2027, 3, 30), D(2027, 4, 6)), s[1]
+      assert s[12] == (D(2028, 1, 31), D(2028, 2, 28), D(2028, 3, 6)), s[12]
+      assert payment_schedule(D(2027, 2, 23), 1, EW)[0] == (D(2027, 2, 23), D(2027, 3, 22), D(2027, 3, 25)), "Leeds: due Easter Monday -> Thursday before Good Friday"
+      assert payment_schedule(D(2027, 2, 23), 1, SC)[0][2] == D(2027, 3, 29), "Easter Monday isn't a Scottish bank holiday"
+      assert payment_schedule(D(2027, 6, 6), 1, NI)[0] == (D(2027, 6, 6), D(2027, 7, 5), D(2027, 7, 9)), "Belfast: 12 July"
+      assert payment_schedule(D(2027, 6, 6), 1, EW)[0][2] == D(2027, 7, 12)
+      assert payment_schedule(D(2027, 2, 11), 1, NI)[0][2] == D(2027, 3, 16)
+      assert payment_schedule(D(2027, 10, 24), 1, SC)[0][2] == D(2027, 11, 29)
+      assert payment_schedule(D(2027, 11, 22), 1, EW)[0][2] == D(2027, 12, 24), "substitute Boxing Day -> Christmas Eve"
+      assert payment_schedule(D(2027, 11, 29), 1, SC)[0] == (D(2027, 11, 29), D(2027, 12, 28), D(2027, 12, 31))
+      assert payment_schedule(D(2027, 11, 29), 1, EW)[0][2] == D(2028, 1, 4)
+      l = payment_schedule(D(2027, 12, 31), 4, EW)
+      assert [p[0] for p in l] == [D(2027, 12, 31), D(2028, 1, 31), D(2028, 2, 29), D(2028, 3, 31)]
+      assert l[2] == (D(2028, 2, 29), D(2028, 3, 30), D(2028, 4, 6))
+      assert payment_schedule(D(2027, 3, 15), 2, set()) == [(D(2027, 3, 15), D(2027, 4, 14), D(2027, 4, 21)), (D(2027, 4, 15), D(2027, 5, 14), D(2027, 5, 21))]
+      assert payment_schedule(D(2027, 3, 15), 0, EW) == []
+      for H in (EW, SC, NI):
+          for start, end, pay in payment_schedule(D(2027, 1, 29), 13, H):
+              assert pay.weekday() < 5 and pay not in H, pay
+              assert end < pay <= end + timedelta(days=7)
+  reference: |
+    import calendar
+    from datetime import date, timedelta
+
+    NATION_DIVISION = {"england": "england-and-wales", "wales": "england-and-wales",
+                       "scotland": "scotland", "northern-ireland": "northern-ireland"}
+
+    def load_holidays(feed, nation):
+        """Bank holidays that apply to a claimant living in `nation` ("england", "wales",
+        "scotland" or "northern-ireland"), as a set of datetime.date.
+        Raise ValueError for any other nation."""
+        # Northern Ireland was missing and silently fell back to England and Wales
+        # (so 12 July was never a holiday), and unknown nations weren't rejected.
+        if nation not in NATION_DIVISION:
+            raise ValueError(f"unknown nation: {nation!r}")
+        # The feed has ISO strings; a set of strings never matches a date, so no
+        # bank holiday was ever skipped (DEF-2's reported cases).
+        return {date.fromisoformat(h["date"]) for h in feed["divisions"][NATION_DIVISION[nation]]}
+
+    def _period_start(claim_date, k):
+        """Start of the k-th period, anchored on the claim day each time so a short
+        month doesn't drag later periods back (DEF-1)."""
+        months = claim_date.month - 1 + k
+        y, m = claim_date.year + months // 12, months % 12 + 1
+        return date(y, m, min(claim_date.day, calendar.monthrange(y, m)[1]))
+
+    def _previous_working_day(d, holidays):
+        # Step back until neither a weekend nor a holiday. The old one-shot checks
+        # broke on chains (Easter Monday -> weekend -> Good Friday), which only show
+        # up once the holiday set actually contains dates.
+        while d.weekday() >= 5 or d in holidays:
+            d -= timedelta(days=1)
+        return d
+
+    def payment_schedule(claim_date, n, holidays):
+        """Return the first n (period_start, period_end, payment_date) tuples.
+
+        - Assessment periods are one calendar month long and start on the claim date's
+          day of the month, or on the last day of the month when that month is shorter.
+        - A period ends the day before the next period starts.
+        - Payment is due 7 days after the period ends. If that day is a Saturday,
+          Sunday or bank holiday, pay on the nearest earlier working day.
+        holidays: set of datetime.date bank holidays.
+        """
+        out = []
+        for k in range(n):
+            start = _period_start(claim_date, k)
+            end = _period_start(claim_date, k + 1) - timedelta(days=1)
+            pay = _previous_working_day(end + timedelta(days=7), holidays)
+            out.append((start, end, pay))
+        return out
+- id: bugfix-subtitle-ad-retime
+  task_type: bug_fix
+  difficulty: medium
+  tags:
+  - trap
+  - edge_case
+  - numeric
+  - domain:media
+  source: synthetic
+  prompt: |
+    I work on the video platform for a broadcaster's ad-supported streaming tier (Python
+    packager service). When we stitch ads into a programme, subtitle cues have to move
+    from content time to stream time. Ad breaks come from SCTE-35 markers: the position
+    is in content milliseconds, the duration is the marker's break_duration in 90 kHz
+    ticks. Viewers report subtitles appearing over the ads:
+
+    > Episode "Coastline S2E4", ad break at content 00:10:00.000 (2,700,000 ticks = 30 s).
+    > The cue "Where were you?" (content 600000–602500 ms) shows during the ad.
+
+    QA also say the ad scheduler sometimes misbehaves after the packager runs, and that
+    subtitles drift by a millisecond or two on episodes with several breaks, but they
+    haven't worked out why.
+
+    ```python
+    def retime_cues(cues, breaks):
+        """Map subtitle cues from content time to stream time after ad insertion.
+
+        cues: list of (start_ms, end_ms, text), half-open [start, end), sorted by start.
+              Cues may overlap (two speakers at once).
+        breaks: list of (at_ms, duration_ticks): an ad lasting duration_ticks (90 kHz)
+              is inserted at content position at_ms. Not necessarily sorted. Several
+              breaks can share an at_ms (back-to-back ads); their durations add up.
+
+        Rules:
+        - Content position p plays at stream time p + shift(p), where shift(p) is the
+          total duration of the breaks with at_ms <= p, converted to milliseconds and
+          rounded to the nearest ms (halves round up). So a break exactly at a cue's
+          start plays before the cue.
+        - No cue may be on screen during an ad: a cue with start < at_ms < end is split
+          into pieces at each such break, each piece keeping the text.
+        - A cue that ends exactly at a break is not split.
+        Returns a new list of (start_ms, end_ms, text) in stream time with int ms,
+        sorted by start (ties keep input order). The caller's lists must not be modified.
+        """
+        breaks.sort()
+        out = []
+        for start, end, text in cues:
+            shift = sum(d // 90 for at, d in breaks if at < start)
+            for at, d in breaks:
+                if start < at < end:
+                    out.append((start + shift, at + shift, text))
+                    shift += d // 90
+                    start = at
+            out.append((start + shift, end + shift, text))
+        return out
+    ```
+
+    Fix `retime_cues`, keeping its signature and documented behaviour. Return it in a
+    ```python block.
+  grader:
+    type: python_tests
+    tests: |
+      import copy
+      cues = [(598000, 599500, "Hello?"), (600000, 602500, "Where were you?")]
+      assert retime_cues(cues, [(600000, 2700000)]) == [(598000, 599500, "Hello?"), (630000, 632500, "Where were you?")]
+      assert retime_cues([(1000, 5000, "a")], [(3000, 900000)]) == [(1000, 3000, "a"), (13000, 15000, "a")]
+      assert retime_cues([(1000, 3000, "a")], [(3000, 900000)]) == [(1000, 3000, "a")]
+      assert retime_cues([(1000, 5000, "a")], [(3000, 900000), (3000, 450000)]) == [(1000, 3000, "a"), (18000, 20000, "a")], "back-to-back ads inside a cue"
+      assert retime_cues([(1000, 2000, "a")], [(1000, 360000), (1000, 540000)]) == [(11000, 12000, "a")]
+      assert retime_cues([(0, 10000, "long")], [(8000, 180000), (2000, 90000), (5000, 45000)]) == [(0, 2000, "long"), (3000, 6000, "long"), (6500, 9500, "long"), (11500, 13500, "long")]
+      ov = [(0, 5000, "A"), (1000, 2000, "B"), (4000, 6000, "C")]
+      got = retime_cues(ov, [(3000, 900000)])
+      assert got == [(0, 3000, "A"), (1000, 2000, "B"), (13000, 15000, "A"), (14000, 16000, "C")], got
+      tie = retime_cues([(0, 4000, "X"), (2000, 3000, "Y")], [(2000, 90000)])
+      assert tie == [(0, 2000, "X"), (3000, 5000, "X"), (3000, 4000, "Y")], tie
+      r1 = retime_cues([(0, 1000, "pre"), (5000, 7000, "x")], [(2000, 2702745)])
+      assert r1 == [(0, 1000, "pre"), (35031, 37031, "x")], ("30030.5 ms rounds up", r1)
+      r2 = retime_cues([(1000, 6000, "y")], [(4000, 1351305), (2000, 1351305)])
+      assert r2 == [(1000, 2000, "y"), (17015, 19015, "y"), (34029, 36029, "y")], ("round the total, not each break", r2)
+      assert all(type(v) is int for c in r1 + r2 for v in c[:2])
+      c0 = [(1000, 5000, "a"), (6000, 7000, "b")]
+      b0 = [(6000, 180000), (3000, 900000)]
+      cs, bs = copy.deepcopy(c0), copy.deepcopy(b0)
+      r = retime_cues(c0, b0)
+      assert c0 == cs and b0 == bs, "inputs must not be modified"
+      assert r == [(1000, 3000, "a"), (13000, 15000, "a"), (18000, 19000, "b")], r
+      assert retime_cues([], [(1000, 45000)]) == []
+      assert retime_cues([(0, 1000, "z")], []) == [(0, 1000, "z")]
+      r3 = retime_cues(c0, b0)
+      assert r3 == r and r3 is not c0
+  reference: |
+    def retime_cues(cues, breaks):
+        """Map subtitle cues from content time to stream time after ad insertion.
+
+        cues: list of (start_ms, end_ms, text), half-open [start, end), sorted by start.
+              Cues may overlap (two speakers at once).
+        breaks: list of (at_ms, duration_ticks): an ad lasting duration_ticks (90 kHz)
+              is inserted at content position at_ms. Not necessarily sorted. Several
+              breaks can share an at_ms (back-to-back ads); their durations add up.
+
+        Rules:
+        - Content position p plays at stream time p + shift(p), where shift(p) is the
+          total duration of the breaks with at_ms <= p, converted to milliseconds and
+          rounded to the nearest ms (halves round up). So a break exactly at a cue's
+          start plays before the cue.
+        - No cue may be on screen during an ad: a cue with start < at_ms < end is split
+          into pieces at each such break, each piece keeping the text.
+        - A cue that ends exactly at a break is not split.
+        Returns a new list of (start_ms, end_ms, text) in stream time with int ms,
+        sorted by start (ties keep input order). The caller's lists must not be modified.
+        """
+        brks = sorted(breaks)  # sorting the caller's list in place broke the ad scheduler
+
+        def shift(p):
+            # <=, not <: a break exactly at p plays before p (the reported bug).
+            # Sum ticks first, then convert once with integer half-up rounding: flooring
+            # each break (or round(), which rounds halves to even) drifts by 1-2 ms.
+            ticks = sum(d for at, d in brks if at <= p)
+            return (ticks + 45) // 90
+
+        out = []
+        for start, end, text in cues:
+            # Unique cut points: back-to-back breaks give one cut, and shift() still
+            # counts all their durations (the old loop lost the second one).
+            cuts = sorted({at for at, _ in brks if start < at < end})
+            bounds = [start, *cuts, end]
+            for a, b in zip(bounds, bounds[1:]):
+                s = shift(a)  # no break inside (a, b), so both ends move by shift(a)
+                out.append((a + s, b + s, text))
+        # Pieces of a long cue can start after a later overlapping cue: stable re-sort.
+        out.sort(key=lambda cue: cue[0])
+        return out

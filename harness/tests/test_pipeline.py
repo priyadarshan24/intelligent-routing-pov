@@ -86,12 +86,14 @@ def test_run_is_resumable_and_retries_errors(tmp_path):
 
     tasks = [t for t in TASKS if t.grader["type"] != "llm_judge"][:3]
     provider = Flaky(tasks)
-    run_setup(tasks, setups["fake-strong"], catalog, lambda _: provider, tmp_path, concurrency=1)
+    run_setup(tasks, setups["fake-strong"], catalog, lambda _: provider, tmp_path, concurrency=1,
+              quality=False)
     first = load_results(tmp_path / "fake-strong.jsonl")
     assert sum(bool(r["error"]) for r in first) == 1
 
     calls.clear()
-    run_setup(tasks, setups["fake-strong"], catalog, lambda _: provider, tmp_path, concurrency=1)
+    run_setup(tasks, setups["fake-strong"], catalog, lambda _: provider, tmp_path, concurrency=1,
+              quality=False)
     assert len(calls) == 1  # only the failed task re-ran
     latest = latest_records(tmp_path / "fake-strong.jsonl")
     assert all(not r["error"] for r in latest.values())
@@ -112,7 +114,7 @@ def test_router_setup_costs_the_model_the_router_picked(tmp_path):
                                                "us.anthropic.claude-haiku-4-5-20251001-v1:0")
 
     task = next(t for t in TASKS if t.id == "codegen-slugify")
-    run_setup([task], router, catalog, lambda _: FakeRouter(), tmp_path)
+    run_setup([task], router, catalog, lambda _: FakeRouter(), tmp_path, quality=False)
     record = load_results(tmp_path / "router.jsonl")[0]
     assert record["model_used"] == "claude-haiku-4-5"
     assert record["tier_used"] == "cheap"
@@ -155,3 +157,46 @@ def test_spearman_handles_ties_and_constants():
     assert spearman([1, 2, 3, 4], [1, 2, 3, 4]) == pytest.approx(1.0)
     assert spearman([1, 2, 2, 3], [3, 2, 2, 1]) == pytest.approx(-1.0)
     assert spearman([3, 3, 3], [1, 2, 3]) is None
+
+
+def test_quality_scored_in_the_same_judge_call_or_separately(tmp_path):
+    from routing_eval.runner import judge_answer
+    catalog = load_catalog()
+    judged = next(t for t in TASKS if t.task_type == "code_review")      # llm_judge task
+    coded = next(t for t in TASKS if t.task_type == "code_generation")   # python_tests task
+    sql = next(t for t in TASKS if t.task_type == "sql_generation")      # no quality rubric
+    prompts = []
+
+    class Judge(FakeProvider):
+        def complete(self, model_id, prompt, **kw):
+            prompts.append(prompt)
+            return super().complete(model_id, prompt, **kw)
+
+    judge = Judge(TASKS)
+    for task, calls in [(judged, 1), (coded, 1), (sql, 0)]:
+        prompts.clear()
+        fields = judge_answer(task, task.reference or "answer", catalog, lambda _: judge,
+                              "fake-strong")
+        assert len(prompts) == calls
+        assert ("quality" in fields) == (calls == 1)
+    assert set(judge_answer(coded, "x", catalog, lambda _: judge, "fake-strong")["quality_dims"]) \
+        == {"readability", "idiomatic", "robustness", "efficiency"}
+
+
+def test_rejudge_keeps_answers_and_regrades(tmp_path):
+    from routing_eval.runner import rejudge_setup
+    catalog, setups = load_catalog(), load_setups()
+    tasks = TASKS[:4]
+    fake = FakeProvider(tasks)
+    run_setup(tasks, setups["fake-strong"], catalog, lambda _: fake, tmp_path / "a",
+              judge_model="fake-strong", quality=False)
+    rejudge_setup(tasks, tmp_path / "a" / "fake-strong.jsonl", tmp_path / "b", catalog,
+                  lambda _: fake, "fake-strong")
+    before = latest_records(tmp_path / "a" / "fake-strong.jsonl")
+    after = latest_records(tmp_path / "b" / "fake-strong.jsonl")
+    assert set(after) == set(before)
+    for tid, r in after.items():
+        assert r["output_text"] == before[tid]["output_text"]
+        assert r["cost_usd"] == before[tid]["cost_usd"]
+        assert r["passed"] == before[tid]["passed"]
+    assert any("quality" in r for r in after.values())

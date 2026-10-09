@@ -1,0 +1,115 @@
+round: 1
+summary: >-
+  Five well-built incident tasks with objective answer lines. validate --check-references passes
+  and every planted wrong answer I tried fails check-answer. Two tasks are accepted. Three need
+  fixes. incident-card-auth-hsm-pool rejects natural correct CAUSE lines such as
+  "cfg-sync revision 5521" (C3). incident-otp-sms-bind-failure rejects a defensible
+  "vault-agent" answer (C3). The hard task incident-cdr-rating-rebalance-loop has a batch log
+  that is called complete but can't be, given its own metrics, and its proposal E answer
+  depends on which Kafka client billing-svc uses, which the prompt doesn't say (C1/C6). The mix
+  is 1 easy, 3 medium and 1 hard (frontier). Domains are telecom x3 and banking/payments x2,
+  so there is no logistics, retail, energy or healthcare yet.
+tasks:
+  - id: incident-otp-sms-bind-failure
+    verdict: revise
+    failed_checks: [C3]
+    evidence: >-
+      The reference passes. "ANSWER: otp-svc" fails as it should. A variant with a "Status:"
+      label and "ANSWER: smpp-gw (SMPP gateway)" passes. "ANSWER: vault-agent" fails, but it is
+      a defensible answer: the outage comes from vault-agent's rotation policy smpp-90d pushing
+      an uncoordinated credential, and the rubric's own fix ("put back the previous credential")
+      is a Vault/secret action. "<component that needs fixing>" can be read either way. The
+      rubric line "more than one line before the ANSWER line" could also mark down a correct
+      answer that adds a short lead-in such as "Status page line:". Easy label credible.
+      C10: same shape as pilot incident-ledger-cert-expiry (easy, credential problem at one
+      service, short update, ANSWER: <service>). The mechanism and audience (public status
+      page, no hostnames) differ, so this is not blocking.
+    fixes:
+      - "Make the ANSWER line unambiguous: `ANSWER: <component whose connection to the carrier is failing>`. Or keep the wording and add 'answer: vault-agent' / 'answer: `vault-agent`' as accepted alternatives, then update the rubric to accept either when the explanation is right."
+      - "Rubric: change 'or is more than one line before the ANSWER line' to 'or the status text itself is more than one line (a short label such as \"Status page:\" is fine)'."
+  - id: incident-card-auth-hsm-pool
+    verdict: revise
+    failed_checks: [C3]
+    evidence: >-
+      The reference passes. "CAUSE: fraud-svc v7.4.0" fails as it should. Several natural
+      correct lines FAIL because the contains group lists exact prefixes: "CAUSE: cfg-sync
+      revision 5521", "CAUSE: config revision 5521", "CAUSE: hsm-proxy config rev 5521",
+      "CAUSE: hsm-proxy rev 5521", "CAUSE: rev. 5521" and "CAUSE: `cfg-sync rev 5521`". The
+      placeholder literally says "<the config revision ...>", so "cfg-sync revision 5521" is
+      the most likely wording. Facts check out: hsm.wait 4 -> 455 -> 1460 ms, fraud p99 flat at
+      ~60 ms, deploy at 02:15 is 11 min after onset, rollback had no effect, NPE predates the
+      incident. Medium with trap (symptom vs cause, on-call false premise) is credible. Rubric
+      897 chars with an explicit bar. C10 note: same skeleton as pilot incident-quote-retry-storm-tz
+      (bot config revision as trigger, plus a red-herring deploy whose rollback changed nothing,
+      plus "check the claim"). The core mechanism here (HSM wait eating fraud-svc's time budget)
+      is different, so not a duplicate, but the deploy red herring is now used twice.
+    fixes:
+      - "Change the final line to `CAUSE: <revision number or deploy version only, e.g. 1234 or v1.2.3>` and match ['cause: 5521', 'cause: `5521`', 'cause: rev 5521', 'cause: revision 5521']. Or keep the current wording and add 'cause: cfg-sync revision 5521', 'cause: config revision 5521', 'cause: hsm-proxy rev 5521', 'cause: hsm-proxy config rev 5521', 'cause: rev. 5521', 'cause: `cfg-sync rev 5521`'."
+      - "Optional, for C10 spread: replace the fraud-svc deploy red herring with a different distractor (e.g. a scheme-side latency notice or a fraud-svc GC-pause warning) so it isn't the same shape as the pilot's catalog-svc deploy."
+  - id: incident-subscriber-api-jwt-clock-skew
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      The reference passes. "KEY_ROTATION_CAUSE: yes" fails, the pod name instead of the node
+      fails, and lowercase/capitalised "No" passes. Arithmetic checks: pod 8vd2m is 91-92 s
+      behind (09:12:10 vs 09:10:39; 14:00:03 vs 13:58:31). A fresh token has nbf ~91 s in that
+      pod's future, beyond the 30 s leeway. Tokens older than ~61 s pass, which fits the 171 s
+      token getting 200. One pod in three matches the 1/3 failure rate. The 13:58:31 JWKS
+      refresh is a good trap because it looks like it ran before the rotation, yet it lists both
+      kids. Medium/false_premise credible. Nit: no backtick variant for
+      'key_rotation_cause: no', but the prompt says no markdown.
+    fixes: []
+  - id: incident-payment-timeouts-double-debits
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      I re-derived every customer. 2291 is owed 279.00 (refund was 31.00, not 310.00). 2840 is
+      owed 1200.00 (key written 14:20:05, after the 14:19:58 replication cut-off). 4417 is owed
+      40.00 (three accepted, one refunded). 6093 is owed 75.50 (refund failed). Total 1594.50,
+      with 7015 held. 4720's key (14:19:40) survives the failover; 5580 and 1734 had their first
+      attempt rejected or not sent; 1182 was returned by the scheme; 3902 has two refs. The
+      reference passes. Wrong answers fail: 2291 treated as settled (1315.50), 1182 refunded,
+      7015 refunded, 4417 counted as 80.00. Comma-space list variant passes. Relabel to medium
+      after Haiku passed both probes is honest and consistent with the spec. Rubric 1105 chars
+      with an explicit bar. Minor nits, not blocking: (1) substring matching lets
+      "DOUBLE_DEBITED: ...,cus_6093,cus_7015" pass the list group, but the REFUND_TOTAL group
+      catches every realistic version of that mistake; (2) return reason AC04 "beneficiary
+      account closed" sits oddly with TX-5102 to the same beneficiary being accepted 12 s
+      earlier and not returned. A reason such as "duplicate payment returned by beneficiary
+      bank" would read more naturally and doesn't change the answer.
+    fixes: []
+  - id: incident-cdr-rating-rebalance-loop
+    verdict: revise
+    failed_checks: [C1, C6]
+    evidence: >-
+      The reference passes. Wrong answers fail: 740 (Haiku's probe-2 count), 1980, 2186
+      (exclusive ranges), D=no, E=yes. "2,192" passes. 2192 is right if the batch log is
+      complete: p2 produced 3x (2x500 extra), p5[30500..30739] 3x (2x240), p5[30740..30999]
+      2x (260), p1 240, p4 212. Proposal analysis A-D is correct. The difficulty is legitimate
+      (offset arithmetic plus post-drain reprocessing, five claims to judge) and is not
+      trickery. Problems:
+      (C1) The log is said to cover every batch of 100 s or more, but that can't be true. At
+      ~640 ms/record any batch of 157+ records takes 100 s+, and with lag at 400k-880k every
+      poll is near max.poll.records. Yet no batch is logged for p1-p5 between 09:56 and 10:31,
+      or for any partition between the 10:31 restart and the 10:52:30 index rebuild. Batches
+      started after the restart would take ~320 s and fail again, adding duplicates the
+      reference doesn't count. At 10:31 rating-1/2/3/5 have "no in-flight batch" despite an
+      880k backlog. The reference says the loop "stopped when V414 rebuilt the index", but the
+      evidence of failures stops at 09:55:40. "rebalances.last_15m=5" at 10:10 (window
+      09:55-10:10) doesn't match the one logged eviction in that window. A careful model can
+      fairly answer that the exact count can't be known, or that 2192 is a lower bound, and it
+      would fail the grader.
+      (C6) Proposal E depends on billing-svc's client default isolation.level. The rubric
+      assumes the Java default read_uncommitted, but billing-svc's language/client is never
+      stated. librdkafka-based clients (Go, Python, .NET) default to read_committed, and with
+      that default E's answer becomes "yes".
+      C5: hard/frontier is credible, since Haiku failed probe-2. But the "fully drained"
+      clarification added after probe-2 was never re-probed and hints at the reprocessing step.
+      Nit: RetriableCommitFailedException is what commitAsync callbacks see. commitSync retries
+      internally and surfaces e.g. a TimeoutException.
+    fixes:
+      - "Define completeness by outcome, not duration: retitle the log 'rating-svc batch log: every batch whose commit failed or that was abandoned, plus a few successful long batches (all other batches committed successfully)'."
+      - "Make the quiet period physically consistent. For example, replace the 10:31 rollout restart with '09:56:30 on-call: kubectl scale deployment/rating-svc --replicas=0' and give it the same SIGTERM lines (rating-0 abandoning p0[...] with none produced, rating-4 abandoning p4[41000..41499] with last produced 41211, the others no in-flight batch). Then add '10:53:10 on-call: scaled rating-svc back to 6'. Lag growth to 881k then makes sense, no batches run at 640 ms after 09:56, and the answer stays 2192. Drop or move the 10:21 rating-0 commit-retry line; C's broker restart at 10:18 still post-dates the first eviction at 09:46."
+      - "Fix the 10:10 metric: drop rebalances.last_15m, or set it to a value the logged leave/rejoin events support for the window."
+      - "State billing-svc's client: 'billing-svc (Java, Kafka 3.7 client) consumes rated-cdrs with default consumer settings apart from group.id'. That keeps E's answer at 'no' without naming isolation.level."
+      - "Nit: change the 10:21 line (if kept) to 'commitSync: TimeoutException ... retried OK', or use commitAsync wording."

@@ -1,0 +1,1206 @@
+tasks:
+- id: testgen-mask-card-pan
+  task_type: unit_test_generation
+  difficulty: easy
+  tags:
+  - domain:payments
+  source: synthetic
+  prompt: |
+    Our payments team masks card numbers before they reach receipts and logs. Write tests
+    for this function as plain `assert` statements (no test framework). The function is
+    already defined in scope: do not redefine or import it. Plain asserts only. Return only
+    the tests in a ```python block.
+
+    ```python
+    def mask_pan(pan: str) -> str:
+        """Mask a card number (PAN) for display.
+
+        Spaces and hyphens are removed first. What remains must be 12 to 19 digits
+        (inclusive), otherwise ValueError is raised. Every digit except the last 4 is
+        replaced by '*'.
+
+        mask_pan("4111 1111 1111 1111") -> "************1111"
+        """
+        digits = pan.replace(" ", "").replace("-", "")
+        if not digits.isdigit() or not 12 <= len(digits) <= 19:
+            raise ValueError("invalid PAN")
+        return "*" * (len(digits) - 4) + digits[-4:]
+    ```
+  grader:
+    type: test_quality
+    implementation: |
+      def mask_pan(pan: str) -> str:
+          digits = pan.replace(" ", "").replace("-", "")
+          if not digits.isdigit() or not 12 <= len(digits) <= 19:
+              raise ValueError("invalid PAN")
+          return "*" * (len(digits) - 4) + digits[-4:]
+    mutants:
+    - |
+      def mask_pan(pan: str) -> str:
+          digits = pan.replace(" ", "").replace("-", "")
+          if not digits.isdigit() or not 12 <= len(digits) < 19:
+              raise ValueError("invalid PAN")
+          return "*" * (len(digits) - 4) + digits[-4:]
+    - |
+      def mask_pan(pan: str) -> str:
+          digits = pan.replace(" ", "").replace("-", "")
+          if not digits.isdigit() or not 13 <= len(digits) <= 19:
+              raise ValueError("invalid PAN")
+          return "*" * (len(digits) - 4) + digits[-4:]
+    - |
+      def mask_pan(pan: str) -> str:
+          digits = pan.replace(" ", "")
+          if not digits.isdigit() or not 12 <= len(digits) <= 19:
+              raise ValueError("invalid PAN")
+          return "*" * (len(digits) - 4) + digits[-4:]
+    - |
+      def mask_pan(pan: str) -> str:
+          digits = pan.replace(" ", "").replace("-", "")
+          if not 12 <= len(digits) <= 19:
+              raise ValueError("invalid PAN")
+          return "*" * (len(digits) - 4) + digits[-4:]
+  reference: |
+    assert mask_pan("4111 1111 1111 1111") == "************1111"
+    assert mask_pan("4111-1111-1111-1111") == "************1111"
+    assert mask_pan("123456789012") == "********9012"
+    assert mask_pan("1234567890123456789") == "*" * 15 + "6789"
+    for bad in ("12345678901", "12345678901234567890", "4111 1111 1111 111X", ""):
+        try:
+            mask_pan(bad)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"expected ValueError for {bad!r}")
+
+- id: testgen-refund-tender-allocation
+  task_type: unit_test_generation
+  difficulty: medium
+  tags:
+  - trap
+  - edge_case
+  - numeric
+  - domain:payments
+  source: synthetic
+  prompt: |
+    A partial refund on a split-tender payment (card + gift card + voucher) is spread back
+    across the tenders in proportion to what each one paid. Write tests for this function
+    as plain `assert` statements (no test framework). The function is already defined in
+    scope: do not redefine or import it. Plain asserts only. Return only the tests in a
+    ```python block.
+
+    ```python
+    def allocate_refund(refund_pence: int, paid_pence: list[int]) -> list[int]:
+        """Split refund_pence across tenders in proportion to paid_pence.
+
+        - Each tender first gets floor(refund * paid_i / total_paid).
+        - The leftover pence (refund minus the sum of those floors) are handed out one
+          each to the tenders with the largest remainders (refund * paid_i mod
+          total_paid); on a tie the tender earlier in the list wins.
+        - The result always sums to refund_pence.
+        - Raises ValueError if refund_pence is negative, any paid amount is negative,
+          the total paid is 0, or refund_pence exceeds the total paid.
+        """
+        if refund_pence < 0 or any(p < 0 for p in paid_pence):
+            raise ValueError("negative amount")
+        total = sum(paid_pence)
+        if total == 0 or refund_pence > total:
+            raise ValueError("nothing to refund against")
+        shares = [refund_pence * p // total for p in paid_pence]
+        rems = [refund_pence * p % total for p in paid_pence]
+        leftover = refund_pence - sum(shares)
+        order = sorted(range(len(paid_pence)), key=lambda i: (-rems[i], i))
+        for i in order[:leftover]:
+            shares[i] += 1
+        return shares
+    ```
+  grader:
+    type: test_quality
+    implementation: |
+      def allocate_refund(refund_pence: int, paid_pence: list[int]) -> list[int]:
+          if refund_pence < 0 or any(p < 0 for p in paid_pence):
+              raise ValueError("negative amount")
+          total = sum(paid_pence)
+          if total == 0 or refund_pence > total:
+              raise ValueError("nothing to refund against")
+          shares = [refund_pence * p // total for p in paid_pence]
+          rems = [refund_pence * p % total for p in paid_pence]
+          leftover = refund_pence - sum(shares)
+          order = sorted(range(len(paid_pence)), key=lambda i: (-rems[i], i))
+          for i in order[:leftover]:
+              shares[i] += 1
+          return shares
+    mutants:
+    - |
+      def allocate_refund(refund_pence: int, paid_pence: list[int]) -> list[int]:
+          if refund_pence < 0 or any(p < 0 for p in paid_pence):
+              raise ValueError("negative amount")
+          total = sum(paid_pence)
+          if total == 0 or refund_pence > total:
+              raise ValueError("nothing to refund against")
+          shares = [refund_pence * p // total for p in paid_pence]
+          rems = [refund_pence * p % total for p in paid_pence]
+          leftover = refund_pence - sum(shares)
+          order = sorted(range(len(paid_pence)), key=lambda i: (-rems[i], -i))
+          for i in order[:leftover]:
+              shares[i] += 1
+          return shares
+    - |
+      def allocate_refund(refund_pence: int, paid_pence: list[int]) -> list[int]:
+          if refund_pence < 0 or any(p < 0 for p in paid_pence):
+              raise ValueError("negative amount")
+          total = sum(paid_pence)
+          if total == 0 or refund_pence > total:
+              raise ValueError("nothing to refund against")
+          shares = [refund_pence * p // total for p in paid_pence]
+          leftover = refund_pence - sum(shares)
+          for i in range(leftover):
+              shares[i] += 1
+          return shares
+    - |
+      def allocate_refund(refund_pence: int, paid_pence: list[int]) -> list[int]:
+          if refund_pence < 0 or any(p < 0 for p in paid_pence):
+              raise ValueError("negative amount")
+          total = sum(paid_pence)
+          if total == 0:
+              raise ValueError("nothing to refund against")
+          shares = [refund_pence * p // total for p in paid_pence]
+          rems = [refund_pence * p % total for p in paid_pence]
+          leftover = refund_pence - sum(shares)
+          order = sorted(range(len(paid_pence)), key=lambda i: (-rems[i], i))
+          for i in order[:leftover]:
+              shares[i] += 1
+          return shares
+    - |
+      def allocate_refund(refund_pence: int, paid_pence: list[int]) -> list[int]:
+          if refund_pence < 0 or any(p < 0 for p in paid_pence):
+              raise ValueError("negative amount")
+          total = sum(paid_pence)
+          if refund_pence > total:
+              raise ValueError("nothing to refund against")
+          shares = [refund_pence * p // total for p in paid_pence]
+          rems = [refund_pence * p % total for p in paid_pence]
+          leftover = refund_pence - sum(shares)
+          order = sorted(range(len(paid_pence)), key=lambda i: (-rems[i], i))
+          for i in order[:leftover]:
+              shares[i] += 1
+          return shares
+    - |
+      def allocate_refund(refund_pence: int, paid_pence: list[int]) -> list[int]:
+          if any(p < 0 for p in paid_pence):
+              raise ValueError("negative amount")
+          total = sum(paid_pence)
+          if total == 0 or refund_pence > total:
+              raise ValueError("nothing to refund against")
+          shares = [refund_pence * p // total for p in paid_pence]
+          rems = [refund_pence * p % total for p in paid_pence]
+          leftover = refund_pence - sum(shares)
+          order = sorted(range(len(paid_pence)), key=lambda i: (-rems[i], i))
+          for i in order[:leftover]:
+              shares[i] += 1
+          return shares
+  reference: |
+    def raises(refund, paid):
+        try:
+            allocate_refund(refund, paid)
+        except ValueError:
+            return True
+        return False
+
+    assert allocate_refund(1000, [3000, 1000]) == [750, 250]
+    # leftover goes to the largest remainder, not simply the first tender
+    assert allocate_refund(100, [100, 200]) == [33, 67]
+    # three-way tie on remainders: earlier tenders win the leftover pence
+    assert allocate_refund(100, [100, 100, 100]) == [34, 33, 33]
+    assert allocate_refund(200, [100, 100, 100]) == [67, 67, 66]
+    # full refund and zero refund
+    assert allocate_refund(4000, [3000, 1000]) == [3000, 1000]
+    assert allocate_refund(0, [3000, 1000]) == [0, 0]
+    # a zero-paid tender gets nothing
+    assert allocate_refund(99, [0, 50, 50]) == [0, 50, 49]
+    for refund, paid in [(-1, [100]), (10, [100, -5]), (101, [100]),
+                         (0, [0, 0]), (0, []), (5, [0])]:
+        assert raises(refund, paid), (refund, paid)
+
+- id: testgen-foi-response-due-date
+  task_type: unit_test_generation
+  difficulty: medium
+  tags:
+  - trap
+  - edge_case
+  - domain:public_sector
+  - pattern:session
+  source: session-pattern
+  prompt: |
+    A council's information-requests service computes the statutory response date for each
+    request. Last sprint a resident complained that a request emailed at exactly 17:00 on a
+    Friday was given the wrong due date; the cut-off logic and the bank-holiday handling were
+    rewritten and the code below is the fixed version. Write regression tests that pin its
+    behaviour down, as plain `assert` statements (no test framework). The function and its
+    helper are already defined in scope (with the imports shown): do not redefine or import
+    them. You may import from the standard library. Plain asserts only. Return only the
+    tests in a ```python block.
+
+    ```python
+    from datetime import date, datetime, time, timedelta
+
+    CUTOFF = time(17, 0)
+
+    def is_working_day(d: date, holidays: set[date]) -> bool:
+        return d.weekday() < 5 and d not in holidays
+
+    def response_due(received_at: datetime, holidays: set[date]) -> date:
+        """Due date for a response to an information request.
+
+        - received_at is naive local (UK) wall-clock time.
+        - A request received on a non-working day, or at or after 17:00 on a working
+          day, counts as received on the next working day.
+        - Day 1 is the first working day AFTER the (effective) day of receipt.
+        - The response is due on working day 20.
+        - Working days are Monday to Friday, excluding dates in `holidays`.
+        """
+        d = received_at.date()
+        if not is_working_day(d, holidays) or received_at.time() >= CUTOFF:
+            d += timedelta(days=1)
+            while not is_working_day(d, holidays):
+                d += timedelta(days=1)
+        count = 0
+        while count < 20:
+            d += timedelta(days=1)
+            if is_working_day(d, holidays):
+                count += 1
+        return d
+    ```
+  grader:
+    type: test_quality
+    implementation: |
+      from datetime import date, datetime, time, timedelta
+
+      CUTOFF = time(17, 0)
+
+      def is_working_day(d, holidays):
+          return d.weekday() < 5 and d not in holidays
+
+      def response_due(received_at, holidays):
+          d = received_at.date()
+          if not is_working_day(d, holidays) or received_at.time() >= CUTOFF:
+              d += timedelta(days=1)
+              while not is_working_day(d, holidays):
+                  d += timedelta(days=1)
+          count = 0
+          while count < 20:
+              d += timedelta(days=1)
+              if is_working_day(d, holidays):
+                  count += 1
+          return d
+    mutants:
+    - |
+      from datetime import date, datetime, time, timedelta
+
+      CUTOFF = time(17, 0)
+
+      def is_working_day(d, holidays):
+          return d.weekday() < 5 and d not in holidays
+
+      def response_due(received_at, holidays):
+          d = received_at.date()
+          if not is_working_day(d, holidays) or received_at.time() > CUTOFF:
+              d += timedelta(days=1)
+              while not is_working_day(d, holidays):
+                  d += timedelta(days=1)
+          count = 0
+          while count < 20:
+              d += timedelta(days=1)
+              if is_working_day(d, holidays):
+                  count += 1
+          return d
+    - |
+      from datetime import date, datetime, time, timedelta
+
+      CUTOFF = time(17, 0)
+
+      def is_working_day(d, holidays):
+          return d.weekday() < 5 and d not in holidays
+
+      def response_due(received_at, holidays):
+          d = received_at.date()
+          if not is_working_day(d, holidays) or received_at.time() >= CUTOFF:
+              d += timedelta(days=1)
+              while not is_working_day(d, holidays):
+                  d += timedelta(days=1)
+          count = 1
+          while count < 20:
+              d += timedelta(days=1)
+              if is_working_day(d, holidays):
+                  count += 1
+          return d
+    - |
+      from datetime import date, datetime, time, timedelta
+
+      CUTOFF = time(17, 0)
+
+      def is_working_day(d, holidays):
+          return d.weekday() < 5 and d not in holidays
+
+      def response_due(received_at, holidays):
+          d = received_at.date()
+          if d.weekday() >= 5 or received_at.time() >= CUTOFF:
+              d += timedelta(days=1)
+              while d.weekday() >= 5:
+                  d += timedelta(days=1)
+          count = 0
+          while count < 20:
+              d += timedelta(days=1)
+              if is_working_day(d, holidays):
+                  count += 1
+          return d
+    - |
+      from datetime import date, datetime, time, timedelta
+
+      CUTOFF = time(17, 0)
+
+      def is_working_day(d, holidays):
+          return d.weekday() < 5 and d not in holidays
+
+      def response_due(received_at, holidays):
+          d = received_at.date()
+          if not is_working_day(d, holidays) or received_at.time() >= CUTOFF:
+              d += timedelta(days=1)
+          count = 0
+          while count < 20:
+              d += timedelta(days=1)
+              if is_working_day(d, holidays):
+                  count += 1
+          return d
+    - |
+      from datetime import date, datetime, time, timedelta
+
+      CUTOFF = time(17, 0)
+
+      def is_working_day(d, holidays):
+          return d.weekday() < 5 and d not in holidays
+
+      def response_due(received_at, holidays):
+          d = received_at.date()
+          if not is_working_day(d, holidays) or received_at.time() >= CUTOFF:
+              d += timedelta(days=1)
+              while not is_working_day(d, holidays):
+                  d += timedelta(days=1)
+          count = 0
+          while count < 20:
+              d += timedelta(days=1)
+              if d.weekday() < 5:
+                  count += 1
+          return d
+  reference: |
+    from datetime import date, datetime
+
+    NONE = set()
+    # Wed 2026-03-04 10:00: day 1 = Thu 5 Mar, day 20 = Wed 1 Apr
+    assert response_due(datetime(2026, 3, 4, 10, 0), NONE) == date(2026, 4, 1)
+    # 16:59 is still same-day receipt; 17:00 exactly rolls to the next working day
+    assert response_due(datetime(2026, 3, 4, 16, 59), NONE) == date(2026, 4, 1)
+    assert response_due(datetime(2026, 3, 4, 17, 0), NONE) == date(2026, 4, 2)
+    # Friday 17:00 -> received Monday 9 Mar -> day 1 Tue 10 Mar -> due Mon 6 Apr
+    assert response_due(datetime(2026, 3, 6, 17, 0), NONE) == date(2026, 4, 6)
+    # Saturday receipt behaves the same as Friday evening
+    assert response_due(datetime(2026, 3, 7, 9, 0), NONE) == date(2026, 4, 6)
+    # a holiday inside the 20 days pushes the due date by one working day
+    assert response_due(datetime(2026, 3, 4, 10, 0), {date(2026, 3, 20)}) == date(2026, 4, 2)
+    # received on a bank-holiday Monday morning counts as received Tuesday
+    hol = {date(2026, 5, 4)}
+    # received Tue 5 May -> day 1 Wed 6 May -> due Tue 2 Jun
+    assert response_due(datetime(2026, 5, 4, 10, 0), hol) == date(2026, 6, 2)
+    # Friday evening before that bank holiday also lands on Tuesday
+    assert response_due(datetime(2026, 5, 1, 18, 30), hol) == date(2026, 6, 2)
+
+- id: testgen-overdraft-statement-interest
+  task_type: unit_test_generation
+  difficulty: hard
+  tags:
+  - frontier
+  - numeric
+  - edge_case
+  - domain:banking
+  source: synthetic
+  prompt: |
+    A retail bank's current-account platform computes overdraft interest for each statement period. Write tests
+    for this function as plain `assert` statements (no test framework). The function and constants are
+    already defined in scope (with the imports shown): do not redefine or import them. You may import
+    from the standard library. Plain asserts only. Your tests must pass on this implementation and
+    should catch any realistic bug in it. Return only the tests in a ```python block.
+
+    ```python
+    from datetime import date, timedelta
+    from decimal import Decimal, ROUND_HALF_UP
+
+    BUFFER = Decimal("50")
+    TIER_LIMIT = Decimal("2000")
+    STANDARD_RATE = Decimal("0.1825")
+    HIGH_RATE = Decimal("0.365")
+    CAP = Decimal("30.00")
+    DE_MINIMIS = Decimal("1.00")
+
+    def overdraft_interest(opening_balance: Decimal, transactions: list[tuple[date, Decimal]],
+                           start: date, end: date) -> Decimal:
+        """Overdraft interest for the statement period start..end, both days inclusive.
+
+        opening_balance is the balance at the start of `start`, before that day's
+        transactions. transactions are (posting_date, amount) pairs in any order; several
+        can share a date. Transactions dated outside start..end belong to another
+        statement and are ignored.
+
+        Interest for each day is based on the END-OF-DAY balance (after all of that day's
+        transactions). On an overdrawn day the first BUFFER pounds are interest-free; the
+        rest (the chargeable amount) accrues at STANDARD_RATE on the first TIER_LIMIT
+        pounds and at HIGH_RATE on anything above that, each rate divided by 365.
+        Daily amounts are summed unrounded; the period total is rounded to the penny
+        half up. A rounded total below DE_MINIMIS is waived (0.00). The charge never
+        exceeds CAP. Raises ValueError if end is before start.
+        """
+        if end < start:
+            raise ValueError("end before start")
+        by_day = {}
+        for posted, amount in transactions:
+            if start <= posted <= end:
+                by_day[posted] = by_day.get(posted, Decimal("0")) + amount
+        balance = opening_balance
+        total = Decimal("0")
+        day = start
+        while day <= end:
+            balance += by_day.get(day, Decimal("0"))
+            if balance < 0:
+                chargeable = -balance - BUFFER
+                if chargeable > 0:
+                    standard_part = min(chargeable, TIER_LIMIT)
+                    high_part = chargeable - standard_part
+                    total += (standard_part * STANDARD_RATE + high_part * HIGH_RATE) / Decimal(365)
+            day += timedelta(days=1)
+        rounded = total.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        if rounded < DE_MINIMIS:
+            return Decimal("0.00")
+        return min(rounded, CAP)
+    ```
+  grader:
+    type: test_quality
+    implementation: |
+      from datetime import date, timedelta
+      from decimal import Decimal, ROUND_HALF_UP
+
+      BUFFER = Decimal("50")
+      TIER_LIMIT = Decimal("2000")
+      STANDARD_RATE = Decimal("0.1825")
+      HIGH_RATE = Decimal("0.365")
+      CAP = Decimal("30.00")
+      DE_MINIMIS = Decimal("1.00")
+
+      def overdraft_interest(opening_balance: Decimal, transactions: list[tuple[date, Decimal]],
+                             start: date, end: date) -> Decimal:
+          if end < start:
+              raise ValueError("end before start")
+          by_day = {}
+          for posted, amount in transactions:
+              if start <= posted <= end:
+                  by_day[posted] = by_day.get(posted, Decimal("0")) + amount
+          balance = opening_balance
+          total = Decimal("0")
+          day = start
+          while day <= end:
+              balance += by_day.get(day, Decimal("0"))
+              if balance < 0:
+                  chargeable = -balance - BUFFER
+                  if chargeable > 0:
+                      standard_part = min(chargeable, TIER_LIMIT)
+                      high_part = chargeable - standard_part
+                      total += (standard_part * STANDARD_RATE + high_part * HIGH_RATE) / Decimal(365)
+              day += timedelta(days=1)
+          rounded = total.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+          if rounded < DE_MINIMIS:
+              return Decimal("0.00")
+          return min(rounded, CAP)
+    mutants:
+    - |
+      from datetime import date, timedelta
+      from decimal import Decimal, ROUND_HALF_UP
+
+      BUFFER = Decimal("50")
+      TIER_LIMIT = Decimal("2000")
+      STANDARD_RATE = Decimal("0.1825")
+      HIGH_RATE = Decimal("0.365")
+      CAP = Decimal("30.00")
+      DE_MINIMIS = Decimal("1.00")
+
+      def overdraft_interest(opening_balance: Decimal, transactions: list[tuple[date, Decimal]],
+                             start: date, end: date) -> Decimal:
+          if end < start:
+              raise ValueError("end before start")
+          by_day = {}
+          for posted, amount in transactions:
+              if start <= posted <= end:
+                  by_day[posted] = by_day.get(posted, Decimal("0")) + amount
+          balance = opening_balance
+          total = Decimal("0")
+          day = start
+          while day < end:
+              balance += by_day.get(day, Decimal("0"))
+              if balance < 0:
+                  chargeable = -balance - BUFFER
+                  if chargeable > 0:
+                      standard_part = min(chargeable, TIER_LIMIT)
+                      high_part = chargeable - standard_part
+                      total += (standard_part * STANDARD_RATE + high_part * HIGH_RATE) / Decimal(365)
+              day += timedelta(days=1)
+          rounded = total.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+          if rounded < DE_MINIMIS:
+              return Decimal("0.00")
+          return min(rounded, CAP)
+    - |
+      from datetime import date, timedelta
+      from decimal import Decimal, ROUND_HALF_UP
+
+      BUFFER = Decimal("50")
+      TIER_LIMIT = Decimal("2000")
+      STANDARD_RATE = Decimal("0.1825")
+      HIGH_RATE = Decimal("0.365")
+      CAP = Decimal("30.00")
+      DE_MINIMIS = Decimal("1.00")
+
+      def overdraft_interest(opening_balance: Decimal, transactions: list[tuple[date, Decimal]],
+                             start: date, end: date) -> Decimal:
+          if end < start:
+              raise ValueError("end before start")
+          by_day = {}
+          for posted, amount in transactions:
+              if start < posted <= end:
+                  by_day[posted] = by_day.get(posted, Decimal("0")) + amount
+          balance = opening_balance
+          total = Decimal("0")
+          day = start
+          while day <= end:
+              balance += by_day.get(day, Decimal("0"))
+              if balance < 0:
+                  chargeable = -balance - BUFFER
+                  if chargeable > 0:
+                      standard_part = min(chargeable, TIER_LIMIT)
+                      high_part = chargeable - standard_part
+                      total += (standard_part * STANDARD_RATE + high_part * HIGH_RATE) / Decimal(365)
+              day += timedelta(days=1)
+          rounded = total.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+          if rounded < DE_MINIMIS:
+              return Decimal("0.00")
+          return min(rounded, CAP)
+    - |
+      from datetime import date, timedelta
+      from decimal import Decimal, ROUND_HALF_UP
+
+      BUFFER = Decimal("50")
+      TIER_LIMIT = Decimal("2000")
+      STANDARD_RATE = Decimal("0.1825")
+      HIGH_RATE = Decimal("0.365")
+      CAP = Decimal("30.00")
+      DE_MINIMIS = Decimal("1.00")
+
+      def overdraft_interest(opening_balance: Decimal, transactions: list[tuple[date, Decimal]],
+                             start: date, end: date) -> Decimal:
+          if end < start:
+              raise ValueError("end before start")
+          by_day = {}
+          for posted, amount in transactions:
+              if start <= posted <= end:
+                  by_day[posted] = by_day.get(posted, Decimal("0")) + amount
+          balance = opening_balance
+          total = Decimal("0")
+          day = start
+          while day <= end:
+              if balance < 0:
+                  chargeable = -balance - BUFFER
+                  if chargeable > 0:
+                      standard_part = min(chargeable, TIER_LIMIT)
+                      high_part = chargeable - standard_part
+                      total += (standard_part * STANDARD_RATE + high_part * HIGH_RATE) / Decimal(365)
+              balance += by_day.get(day, Decimal("0"))
+              day += timedelta(days=1)
+          rounded = total.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+          if rounded < DE_MINIMIS:
+              return Decimal("0.00")
+          return min(rounded, CAP)
+    - |
+      from datetime import date, timedelta
+      from decimal import Decimal, ROUND_HALF_UP
+
+      BUFFER = Decimal("50")
+      TIER_LIMIT = Decimal("2000")
+      STANDARD_RATE = Decimal("0.1825")
+      HIGH_RATE = Decimal("0.365")
+      CAP = Decimal("30.00")
+      DE_MINIMIS = Decimal("1.00")
+
+      def overdraft_interest(opening_balance: Decimal, transactions: list[tuple[date, Decimal]],
+                             start: date, end: date) -> Decimal:
+          if end < start:
+              raise ValueError("end before start")
+          by_day = {}
+          for posted, amount in transactions:
+              if start <= posted <= end:
+                  by_day[posted] = by_day.get(posted, Decimal("0")) + amount
+          balance = opening_balance
+          total = Decimal("0")
+          day = start
+          while day <= end:
+              balance += by_day.get(day, Decimal("0"))
+              if balance < 0:
+                  chargeable = -balance - BUFFER
+                  if chargeable > 0:
+                      standard_part = min(chargeable, TIER_LIMIT - BUFFER)
+                      high_part = chargeable - standard_part
+                      total += (standard_part * STANDARD_RATE + high_part * HIGH_RATE) / Decimal(365)
+              day += timedelta(days=1)
+          rounded = total.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+          if rounded < DE_MINIMIS:
+              return Decimal("0.00")
+          return min(rounded, CAP)
+    - |
+      from datetime import date, timedelta
+      from decimal import Decimal, ROUND_HALF_UP
+
+      BUFFER = Decimal("50")
+      TIER_LIMIT = Decimal("2000")
+      STANDARD_RATE = Decimal("0.1825")
+      HIGH_RATE = Decimal("0.365")
+      CAP = Decimal("30.00")
+      DE_MINIMIS = Decimal("1.00")
+
+      def overdraft_interest(opening_balance: Decimal, transactions: list[tuple[date, Decimal]],
+                             start: date, end: date) -> Decimal:
+          if end < start:
+              raise ValueError("end before start")
+          by_day = {}
+          for posted, amount in transactions:
+              if start <= posted <= end:
+                  by_day[posted] = by_day.get(posted, Decimal("0")) + amount
+          balance = opening_balance
+          total = Decimal("0")
+          day = start
+          while day <= end:
+              balance += by_day.get(day, Decimal("0"))
+              if balance < 0:
+                  chargeable = -balance - BUFFER
+                  if chargeable > 0:
+                      rate = HIGH_RATE if chargeable > TIER_LIMIT else STANDARD_RATE
+                      total += chargeable * rate / Decimal(365)
+              day += timedelta(days=1)
+          rounded = total.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+          if rounded < DE_MINIMIS:
+              return Decimal("0.00")
+          return min(rounded, CAP)
+    - |
+      from datetime import date, timedelta
+      from decimal import Decimal, ROUND_HALF_UP
+
+      BUFFER = Decimal("50")
+      TIER_LIMIT = Decimal("2000")
+      STANDARD_RATE = Decimal("0.1825")
+      HIGH_RATE = Decimal("0.365")
+      CAP = Decimal("30.00")
+      DE_MINIMIS = Decimal("1.00")
+
+      def overdraft_interest(opening_balance: Decimal, transactions: list[tuple[date, Decimal]],
+                             start: date, end: date) -> Decimal:
+          if end < start:
+              raise ValueError("end before start")
+          by_day = {}
+          for posted, amount in transactions:
+              if start <= posted <= end:
+                  by_day[posted] = by_day.get(posted, Decimal("0")) + amount
+          balance = opening_balance
+          total = Decimal("0")
+          day = start
+          while day <= end:
+              balance += by_day.get(day, Decimal("0"))
+              if balance < 0:
+                  chargeable = -balance - BUFFER
+                  if chargeable > 0:
+                      standard_part = min(chargeable, TIER_LIMIT)
+                      high_part = chargeable - standard_part
+                      total += (standard_part * STANDARD_RATE + high_part * HIGH_RATE) / Decimal(365)
+              day += timedelta(days=1)
+          rounded = total.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+          if total < DE_MINIMIS:
+              return Decimal("0.00")
+          return min(rounded, CAP)
+  reference: |
+    from datetime import date
+    from decimal import Decimal as D
+
+    J1, J10, J31 = date(2026, 1, 1), date(2026, 1, 10), date(2026, 1, 31)
+    # Rates: standard 0.1825/365 = 0.0005 per pound per day; high 0.365/365 = 0.001.
+
+    # no transactions, overdrawn all period: chargeable 200 * 0.0005 = 0.10/day,
+    # 10 days inclusive = 1.00 (charged; an exclusive end would give 0.90 -> waived)
+    assert overdraft_interest(D("-250"), [], J1, J10) == D("1.00")
+    # a transaction posted on the first day counts for that day
+    assert overdraft_interest(D("0"), [(J1, D("-250"))], J1, J10) == D("1.00")
+    # within the buffer: nothing
+    assert overdraft_interest(D("-50"), [], J1, J31) == D("0.00")
+    # end-of-day balance: back in credit on day 5, so only days 1-4 are charged.
+    # chargeable exactly 2000 is all at the standard rate: 1.00/day -> 4.00
+    assert overdraft_interest(D("-2050"), [(date(2026, 1, 5), D("2050"))], J1, J10) == D("4.00")
+    # marginal tiers: chargeable 3000 = 2000*0.0005 + 1000*0.001 = 2.00/day
+    assert overdraft_interest(D("-3050"), [], J1, J10) == D("20.00")
+    # unsorted, same-day netting, and out-of-period transactions ignored:
+    # Jan1 1000, Jan2 200, Jan3..Jan19 -300 (250 chargeable, 0.125/day x 17 = 2.125), Jan20 credit
+    txns = [(date(2026, 1, 3), D("-500")), (date(2026, 1, 2), D("-1000")),
+            (date(2026, 1, 20), D("5000")), (date(2026, 1, 2), D("200")),
+            (date(2025, 12, 31), D("-9999")), (date(2026, 2, 1), D("-9999"))]
+    assert overdraft_interest(D("1000"), txns, J1, J31) == D("2.13")
+    # waiver is applied after rounding: 199 * 0.0005 * 10 = 0.995 -> 1.00 is charged
+    assert overdraft_interest(D("-249"), [], J1, J10) == D("1.00")
+    assert overdraft_interest(D("-248"), [], J1, J10) == D("0.00")
+    # cap: 2000*0.0005 + 8000*0.001 = 9.00/day for 31 days -> capped
+    assert overdraft_interest(D("-10050"), [], J1, J31) == D("30.00")
+    # single-day period
+    assert overdraft_interest(D("-4050"), [], J1, J1) == D("3.00")
+    try:
+        overdraft_interest(D("0"), [], J10, J1)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("end before start must raise")
+
+- id: testgen-support-allowance-award
+  task_type: unit_test_generation
+  difficulty: hard
+  tags:
+  - frontier
+  - numeric
+  - edge_case
+  - domain:public_sector
+  source: synthetic
+  prompt: |
+    A government department's benefits platform computes the monthly award for the (fictional)
+    Hearth Support allowance. Write tests for this code as plain `assert` statements (no test
+    framework). The functions and constants are already defined in scope (with the imports shown):
+    do not redefine or import them. You may import from the standard library. Plain asserts only.
+    Your tests must pass on this implementation and should catch any realistic bug in it. Return
+    only the tests in a ```python block.
+
+    ```python
+    from datetime import date
+    from decimal import Decimal, ROUND_HALF_UP, ROUND_CEILING
+
+    STANDARD_SINGLE = Decimal("400.00")
+    STANDARD_COUPLE = Decimal("630.00")
+    CHILD_ELEMENT = Decimal("290.00")
+    CHILD_LIMIT_START = date(2019, 4, 6)
+    HOUSING_CAP = Decimal("750.00")
+    WORK_ALLOWANCE_HIGHER = Decimal("400.00")
+    WORK_ALLOWANCE_LOWER = Decimal("240.00")
+    TAPER = Decimal("0.55")
+    CAPITAL_LOWER = Decimal("6000")
+    CAPITAL_UPPER = Decimal("16000")
+    TARIFF_STEP = Decimal("250")
+    TARIFF_RATE = Decimal("4.35")
+    MIN_PAYMENT = Decimal("10.00")
+
+    def eligible_children(birth_dates: list[date]) -> int:
+        """Children born before CHILD_LIMIT_START always count. Children born on or after
+        it count only while fewer than two children are already counted."""
+        before = sum(1 for b in birth_dates if b < CHILD_LIMIT_START)
+        after = len(birth_dates) - before
+        return before + max(0, min(after, 2 - before))
+
+    def monthly_award(couple: bool, birth_dates: list[date], limited_capability: bool,
+                      rent: Decimal, earnings: Decimal, capital: Decimal) -> Decimal:
+        """Monthly Hearth Support award in GBP for a single claimant or a couple.
+
+        Maximum award = standard element (single or couple) + CHILD_ELEMENT per eligible
+        child + housing element (eligible rent, capped at HOUSING_CAP).
+        A work allowance applies only if there is a child in the household or a claimant
+        has limited capability for work: the lower allowance if a housing element is
+        included, the higher one otherwise. Earnings above the allowance are tapered at
+        TAPER. Tariff income is TARIFF_RATE for each TARIFF_STEP, or part of one, by which
+        capital exceeds CAPITAL_LOWER; capital above CAPITAL_UPPER means no award.
+        The award is rounded to the penny half up; below MIN_PAYMENT it is not paid.
+        Raises ValueError if rent, earnings or capital is negative.
+        """
+        if earnings < 0 or capital < 0 or rent < 0:
+            raise ValueError("negative input")
+        if capital > CAPITAL_UPPER:
+            return Decimal("0.00")
+        maximum = STANDARD_COUPLE if couple else STANDARD_SINGLE
+        maximum += CHILD_ELEMENT * eligible_children(birth_dates)
+        housing = min(rent, HOUSING_CAP)
+        maximum += housing
+        if birth_dates or limited_capability:
+            allowance = WORK_ALLOWANCE_LOWER if housing > 0 else WORK_ALLOWANCE_HIGHER
+        else:
+            allowance = Decimal("0")
+        deduction = TAPER * max(Decimal("0"), earnings - allowance)
+        excess = max(Decimal("0"), capital - CAPITAL_LOWER)
+        tariff = (excess / TARIFF_STEP).to_integral_value(rounding=ROUND_CEILING) * TARIFF_RATE
+        award = (maximum - deduction - tariff).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        if award < MIN_PAYMENT:
+            return Decimal("0.00")
+        return award
+    ```
+  grader:
+    type: test_quality
+    implementation: |
+      from datetime import date
+      from decimal import Decimal, ROUND_HALF_UP, ROUND_CEILING
+
+      STANDARD_SINGLE = Decimal("400.00")
+      STANDARD_COUPLE = Decimal("630.00")
+      CHILD_ELEMENT = Decimal("290.00")
+      CHILD_LIMIT_START = date(2019, 4, 6)
+      HOUSING_CAP = Decimal("750.00")
+      WORK_ALLOWANCE_HIGHER = Decimal("400.00")
+      WORK_ALLOWANCE_LOWER = Decimal("240.00")
+      TAPER = Decimal("0.55")
+      CAPITAL_LOWER = Decimal("6000")
+      CAPITAL_UPPER = Decimal("16000")
+      TARIFF_STEP = Decimal("250")
+      TARIFF_RATE = Decimal("4.35")
+      MIN_PAYMENT = Decimal("10.00")
+
+      def eligible_children(birth_dates: list[date]) -> int:
+          before = sum(1 for b in birth_dates if b < CHILD_LIMIT_START)
+          after = len(birth_dates) - before
+          return before + max(0, min(after, 2 - before))
+
+      def monthly_award(couple: bool, birth_dates: list[date], limited_capability: bool,
+                        rent: Decimal, earnings: Decimal, capital: Decimal) -> Decimal:
+          if earnings < 0 or capital < 0 or rent < 0:
+              raise ValueError("negative input")
+          if capital > CAPITAL_UPPER:
+              return Decimal("0.00")
+          maximum = STANDARD_COUPLE if couple else STANDARD_SINGLE
+          maximum += CHILD_ELEMENT * eligible_children(birth_dates)
+          housing = min(rent, HOUSING_CAP)
+          maximum += housing
+          if birth_dates or limited_capability:
+              allowance = WORK_ALLOWANCE_LOWER if housing > 0 else WORK_ALLOWANCE_HIGHER
+          else:
+              allowance = Decimal("0")
+          deduction = TAPER * max(Decimal("0"), earnings - allowance)
+          excess = max(Decimal("0"), capital - CAPITAL_LOWER)
+          tariff = (excess / TARIFF_STEP).to_integral_value(rounding=ROUND_CEILING) * TARIFF_RATE
+          award = (maximum - deduction - tariff).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+          if award < MIN_PAYMENT:
+              return Decimal("0.00")
+          return award
+    mutants:
+    - |
+      from datetime import date
+      from decimal import Decimal, ROUND_HALF_UP, ROUND_CEILING
+
+      STANDARD_SINGLE = Decimal("400.00")
+      STANDARD_COUPLE = Decimal("630.00")
+      CHILD_ELEMENT = Decimal("290.00")
+      CHILD_LIMIT_START = date(2019, 4, 6)
+      HOUSING_CAP = Decimal("750.00")
+      WORK_ALLOWANCE_HIGHER = Decimal("400.00")
+      WORK_ALLOWANCE_LOWER = Decimal("240.00")
+      TAPER = Decimal("0.55")
+      CAPITAL_LOWER = Decimal("6000")
+      CAPITAL_UPPER = Decimal("16000")
+      TARIFF_STEP = Decimal("250")
+      TARIFF_RATE = Decimal("4.35")
+      MIN_PAYMENT = Decimal("10.00")
+
+      def eligible_children(birth_dates: list[date]) -> int:
+          before = sum(1 for b in birth_dates if b < CHILD_LIMIT_START)
+          after = len(birth_dates) - before
+          return before + min(after, 2)
+
+      def monthly_award(couple: bool, birth_dates: list[date], limited_capability: bool,
+                        rent: Decimal, earnings: Decimal, capital: Decimal) -> Decimal:
+          if earnings < 0 or capital < 0 or rent < 0:
+              raise ValueError("negative input")
+          if capital > CAPITAL_UPPER:
+              return Decimal("0.00")
+          maximum = STANDARD_COUPLE if couple else STANDARD_SINGLE
+          maximum += CHILD_ELEMENT * eligible_children(birth_dates)
+          housing = min(rent, HOUSING_CAP)
+          maximum += housing
+          if birth_dates or limited_capability:
+              allowance = WORK_ALLOWANCE_LOWER if housing > 0 else WORK_ALLOWANCE_HIGHER
+          else:
+              allowance = Decimal("0")
+          deduction = TAPER * max(Decimal("0"), earnings - allowance)
+          excess = max(Decimal("0"), capital - CAPITAL_LOWER)
+          tariff = (excess / TARIFF_STEP).to_integral_value(rounding=ROUND_CEILING) * TARIFF_RATE
+          award = (maximum - deduction - tariff).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+          if award < MIN_PAYMENT:
+              return Decimal("0.00")
+          return award
+    - |
+      from datetime import date
+      from decimal import Decimal, ROUND_HALF_UP, ROUND_CEILING
+
+      STANDARD_SINGLE = Decimal("400.00")
+      STANDARD_COUPLE = Decimal("630.00")
+      CHILD_ELEMENT = Decimal("290.00")
+      CHILD_LIMIT_START = date(2019, 4, 6)
+      HOUSING_CAP = Decimal("750.00")
+      WORK_ALLOWANCE_HIGHER = Decimal("400.00")
+      WORK_ALLOWANCE_LOWER = Decimal("240.00")
+      TAPER = Decimal("0.55")
+      CAPITAL_LOWER = Decimal("6000")
+      CAPITAL_UPPER = Decimal("16000")
+      TARIFF_STEP = Decimal("250")
+      TARIFF_RATE = Decimal("4.35")
+      MIN_PAYMENT = Decimal("10.00")
+
+      def eligible_children(birth_dates: list[date]) -> int:
+          before = sum(1 for b in birth_dates if b <= CHILD_LIMIT_START)
+          after = len(birth_dates) - before
+          return before + max(0, min(after, 2 - before))
+
+      def monthly_award(couple: bool, birth_dates: list[date], limited_capability: bool,
+                        rent: Decimal, earnings: Decimal, capital: Decimal) -> Decimal:
+          if earnings < 0 or capital < 0 or rent < 0:
+              raise ValueError("negative input")
+          if capital > CAPITAL_UPPER:
+              return Decimal("0.00")
+          maximum = STANDARD_COUPLE if couple else STANDARD_SINGLE
+          maximum += CHILD_ELEMENT * eligible_children(birth_dates)
+          housing = min(rent, HOUSING_CAP)
+          maximum += housing
+          if birth_dates or limited_capability:
+              allowance = WORK_ALLOWANCE_LOWER if housing > 0 else WORK_ALLOWANCE_HIGHER
+          else:
+              allowance = Decimal("0")
+          deduction = TAPER * max(Decimal("0"), earnings - allowance)
+          excess = max(Decimal("0"), capital - CAPITAL_LOWER)
+          tariff = (excess / TARIFF_STEP).to_integral_value(rounding=ROUND_CEILING) * TARIFF_RATE
+          award = (maximum - deduction - tariff).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+          if award < MIN_PAYMENT:
+              return Decimal("0.00")
+          return award
+    - |
+      from datetime import date
+      from decimal import Decimal, ROUND_HALF_UP, ROUND_CEILING
+
+      STANDARD_SINGLE = Decimal("400.00")
+      STANDARD_COUPLE = Decimal("630.00")
+      CHILD_ELEMENT = Decimal("290.00")
+      CHILD_LIMIT_START = date(2019, 4, 6)
+      HOUSING_CAP = Decimal("750.00")
+      WORK_ALLOWANCE_HIGHER = Decimal("400.00")
+      WORK_ALLOWANCE_LOWER = Decimal("240.00")
+      TAPER = Decimal("0.55")
+      CAPITAL_LOWER = Decimal("6000")
+      CAPITAL_UPPER = Decimal("16000")
+      TARIFF_STEP = Decimal("250")
+      TARIFF_RATE = Decimal("4.35")
+      MIN_PAYMENT = Decimal("10.00")
+
+      def eligible_children(birth_dates: list[date]) -> int:
+          before = sum(1 for b in birth_dates if b < CHILD_LIMIT_START)
+          after = len(birth_dates) - before
+          return before + max(0, min(after, 2 - before))
+
+      def monthly_award(couple: bool, birth_dates: list[date], limited_capability: bool,
+                        rent: Decimal, earnings: Decimal, capital: Decimal) -> Decimal:
+          if earnings < 0 or capital < 0 or rent < 0:
+              raise ValueError("negative input")
+          if capital > CAPITAL_UPPER:
+              return Decimal("0.00")
+          maximum = STANDARD_COUPLE if couple else STANDARD_SINGLE
+          maximum += CHILD_ELEMENT * eligible_children(birth_dates)
+          housing = min(rent, HOUSING_CAP)
+          maximum += housing
+          if housing > 0:
+              allowance = WORK_ALLOWANCE_LOWER
+          elif birth_dates or limited_capability:
+              allowance = WORK_ALLOWANCE_HIGHER
+          else:
+              allowance = Decimal("0")
+          deduction = TAPER * max(Decimal("0"), earnings - allowance)
+          excess = max(Decimal("0"), capital - CAPITAL_LOWER)
+          tariff = (excess / TARIFF_STEP).to_integral_value(rounding=ROUND_CEILING) * TARIFF_RATE
+          award = (maximum - deduction - tariff).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+          if award < MIN_PAYMENT:
+              return Decimal("0.00")
+          return award
+    - |
+      from datetime import date
+      from decimal import Decimal, ROUND_HALF_UP, ROUND_CEILING
+
+      STANDARD_SINGLE = Decimal("400.00")
+      STANDARD_COUPLE = Decimal("630.00")
+      CHILD_ELEMENT = Decimal("290.00")
+      CHILD_LIMIT_START = date(2019, 4, 6)
+      HOUSING_CAP = Decimal("750.00")
+      WORK_ALLOWANCE_HIGHER = Decimal("400.00")
+      WORK_ALLOWANCE_LOWER = Decimal("240.00")
+      TAPER = Decimal("0.55")
+      CAPITAL_LOWER = Decimal("6000")
+      CAPITAL_UPPER = Decimal("16000")
+      TARIFF_STEP = Decimal("250")
+      TARIFF_RATE = Decimal("4.35")
+      MIN_PAYMENT = Decimal("10.00")
+
+      def eligible_children(birth_dates: list[date]) -> int:
+          before = sum(1 for b in birth_dates if b < CHILD_LIMIT_START)
+          after = len(birth_dates) - before
+          return before + max(0, min(after, 2 - before))
+
+      def monthly_award(couple: bool, birth_dates: list[date], limited_capability: bool,
+                        rent: Decimal, earnings: Decimal, capital: Decimal) -> Decimal:
+          if earnings < 0 or capital < 0 or rent < 0:
+              raise ValueError("negative input")
+          if capital > CAPITAL_UPPER:
+              return Decimal("0.00")
+          maximum = STANDARD_COUPLE if couple else STANDARD_SINGLE
+          maximum += CHILD_ELEMENT * eligible_children(birth_dates)
+          housing = min(rent, HOUSING_CAP)
+          maximum += housing
+          if birth_dates or limited_capability:
+              allowance = WORK_ALLOWANCE_LOWER if housing > 0 else WORK_ALLOWANCE_HIGHER
+          else:
+              allowance = Decimal("0")
+          deduction = TAPER * max(Decimal("0"), earnings - allowance)
+          excess = max(Decimal("0"), capital - CAPITAL_LOWER)
+          tariff = ((int(excess / TARIFF_STEP) + 1) if excess > 0 else 0) * TARIFF_RATE
+          award = (maximum - deduction - tariff).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+          if award < MIN_PAYMENT:
+              return Decimal("0.00")
+          return award
+    - |
+      from datetime import date
+      from decimal import Decimal, ROUND_HALF_UP, ROUND_HALF_EVEN, ROUND_CEILING
+
+      STANDARD_SINGLE = Decimal("400.00")
+      STANDARD_COUPLE = Decimal("630.00")
+      CHILD_ELEMENT = Decimal("290.00")
+      CHILD_LIMIT_START = date(2019, 4, 6)
+      HOUSING_CAP = Decimal("750.00")
+      WORK_ALLOWANCE_HIGHER = Decimal("400.00")
+      WORK_ALLOWANCE_LOWER = Decimal("240.00")
+      TAPER = Decimal("0.55")
+      CAPITAL_LOWER = Decimal("6000")
+      CAPITAL_UPPER = Decimal("16000")
+      TARIFF_STEP = Decimal("250")
+      TARIFF_RATE = Decimal("4.35")
+      MIN_PAYMENT = Decimal("10.00")
+
+      def eligible_children(birth_dates: list[date]) -> int:
+          before = sum(1 for b in birth_dates if b < CHILD_LIMIT_START)
+          after = len(birth_dates) - before
+          return before + max(0, min(after, 2 - before))
+
+      def monthly_award(couple: bool, birth_dates: list[date], limited_capability: bool,
+                        rent: Decimal, earnings: Decimal, capital: Decimal) -> Decimal:
+          if earnings < 0 or capital < 0 or rent < 0:
+              raise ValueError("negative input")
+          if capital > CAPITAL_UPPER:
+              return Decimal("0.00")
+          maximum = STANDARD_COUPLE if couple else STANDARD_SINGLE
+          maximum += CHILD_ELEMENT * eligible_children(birth_dates)
+          housing = min(rent, HOUSING_CAP)
+          maximum += housing
+          if birth_dates or limited_capability:
+              allowance = WORK_ALLOWANCE_LOWER if housing > 0 else WORK_ALLOWANCE_HIGHER
+          else:
+              allowance = Decimal("0")
+          deduction = TAPER * max(Decimal("0"), earnings - allowance)
+          excess = max(Decimal("0"), capital - CAPITAL_LOWER)
+          tariff = (excess / TARIFF_STEP).to_integral_value(rounding=ROUND_CEILING) * TARIFF_RATE
+          award = (maximum - deduction - tariff).quantize(Decimal("0.01"), rounding=ROUND_HALF_EVEN)
+          if award < MIN_PAYMENT:
+              return Decimal("0.00")
+          return award
+    - |
+      from datetime import date
+      from decimal import Decimal, ROUND_HALF_UP, ROUND_CEILING
+
+      STANDARD_SINGLE = Decimal("400.00")
+      STANDARD_COUPLE = Decimal("630.00")
+      CHILD_ELEMENT = Decimal("290.00")
+      CHILD_LIMIT_START = date(2019, 4, 6)
+      HOUSING_CAP = Decimal("750.00")
+      WORK_ALLOWANCE_HIGHER = Decimal("400.00")
+      WORK_ALLOWANCE_LOWER = Decimal("240.00")
+      TAPER = Decimal("0.55")
+      CAPITAL_LOWER = Decimal("6000")
+      CAPITAL_UPPER = Decimal("16000")
+      TARIFF_STEP = Decimal("250")
+      TARIFF_RATE = Decimal("4.35")
+      MIN_PAYMENT = Decimal("10.00")
+
+      def eligible_children(birth_dates: list[date]) -> int:
+          before = sum(1 for b in birth_dates if b < CHILD_LIMIT_START)
+          after = len(birth_dates) - before
+          return before + max(0, min(after, 2 - before))
+
+      def monthly_award(couple: bool, birth_dates: list[date], limited_capability: bool,
+                        rent: Decimal, earnings: Decimal, capital: Decimal) -> Decimal:
+          if earnings < 0 or capital < 0 or rent < 0:
+              raise ValueError("negative input")
+          if capital > CAPITAL_UPPER:
+              return Decimal("0.00")
+          maximum = STANDARD_COUPLE if couple else STANDARD_SINGLE
+          maximum += CHILD_ELEMENT * eligible_children(birth_dates)
+          housing = min(rent, HOUSING_CAP)
+          maximum += housing
+          if birth_dates or limited_capability:
+              allowance = WORK_ALLOWANCE_LOWER if housing > 0 else WORK_ALLOWANCE_HIGHER
+          else:
+              allowance = Decimal("0")
+          deduction = TAPER * max(Decimal("0"), earnings - allowance)
+          excess = max(Decimal("0"), capital - CAPITAL_LOWER)
+          tariff = (excess / TARIFF_STEP).to_integral_value(rounding=ROUND_CEILING) * TARIFF_RATE
+          award = (maximum - deduction - tariff).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+          if award <= MIN_PAYMENT:
+              return Decimal("0.00")
+          return award
+  reference: |
+    from datetime import date
+    from decimal import Decimal as D
+
+    Z = D("0")
+    OLD = date(2015, 6, 1)        # before the limit date
+    NEW1, NEW2 = date(2020, 1, 1), date(2022, 3, 3)
+    ON_LIMIT = date(2019, 4, 6)
+
+    assert monthly_award(False, [], False, Z, Z, Z) == D("400.00")
+    assert monthly_award(True, [], False, Z, Z, Z) == D("630.00")
+    # two-child limit: post-limit children only fill the remaining slots
+    assert monthly_award(False, [NEW1, NEW2, date(2024, 5, 5)], False, Z, Z, Z) == D("980.00")
+    assert monthly_award(False, [OLD, OLD, OLD], False, Z, Z, Z) == D("1270.00")
+    assert monthly_award(False, [OLD, NEW1, NEW2], False, Z, Z, Z) == D("980.00")
+    assert monthly_award(False, [OLD, OLD, NEW1], False, Z, Z, Z) == D("980.00")
+    # born on the limit date is NOT exempt
+    assert monthly_award(False, [OLD, OLD, ON_LIMIT], False, Z, Z, Z) == D("980.00")
+    assert monthly_award(False, [OLD, OLD, date(2019, 4, 5)], False, Z, Z, Z) == D("1270.00")
+    # housing capped
+    assert monthly_award(False, [], False, D("900"), Z, Z) == D("1150.00")
+    # no children, no LCW, with rent: no allowance at all -> 0.55 * 300 = 165
+    assert monthly_award(False, [], False, D("500"), D("300"), Z) == D("735.00")
+    # LCW with rent: lower allowance 240 -> 0.55 * 60 = 33
+    assert monthly_award(False, [], True, D("500"), D("300"), Z) == D("867.00")
+    # LCW without rent: higher allowance 400 -> 0.55 * 100 = 55
+    assert monthly_award(False, [], True, Z, D("500"), Z) == D("345.00")
+    # couple with a child and rent: 630 + 290 + 750 - 0.55 * (1240 - 240) = 1120
+    assert monthly_award(True, [NEW1], False, D("800"), D("1240"), Z) == D("1120.00")
+    # half-up rounding: 400 - 0.55 * 0.10 = 399.945 -> 399.95
+    assert monthly_award(False, [], False, Z, D("0.10"), Z) == D("399.95")
+    # tariff 'or part of one'
+    assert monthly_award(False, [], False, Z, Z, D("6000")) == D("400.00")
+    assert monthly_award(False, [], False, Z, Z, D("6000.01")) == D("395.65")
+    assert monthly_award(False, [], False, Z, Z, D("6250")) == D("395.65")
+    assert monthly_award(False, [], False, Z, Z, D("6500")) == D("391.30")
+    assert monthly_award(False, [], False, Z, Z, D("16000")) == D("226.00")
+    assert monthly_award(False, [], False, Z, Z, D("16000.01")) == D("0.00")
+    # minimum payment: 400 - 389.9995 = 10.0005 -> 10.00 is paid
+    assert monthly_award(False, [], False, Z, D("709.09"), Z) == D("10.00")
+    assert monthly_award(False, [], False, Z, D("709.11"), Z) == D("0.00")
+    for args in [(False, [], False, D("-1"), Z, Z), (False, [], False, Z, D("-1"), Z),
+                 (False, [], False, Z, Z, D("-1"))]:
+        try:
+            monthly_award(*args)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"expected ValueError for {args}")

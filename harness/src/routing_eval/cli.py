@@ -6,12 +6,13 @@ import argparse
 import json
 import sys
 from functools import cache
+from dataclasses import replace
 from pathlib import Path
 
 from .config import HARNESS_ROOT, load_catalog, load_setups
-from .dataset import load_tasks
+from .dataset import grader_parts, load_tasks, uses_judge
 from .graders import grade
-from .providers import (AnthropicProvider, BedrockProvider, FakeProvider, Provider,
+from .providers import (AnthropicProvider, BedrockProvider, FakeProvider, OpenAIProvider, Provider,
                         ProviderConfigError)
 
 DEFAULT_DATA = HARNESS_ROOT / "data" / "seed.yaml"
@@ -42,14 +43,34 @@ def cmd_validate(args) -> int:
 
     failures = 0
     for t in tasks:
-        if t.grader["type"] == "llm_judge" or t.reference is None:
+        # Objective parts only (the judge isn't called here); all_of checks each of them.
+        parts = [p for p in grader_parts(t.grader) if p["type"] != "llm_judge"]
+        if not parts or t.reference is None:
             continue
-        result = grade(t, t.reference)
+        result = grade(replace(t, grader={"type": "all_of", "parts": parts}), t.reference)
         status = "ok " if result.passed else "FAIL"
         failures += not result.passed
         print(f"  [{status}] {t.id} {result.detail if not result.passed else ''}")
     print("reference check:", "all passed" if not failures else f"{failures} failed")
     return 1 if failures else 0
+
+
+def cmd_check_answer(args) -> int:
+    """Grade one answer for one task with its objective grader(s); no model or judge calls.
+    For dataset authors: prove a plausible wrong answer fails and the reference passes."""
+    task = next((t for t in load_tasks(Path(args.data)) if t.id == args.task), None)
+    if task is None:
+        print(f"no task '{args.task}' in {args.data}", file=sys.stderr)
+        return 2
+    parts = [p for p in grader_parts(task.grader) if p["type"] != "llm_judge"]
+    if not parts:
+        print(f"{task.id}: judge-only grader, nothing objective to check", file=sys.stderr)
+        return 2
+    answer = sys.stdin.read() if args.answer == "-" else Path(args.answer).read_text()
+    result = grade(replace(task, grader={"type": "all_of", "parts": parts}), answer)
+    print(json.dumps({"task": task.id, "passed": result.passed, "score": round(result.score, 3),
+                      "detail": result.detail}, indent=2, default=str))
+    return 0 if result.passed else 1
 
 
 def cmd_discover(args) -> int:
@@ -73,6 +94,64 @@ def cmd_discover(args) -> int:
     return 0
 
 
+def _provider_factory(args):
+    @cache
+    def provider_for(name: str) -> Provider:
+        if name == "bedrock":
+            return BedrockProvider(region=getattr(args, "region", None))
+        if name == "anthropic":
+            return AnthropicProvider()
+        if name == "openai":
+            return OpenAIProvider()
+        if name == "fake":
+            return FakeProvider(load_tasks(Path(args.data)))
+        raise ValueError(f"No provider '{name}' yet")
+    return provider_for
+
+
+def _needs_judge(tasks, args) -> bool:
+    from .graders import quality_dims
+    return any(uses_judge(t.grader) for t in tasks) or (
+        not args.no_quality and any(quality_dims(t.task_type) for t in tasks))
+
+
+def _providers_start(names, provider_for) -> bool:
+    try:
+        for name in sorted(names):
+            provider_for(name)
+    except ProviderConfigError as exc:
+        print(f"Cannot start: {exc}", file=sys.stderr)
+        return False
+    return True
+
+
+def _progress(record: dict) -> None:
+    mark = "ERR " if record["error"] else ("pass" if record["passed"] else "fail")
+    quality = f" q={record['quality']:.2f}" if record.get("quality") is not None else ""
+    print(f"  [{mark}] {record['task_id']:36}{quality}"
+          + (f" {record['error']}" if record["error"] else ""))
+
+
+def cmd_rejudge(args) -> int:
+    """Re-grade a run's saved answers with the current (or given) judge, into a new run."""
+    from .runner import rejudge_setup
+
+    catalog, tasks = load_catalog(), _tasks(args)
+    src_dir, out_dir = RESULTS_DIR / args.run_name, RESULTS_DIR / args.out_run
+    setups = args.setup or sorted(p.stem for p in src_dir.glob("*.jsonl") if p.stem != "oracle")
+    judge_model = args.judge_model or catalog.judge_model
+    provider_for = _provider_factory(args)
+    if not _providers_start({catalog[judge_model].provider}, provider_for):
+        return 2
+    for name in setups:
+        print(f"== {name}: re-grading {src_dir / (name + '.jsonl')} with {judge_model} "
+              f"-> {out_dir / (name + '.jsonl')}")
+        rejudge_setup(tasks, src_dir / f"{name}.jsonl", out_dir, catalog, provider_for,
+                      judge_model, concurrency=args.concurrency, quality=not args.no_quality,
+                      on_record=_progress)
+    return 0
+
+
 def cmd_run(args) -> int:
     from .runner import call_target, run_setup
 
@@ -82,26 +161,14 @@ def cmd_run(args) -> int:
         print(f"Unknown setup(s) {unknown}. Known: {sorted(setups)}", file=sys.stderr)
         return 2
 
-    @cache
-    def provider_for(name: str) -> Provider:
-        if name == "bedrock":
-            return BedrockProvider(region=args.region)
-        if name == "anthropic":
-            return AnthropicProvider()
-        if name == "fake":
-            return FakeProvider(load_tasks(Path(args.data)))
-        raise ValueError(f"No provider '{name}' yet")
+    provider_for = _provider_factory(args)
 
     # Fail fast (before any model call) if a provider these setups or the judge need can't start.
     judge_model = args.judge_model or catalog.judge_model
     needed = {call_target(setups[n], catalog)[0] for n in args.setup}
-    if any(t.grader["type"] == "llm_judge" for t in tasks):
+    if _needs_judge(tasks, args):
         needed.add(catalog[judge_model].provider)
-    try:
-        for name in sorted(needed):
-            provider_for(name)
-    except ProviderConfigError as exc:
-        print(f"Cannot start: {exc}", file=sys.stderr)
+    if not _providers_start(needed, provider_for):
         return 2
 
     run_dir = RESULTS_DIR / args.run_name
@@ -117,6 +184,7 @@ def cmd_run(args) -> int:
 
         run_setup(tasks, setups[name], catalog, provider_for, run_dir,
                   judge_model=judge_model, concurrency=args.concurrency,
+                  quality=not args.no_quality,
                   on_record=progress)
     return 0
 
@@ -303,6 +371,24 @@ def main(argv: list[str] | None = None) -> int:
                    help="run objective graders on each task's reference answer")
     p.set_defaults(func=cmd_validate)
 
+    p = sub.add_parser("rejudge", help="re-grade a run's saved answers (no answering-model "
+                                         "calls) with the judge, adding quality scores")
+    add_data(p)
+    p.add_argument("--run-name", required=True, help="run with the saved answers")
+    p.add_argument("--out-run", required=True, help="new run name for the re-graded records")
+    p.add_argument("--setup", action="append", help="default: every setup in the run")
+    p.add_argument("--judge-model", help="override the judge model from models.yaml")
+    p.add_argument("--concurrency", type=int, default=4)
+    p.add_argument("--no-quality", action="store_true", help="correctness only")
+    p.set_defaults(func=cmd_rejudge)
+
+    p = sub.add_parser("check-answer",
+                       help="grade one answer with a task's objective grader(s), no API calls")
+    add_data(p)
+    p.add_argument("--task", required=True, help="task id")
+    p.add_argument("--answer", required=True, help="file with the answer, or - for stdin")
+    p.set_defaults(func=cmd_check_answer)
+
     p = sub.add_parser("discover", help="list Bedrock inference profiles and prompt routers")
     p.add_argument("--region")
     p.add_argument("--all", action="store_true", help="include non-Anthropic profiles")
@@ -318,6 +404,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--concurrency", type=int, default=4)
     p.add_argument("--region")
     p.add_argument("--judge-model", help="override the judge model from models.yaml")
+    p.add_argument("--no-quality", action="store_true",
+                   help="skip quality scores (correctness only; fewer judge calls)")
     p.set_defaults(func=cmd_run)
 
     p = sub.add_parser("oracle", help="build the oracle from single-model results")

@@ -1,0 +1,58 @@
+round: 2
+summary: >-
+  Both round-1 fixes are in the file and work: validate --check-references passes, and the
+  claims laziness test and the bom KIT-DUO/int-type asserts now fail the wrong answers that
+  passed in round 1 (list()/settled-list materialising, linear-scaling memo), while correct
+  alternatives still pass. Both revised tasks are accepted. Batch note (not blocking): after
+  bom-explosion was relabelled medium (two Haiku 5.5 passes), this file has 1 easy, 3 medium
+  and no hard task, so other refactoring chunks must provide the ~30% hard share.
+tasks:
+  - id: refactor-claims-summary-single-pass
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      Round-1 fix applied: the weakref _lazy_feed(50) streaming test is in the grader. I ran
+      check-answer on 5 answers. (1) `claims = list(claims)` above the old code fails the
+      streaming assert ("claims are held in memory"). (2) A loop that counts open claims in
+      a single pass but appends settled claims to a list for max() also fails it. (3) `>=`
+      in the largest-settlement check fails the tie case (CL-1006 returned, CL-1004
+      expected). (4) A largest tracker initialised to Decimal("0") fails the nil-only case
+      (None returned, CL-2002 expected). (5) A correct alternative passes with score 1.0. It
+      differs from the reference: a stats dict, the largest claim object kept (not its
+      fields), a `{**stats}` return and prose around the code block. The streaming test
+      also allows that design, because it only requires claims older than 3 items to be
+      freed. C5: medium plus trap/edge_case fits. The traps are the first-nil-settlement
+      and tie semantics of max(), and the int-0 start of sum() on empty input. C6/C7: the
+      prompt states the no-materialise constraint, which the test now enforces, and gives
+      no hint about the max() semantics. C10: no pilot task is a single-pass/streaming
+      refactor. pilot refactor-cdr-dedupe-linear is about dedupe complexity, a different
+      trap.
+    fixes: []
+  - id: refactor-bom-explosion-iterative
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      Round-1 fixes applied: the KIT-DUO assert (PACK-SNACK reached at quantities 1 and 2)
+      and the int-type assert are in the grader. I ran check-answer on 9 answers. These
+      fail: (1) the linear-scaling item memo (need/q0) gets BAR-OAT 12.0, CARD-A6 3.0 on
+      KIT-DUO; (2) the same memo with ints restored gets BAR-OAT 12, CARD-A6 3; (3) an
+      item-only memo that reuses the first result fails hamper qty 3 (BAR-OAT 15, SLEEVE
+      1.2); (4) an explicit stack with no memo times out on the wide BOM; (5) a global
+      visited set instead of an on-path set raises a false "cycle: KIT-HAMPER -> PACK-SNACK";
+      (6) dropping the ceil fails the quantities; (7) topological demand aggregation, which
+      rounds the summed demand once per item, fails on key order; (8) the same answer with
+      first-seen key order rebuilt still fails, because hamper qty 1 gives CARD-A6 2 where
+      3 is expected. That last one is the subtle wrong design the non-linearity is meant to
+      catch. A correct alternative (an iterative stack, memo keyed on (item, qty), a path
+      list for the cycle message) passes with score 1.0. C5: Haiku 5.5 passed both author
+      probes, so medium with trap/edge_case/numeric is the right label, and dropping
+      frontier is correct. The trap is real: per-unit and item-only memos are the obvious
+      optimisation, and both give wrong quantities. C7: the old "don't re-walk" hint is
+      gone. The ceil comment is part of the existing code and is natural. C8: deep
+      packaging chains and heavily shared hamper packs are a plausible production scale
+      problem. Nothing about it is artificial. C10: like pilot refactor-cdr-dedupe-linear,
+      it is a "make it fast, keep output identical" task, but the domain, code shape and
+      traps (whole-unit rounding per line, cycle path message, first-seen key order) are
+      distinct. Nit, not blocking: prompt line "...in well under a second. Planning
+      compares..." is not wrapped like the rest.
+    fixes: []

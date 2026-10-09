@@ -1,0 +1,86 @@
+round: 1
+summary: >-
+  Four solid, realistic devops tasks. Validate and all reference checks pass, and every plausible
+  wrong answer I wrote fails the objective grader. Two tasks need small fixes: the npm task's
+  RANGE line rejects correct answers that use backticks or spaces, and the scan-triage reference
+  relies on a fact the prompt never states. Batch-level concern: after the scan-triage task was
+  relabelled medium the batch has no hard task (1 easy, 3 medium), and 3 of the 4 tasks are retail.
+  So the group's devops tasks so far (pilot plus this batch) are 1 easy, 4 medium and 1 hard.
+  If the 100-task cap allows another devops task, add one genuinely hard task (non-retail and
+  non-npm, e.g. Terraform or Kubernetes with cross-referenced constraints), probed on Haiku 5.5.
+tasks:
+  - id: devops-cronjob-price-feed-daily
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      validate and the reference check pass. These wrong answers fail the contains part:
+      concurrencyPolicy Replace (missing the forbid group), schedule left at "30 2 * * 1-5" with
+      Forbid (missing the schedule group), and a UTC conversion "30 1 * * *" with timeZone removed
+      (missing the schedule group). A correct answer written differently passes: single-quoted
+      '30 2 * * 0-6', unquoted timeZone, concurrencyPolicy "Forbid". Facts check out: 1-5 means
+      Mon-Fri, Forbid skips overlapping runs, Replace kills the running job, and timeZone is GA
+      in batch/v1. On UK clock-change days the 02:30 local time still exists exactly once, so no
+      hidden DST trap. The task is routine, which fits the easy label. Rubric has an explicit
+      pass bar and is 600 chars.
+    fixes: []
+  - id: devops-tf-module-refactor-claims-db
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      The reference passes. These fail the contains part: "apply-as-is" agreeing with the
+      teammate, a single moved block for the DB instance only (missing the parameter-group
+      group), and `terraform state mv` commands (missing the "to =" groups). Moved blocks with
+      `to = ` unaligned and in reverse order pass. Premise verified: the module's parameter
+      group name resolves to the same "claims-prod-pg15" and the identifier is unchanged, so
+      after the moves the plan shows only in-place tag updates. skip_final_snapshot = true
+      makes the "final snapshot" claim false. The removed+import alternative also passes the
+      contains part (the import blocks contain "to = module..."). The rubric would score it
+      lower, which is fair because the prompt asks for a plan with in-place updates only. The
+      false-premise trap fits medium. Rubric is 1,091 chars with an explicit bar. Optional nit:
+      add a backtick variant 'answer: `fix-before-apply`' for consistency with the spec's
+      lesson; it doesn't block.
+    fixes: []
+  - id: devops-npm-caret-zero-major-cart
+    verdict: revise
+    failed_checks: [C3]
+    evidence: >-
+      The reference passes, and the facts are right: ^0.4.9 means >=0.4.9 <0.5.0, and half-even
+      rounding gives 2.345 -> 2.34. These wrong answers fail: CODE_CHANGE: no (the cache-blaming
+      answer that misses the rounding break), RANGE: ^0.5.0 (still allows the vulnerable 0.5.0),
+      and RANGE: >=0.5.1 with no upper bound. "RANGE: ~0.5.1" passes. But correct final lines
+      fail on formatting: "RANGE: `^0.5.1`" fails, and so does "RANGE: >= 0.5.1 < 0.6.0" (spaces
+      after the operators). The spec says to add backtick variants for identifiers, and models
+      often backtick a semver range even when asked for plain text. "CODE_CHANGE: `yes`" fails
+      too. The trap (0.x caret rule plus a breaking rounding change in 0.5.0) is credible for
+      medium.
+    fixes:
+      - "Add these alternatives to the RANGE group: 'range: `^0.5.1`', 'range: `~0.5.1`', 'range: `0.5.1`', 'range: >= 0.5.1 < 0.6.0', 'range: >=0.5.1 < 0.6.0', 'range: `>=0.5.1 <0.6.0`'."
+      - "Add 'code_change: `yes`' to the CODE_CHANGE group."
+  - id: devops-scan-triage-checkout-image
+    verdict: revise
+    failed_checks: [C1, C6]
+    evidence: >-
+      The reference passes, and all five priorities hold up when I trace them. F1: libxml2 is
+      only in the build stage. F2: config-loader is a prod dependency, so the package survives
+      `npm prune --omit=dev`, but its patterns are fixed. F3: algorithms lists HS256. F4: the
+      subPath ConfigMap mount replaces /app/dist/config/feeds.json, which is exactly where
+      `join(__dirname, "../config/feeds.json")` resolves from dist/jobs. F5: feed-tools has a
+      nested img-probe 1.1.4 and calls probeUrl. The reference's F5 fix is correct: npm overrides
+      plus a direct bump, because npm rejects an override that conflicts with a direct
+      dependency's spec. Each of these fails the contains part: the scanner-only answer (F2 P3,
+      F3 P2, F4 P1, F5 P2), the answer that misses the ConfigMap override (F4 P1), and the answer
+      that misses the nested copy (F5 P2). Backticked final lines still pass. Relabelling it
+      medium is justified: Haiku 5.5 passed both probes (judge scores 4 and 5). Two defects
+      remain. C1: the reference rejects 3.0.5 partly because "config-loader uses it from
+      CommonJS", which the prompt never says (it only gives config-loader's range ^2.4.0). C6:
+      src/jobs/feedImport.ts uses top-level `await` together with `__dirname`. Top-level await
+      needs ESM, and ESM has no `__dirname`, so the snippet can't run as written. A careful model
+      may spend its answer on that or doubt the path resolution that F4 depends on. C10: this
+      task shares the pilot devops-sca-databind-transitive policy text verbatim, and F2 repeats
+      that task's "patch line, not the breaking major" trap. But the task as a whole has five
+      findings and different cross-referencing traps, so it is not a near-duplicate. The prompt
+      is 6,397 chars, fine with the long_context tag. The rubric is 1,226 chars, at the limit.
+    fixes:
+      - "In the reference's F2 paragraph, replace 'Not 3.0.5: it's ESM-only and config-loader uses it from CommonJS.' with 'Not 3.0.5: it is outside config-loader's declared ^2.4.0 range (forcing it with an override risks breaking config-loader, and 3.x is ESM-only).'"
+      - "Make feedImport.ts consistent with CommonJS: wrap the loop in `async function main() { ... }` followed by `main();` (keeping `__dirname`), so the snippet is valid as compiled to dist/jobs/feedImport.js."
+      - "Optional, to keep the rubric under ~1,200 chars: shorten the F1 line to 'F1: build stage only -> P3.'"

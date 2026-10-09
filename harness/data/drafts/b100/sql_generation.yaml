@@ -1,0 +1,584 @@
+tasks:
+- id: sql-category-units-q3
+  task_type: sql_generation
+  difficulty: easy
+  tags:
+  - domain:retail
+  source: synthetic
+  prompt: |
+    A homeware retailer's reporting database (SQLite):
+    ```sql
+    CREATE TABLE categories (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE);
+    CREATE TABLE products (
+      id          INTEGER PRIMARY KEY,
+      sku         TEXT NOT NULL UNIQUE,
+      name        TEXT NOT NULL,
+      category_id INTEGER NOT NULL REFERENCES categories(id)
+    );
+    CREATE TABLE sales_lines (
+      id         INTEGER PRIMARY KEY,
+      product_id INTEGER NOT NULL REFERENCES products(id),
+      sold_on    TEXT NOT NULL,      -- 'YYYY-MM-DD'
+      qty        INTEGER NOT NULL    -- units sold on this line, always > 0
+    );
+    ```
+    The merchandising team wants the total units sold per category in Q3 2025
+    (1 July to 30 September 2025 inclusive). Only list categories that sold something
+    in that quarter.
+
+    Return two columns, `category` (the category name) and `units`, ordered by `units`
+    descending, then by `category` ascending. Write one SQLite query and return only the
+    query in a ```sql block.
+  grader:
+    type: sql_result
+    order_matters: true
+    schema: |
+      CREATE TABLE categories (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE);
+      CREATE TABLE products (id INTEGER PRIMARY KEY, sku TEXT NOT NULL UNIQUE,
+                             name TEXT NOT NULL, category_id INTEGER NOT NULL);
+      CREATE TABLE sales_lines (id INTEGER PRIMARY KEY, product_id INTEGER NOT NULL,
+                                sold_on TEXT NOT NULL, qty INTEGER NOT NULL);
+      INSERT INTO categories VALUES (1, 'Kitchen'), (2, 'Garden'), (3, 'Toys'), (4, 'Books');
+      INSERT INTO products VALUES
+        (1, 'KIT-100', 'Stand mixer', 1), (2, 'KIT-200', 'Chef knife', 1),
+        (3, 'GAR-100', 'Hose reel', 2),   (4, 'GAR-200', 'Trowel', 2),
+        (5, 'TOY-100', 'Puzzle cube', 3), (6, 'BOK-100', 'Cookbook', 4);
+      INSERT INTO sales_lines VALUES
+        (1,  1, '2025-06-30', 9),
+        (2,  1, '2025-07-01', 2),
+        (3,  2, '2025-08-15', 5),
+        (4,  2, '2025-09-30', 3),
+        (5,  3, '2025-07-20', 4),
+        (6,  4, '2025-08-02', 3),
+        (7,  5, '2025-09-12', 7),
+        (8,  5, '2025-10-01', 8),
+        (9,  1, '2025-09-01', 1),
+        (10, 6, '2025-10-02', 2);
+  reference: |
+    SELECT c.name AS category, SUM(s.qty) AS units
+    FROM sales_lines s
+    JOIN products p ON p.id = s.product_id
+    JOIN categories c ON c.id = p.category_id
+    WHERE s.sold_on >= '2025-07-01' AND s.sold_on <= '2025-09-30'
+    GROUP BY c.id, c.name
+    ORDER BY units DESC, category ASC;
+- id: sql-fix-aov-line-fanout
+  task_type: sql_generation
+  difficulty: medium
+  tags:
+  - trap
+  - edge_case
+  - numeric
+  - double_counting
+  - domain:e-commerce
+  - pattern:session
+  source: session-pattern
+  prompt: |
+    Bug ticket on an online fashion store's trading dashboard:
+
+    > "The October 2025 'AOV by channel' tile is wrong. It shows more web orders than the
+    > orders screen does, and the average order value looks off. AOV should be: (sum of
+    > item value + shipping) / number of completed orders, in pounds."
+
+    Schema (SQLite):
+    ```sql
+    CREATE TABLE orders (
+      id             INTEGER PRIMARY KEY,
+      customer_id    INTEGER NOT NULL,
+      channel        TEXT NOT NULL,      -- 'web' | 'app'
+      placed_at      TEXT NOT NULL,      -- UTC, 'YYYY-MM-DD HH:MM:SS'
+      status         TEXT NOT NULL,      -- 'completed' | 'cancelled'
+      shipping_pence INTEGER NOT NULL    -- charged once per order
+    );
+    CREATE TABLE order_items (
+      id               INTEGER PRIMARY KEY,
+      order_id         INTEGER NOT NULL REFERENCES orders(id),
+      sku              TEXT NOT NULL,
+      qty              INTEGER NOT NULL,
+      unit_price_pence INTEGER NOT NULL
+    );
+    ```
+    Current tile query:
+    ```sql
+    SELECT o.channel,
+           COUNT(*) AS completed_orders,
+           SUM(oi.qty * oi.unit_price_pence + o.shipping_pence) / COUNT(*) / 100 AS aov_gbp
+    FROM orders o
+    JOIN order_items oi ON oi.order_id = o.id
+    WHERE o.status = 'completed'
+      AND o.placed_at BETWEEN '2025-10-01' AND '2025-10-31'
+    GROUP BY o.channel
+    ORDER BY o.channel;
+    ```
+    Fix the query so the tile is correct for orders placed in October 2025 (UTC). Keep the
+    same three output columns; `aov_gbp` must be a number in pounds accurate to the penny
+    (e.g. 31.15), not truncated to whole pounds. Return only the fixed query in a ```sql
+    block.
+  grader:
+    type: sql_result
+    order_matters: true
+    schema: |
+      CREATE TABLE orders (id INTEGER PRIMARY KEY, customer_id INTEGER NOT NULL,
+                           channel TEXT NOT NULL, placed_at TEXT NOT NULL,
+                           status TEXT NOT NULL, shipping_pence INTEGER NOT NULL);
+      CREATE TABLE order_items (id INTEGER PRIMARY KEY, order_id INTEGER NOT NULL,
+                                sku TEXT NOT NULL, qty INTEGER NOT NULL,
+                                unit_price_pence INTEGER NOT NULL);
+      INSERT INTO orders VALUES
+        (1, 501, 'web', '2025-10-01 09:00:00', 'completed', 399),
+        (2, 502, 'web', '2025-10-31 21:15:00', 'completed',   0),
+        (3, 503, 'web', '2025-10-12 13:40:00', 'completed', 399),
+        (4, 504, 'web', '2025-10-15 08:05:00', 'cancelled', 399),
+        (5, 505, 'app', '2025-10-03 19:22:00', 'completed', 299),
+        (6, 506, 'app', '2025-10-20 07:30:00', 'completed', 299),
+        (7, 507, 'app', '2025-09-30 23:59:59', 'completed',   0),
+        (8, 508, 'app', '2025-11-01 00:00:00', 'completed', 299);
+      INSERT INTO order_items VALUES
+        (1,  1, 'DRS-RED-10', 2, 1000),
+        (2,  1, 'SCF-BLU',    1,  550),
+        (3,  2, 'COAT-WOOL',  1, 4999),
+        (4,  3, 'SOCK-3PK',   3,  333),
+        (5,  4, 'BOOT-LTH',   1, 9999),
+        (6,  5, 'TEE-WHT-M',  1, 1250),
+        (7,  5, 'TEE-BLK-M',  2,  800),
+        (8,  5, 'CAP-GRY',    1,  199),
+        (9,  6, 'JEAN-32',    1, 2001),
+        (10, 7, 'BAG-TOTE',   1, 5000),
+        (11, 8, 'BELT-BRN',   1, 1500);
+  reference: |
+    WITH order_totals AS (
+      SELECT o.id, o.channel,
+             o.shipping_pence + (SELECT SUM(oi.qty * oi.unit_price_pence)
+                                 FROM order_items oi WHERE oi.order_id = o.id) AS total_pence
+      FROM orders o
+      WHERE o.status = 'completed'
+        AND o.placed_at >= '2025-10-01 00:00:00'
+        AND o.placed_at <  '2025-11-01 00:00:00'
+    )
+    SELECT channel,
+           COUNT(*) AS completed_orders,
+           SUM(total_pence) / 100.0 / COUNT(*) AS aov_gbp
+    FROM order_totals
+    GROUP BY channel
+    ORDER BY channel;
+- id: sql-lapsed-prepaid-topups
+  task_type: sql_generation
+  difficulty: medium
+  tags:
+  - trap
+  - edge_case
+  - null_handling
+  - domain:telecom
+  source: synthetic
+  prompt: |
+    A mobile network's retention team wants to call prepaid customers who have gone
+    quiet. SQLite schema:
+    ```sql
+    CREATE TABLE subscribers (
+      id        INTEGER PRIMARY KEY,
+      msisdn    TEXT NOT NULL UNIQUE,
+      plan_type TEXT NOT NULL,        -- 'prepaid' | 'postpaid'
+      status    TEXT NOT NULL         -- 'active' | 'barred' | 'ported_out'
+    );
+    CREATE TABLE topups (
+      id            INTEGER PRIMARY KEY,
+      subscriber_id INTEGER REFERENCES subscribers(id),
+                    -- NULL when a scratch-card voucher was redeemed before the SIM
+                    -- was registered; finance back-fills these later
+      topped_up_at  TEXT NOT NULL,    -- UTC, 'YYYY-MM-DD HH:MM:SS'
+      amount_pence  INTEGER NOT NULL,
+      result        TEXT NOT NULL     -- 'ok' | 'failed'
+    );
+    ```
+    List every active prepaid subscriber who made no successful top-up in October 2025
+    (UTC). For each, show the date of their most recent successful top-up before
+    1 November 2025, or NULL if they have never topped up successfully.
+
+    Return two columns: `msisdn` and `last_topup_date` ('YYYY-MM-DD' text, or NULL),
+    ordered by `msisdn`. Write one SQLite query and return only the query in a ```sql
+    block.
+  grader:
+    type: sql_result
+    order_matters: true
+    schema: |
+      CREATE TABLE subscribers (id INTEGER PRIMARY KEY, msisdn TEXT NOT NULL UNIQUE,
+                                plan_type TEXT NOT NULL, status TEXT NOT NULL);
+      CREATE TABLE topups (id INTEGER PRIMARY KEY, subscriber_id INTEGER,
+                           topped_up_at TEXT NOT NULL, amount_pence INTEGER NOT NULL,
+                           result TEXT NOT NULL);
+      INSERT INTO subscribers VALUES
+        (1, '447700900201', 'prepaid',  'active'),
+        (2, '447700900202', 'prepaid',  'active'),
+        (3, '447700900203', 'prepaid',  'active'),
+        (4, '447700900204', 'prepaid',  'barred'),
+        (5, '447700900205', 'postpaid', 'active'),
+        (6, '447700900206', 'prepaid',  'active'),
+        (7, '447700900207', 'prepaid',  'active'),
+        (8, '447700900208', 'prepaid',  'active');
+      INSERT INTO topups VALUES
+        (1,  1,    '2025-10-05 10:00:00', 1000, 'ok'),
+        (2,  2,    '2025-09-20 18:30:00', 1500, 'ok'),
+        (3,  2,    '2025-10-10 09:12:00', 1000, 'failed'),
+        (4,  NULL, '2025-10-11 12:00:00', 2000, 'ok'),
+        (5,  6,    '2025-10-31 23:45:00', 1000, 'ok'),
+        (6,  7,    '2025-08-02 08:00:00', 500,  'ok'),
+        (7,  7,    '2025-11-01 00:00:00', 1000, 'ok'),
+        (8,  8,    '2025-09-30 23:59:59', 1000, 'ok'),
+        (9,  NULL, '2025-10-21 16:45:00', 1000, 'ok'),
+        (10, 5,    '2025-08-14 11:00:00', 3000, 'ok'),
+        (11, 3,    '2025-07-04 10:00:00', 1000, 'failed');
+  reference: |
+    SELECT s.msisdn,
+           (SELECT date(MAX(t.topped_up_at))
+            FROM topups t
+            WHERE t.subscriber_id = s.id
+              AND t.result = 'ok'
+              AND t.topped_up_at < '2025-11-01 00:00:00') AS last_topup_date
+    FROM subscribers s
+    WHERE s.plan_type = 'prepaid'
+      AND s.status = 'active'
+      AND NOT EXISTS (
+        SELECT 1 FROM topups t
+        WHERE t.subscriber_id = s.id
+          AND t.result = 'ok'
+          AND t.topped_up_at >= '2025-10-01 00:00:00'
+          AND t.topped_up_at <  '2025-11-01 00:00:00')
+    ORDER BY s.msisdn;
+- id: sql-data-overage-plan-change
+  task_type: sql_generation
+  difficulty: medium
+  tags:
+  - trap
+  - edge_case
+  - null_handling
+  - numeric
+  - domain:telecom
+  source: synthetic
+  prompt: |
+    A mobile operator bills data overage monthly. SQLite schema:
+    ```sql
+    CREATE TABLE subscribers (id INTEGER PRIMARY KEY, msisdn TEXT NOT NULL UNIQUE);
+    CREATE TABLE plans (
+      code                 TEXT PRIMARY KEY,
+      monthly_allowance_mb INTEGER NOT NULL,
+      overage_pence_per_mb INTEGER NOT NULL
+    );
+    CREATE TABLE subscriber_plans (       -- a subscriber's plans never overlap in time
+      subscriber_id INTEGER NOT NULL REFERENCES subscribers(id),
+      plan_code     TEXT NOT NULL REFERENCES plans(code),
+      valid_from    TEXT NOT NULL,        -- UTC 'YYYY-MM-DD HH:MM:SS', inclusive
+      valid_to      TEXT                  -- UTC, exclusive; NULL = still current
+    );
+    CREATE TABLE data_usage (
+      id            INTEGER PRIMARY KEY,
+      subscriber_id INTEGER NOT NULL REFERENCES subscribers(id),
+      started_at    TEXT NOT NULL,        -- UTC 'YYYY-MM-DD HH:MM:SS'
+      mb            INTEGER NOT NULL,
+      roaming_zone  TEXT                  -- NULL = home network, 'EU', or 'ROW'
+    );
+    ```
+    Billing rules for the October 2025 cycle (UTC calendar month, 31 days; a usage record
+    belongs to the cycle its `started_at` falls in). "Remaining days" from a moment means
+    the days from that moment's calendar date to 31 October, both inclusive (a change at
+    any time on 15 October leaves 17 remaining days).
+
+    1. Starting allowance: if a plan is in force at the start of the cycle, its
+       `monthly_allowance_mb`. If the subscriber's first plan starts during the cycle, that
+       plan's allowance pro-rated: floor(allowance * remaining days / 31).
+    2. Plan changes during the cycle: an upgrade (new plan's allowance higher than the
+       previous plan's) adds floor((new allowance - previous allowance) * remaining days
+       / 31) MB to the cycle allowance from the moment of the change. A downgrade does not
+       change the cycle allowance.
+    3. Home and EU usage draw down the allowance in `started_at` order (ties by `id`).
+       A record uses whatever allowance is available when it starts; MB it can't cover
+       are overage. Overage MB never use allowance, and allowance added later doesn't
+       turn earlier overage back into allowance use.
+    4. Each overage MB is charged at the `overage_pence_per_mb` of the plan in force when
+       that usage record started.
+    5. 'ROW' (rest of world) usage never uses the allowance; every ROW MB costs a flat
+       25 pence, but the ROW charge per subscriber per cycle is capped at 4500 pence
+       (bill-shock cap). The cap applies to ROW charges only.
+
+    Write one SQLite query returning, for every subscriber who had a plan in force at any
+    moment during October 2025 (even if they had no usage): `msisdn`, `overage_mb`
+    (home/EU overage MB) and `charge_pence` (overage charge plus ROW charge; 0 if nothing
+    to charge). Order by `msisdn`. Return only the query in a ```sql block.
+  grader:
+    type: sql_result
+    order_matters: true
+    schema: |
+      CREATE TABLE subscribers (id INTEGER PRIMARY KEY, msisdn TEXT NOT NULL UNIQUE);
+      CREATE TABLE plans (code TEXT PRIMARY KEY, monthly_allowance_mb INTEGER NOT NULL,
+                          overage_pence_per_mb INTEGER NOT NULL);
+      CREATE TABLE subscriber_plans (subscriber_id INTEGER NOT NULL, plan_code TEXT NOT NULL,
+                                     valid_from TEXT NOT NULL, valid_to TEXT);
+      CREATE TABLE data_usage (id INTEGER PRIMARY KEY, subscriber_id INTEGER NOT NULL,
+                               started_at TEXT NOT NULL, mb INTEGER NOT NULL,
+                               roaming_zone TEXT);
+      INSERT INTO subscribers VALUES
+        (1, '447700900101'), (2, '447700900102'), (3, '447700900103'),
+        (4, '447700900104'), (5, '447700900105'), (6, '447700900106'),
+        (7, '447700900107'), (8, '447700900108');
+      INSERT INTO plans VALUES ('BASIC', 1000, 3), ('PLUS', 3000, 2), ('LITE', 500, 4);
+      INSERT INTO subscriber_plans VALUES
+        (1, 'BASIC', '2025-06-01 00:00:00', '2025-10-15 12:00:00'),
+        (1, 'PLUS',  '2025-10-15 12:00:00', NULL),
+        (2, 'LITE',  '2025-01-01 00:00:00', NULL),
+        (3, 'PLUS',  '2025-10-20 00:00:00', NULL),
+        (4, 'BASIC', '2024-01-01 00:00:00', '2025-10-10 00:00:00'),
+        (5, 'PLUS',  '2025-03-01 00:00:00', NULL),
+        (6, 'BASIC', '2025-01-01 00:00:00', '2025-09-01 00:00:00'),
+        (7, 'PLUS',  '2025-02-01 00:00:00', '2025-10-12 00:00:00'),
+        (7, 'LITE',  '2025-10-12 00:00:00', NULL),
+        (8, 'LITE',  '2025-05-01 00:00:00', '2025-10-26 09:00:00'),
+        (8, 'BASIC', '2025-10-26 09:00:00', NULL);
+      INSERT INTO data_usage VALUES
+        (1,  1, '2025-09-30 23:59:59',  800, NULL),
+        (2,  1, '2025-10-03 10:00:00',  600, NULL),
+        (3,  1, '2025-10-10 10:00:00',  300, 'EU'),
+        (4,  1, '2025-10-15 11:59:59',  250, NULL),
+        (5,  1, '2025-10-15 12:00:00',  400, NULL),
+        (6,  1, '2025-10-20 08:00:00',  200, 'ROW'),
+        (7,  1, '2025-10-25 08:00:00',  700, NULL),
+        (8,  1, '2025-11-01 00:00:00',  900, NULL),
+        (9,  2, '2025-10-05 08:00:00',  500, NULL),
+        (10, 2, '2025-10-06 09:00:00',    1, 'EU'),
+        (11, 3, '2025-10-21 10:00:00', 2000, NULL),
+        (12, 3, '2025-10-25 10:00:00', 1500, 'EU'),
+        (13, 4, '2025-09-20 10:00:00', 5000, NULL),
+        (14, 4, '2025-10-02 10:00:00',  400, NULL),
+        (15, 7, '2025-10-02 10:00:00', 2500, NULL),
+        (16, 7, '2025-10-11 23:00:00',  400, NULL),
+        (17, 7, '2025-10-13 10:00:00',  300, NULL),
+        (18, 7, '2025-10-14 09:00:00',  100, 'ROW'),
+        (19, 7, '2025-10-14 10:00:00',  100, 'EU'),
+        (20, 6, '2025-08-15 10:00:00',  700, NULL),
+        (21, 8, '2025-10-04 10:00:00',  450, NULL),
+        (22, 8, '2025-10-20 10:00:00',  150, 'EU'),
+        (23, 8, '2025-10-26 09:00:00',  100, NULL),
+        (24, 8, '2025-10-26 09:00:00',   80, 'ROW'),
+        (25, 8, '2025-10-28 10:00:00',  200, NULL);
+  reference: |
+    WITH inforce AS (
+      SELECT sp.subscriber_id, sp.valid_from, sp.valid_to,
+             p.monthly_allowance_mb AS allow_mb, p.overage_pence_per_mb AS rate,
+             ROW_NUMBER() OVER (PARTITION BY sp.subscriber_id ORDER BY sp.valid_from) AS rn,
+             LAG(p.monthly_allowance_mb) OVER (PARTITION BY sp.subscriber_id
+                                               ORDER BY sp.valid_from) AS prev_allow,
+             CAST(julianday('2025-10-31') - julianday(date(sp.valid_from)) + 1 AS INTEGER)
+               AS remaining_days
+      FROM subscriber_plans sp
+      JOIN plans p ON p.code = sp.plan_code
+      WHERE sp.valid_from < '2025-11-01 00:00:00'
+        AND (sp.valid_to IS NULL OR sp.valid_to > '2025-10-01 00:00:00')
+    ),
+    allowance_steps AS (        -- allowance added at each plan start within the cycle
+      SELECT subscriber_id, valid_from,
+             CASE
+               WHEN rn = 1 AND valid_from <= '2025-10-01 00:00:00' THEN allow_mb
+               WHEN rn = 1 THEN (allow_mb * remaining_days) / 31
+               WHEN allow_mb > prev_allow THEN ((allow_mb - prev_allow) * remaining_days) / 31
+               ELSE 0
+             END AS add_mb
+      FROM inforce
+    ),
+    usage AS (
+      SELECT d.id, d.subscriber_id, d.started_at, d.mb, d.roaming_zone, i.rate,
+             (SELECT SUM(a.add_mb) FROM allowance_steps a
+              WHERE a.subscriber_id = d.subscriber_id
+                AND a.valid_from <= d.started_at) AS avail_mb
+      FROM data_usage d
+      JOIN inforce i
+        ON i.subscriber_id = d.subscriber_id
+       AND d.started_at >= i.valid_from
+       AND (i.valid_to IS NULL OR d.started_at < i.valid_to)
+      WHERE d.started_at >= '2025-10-01 00:00:00'
+        AND d.started_at <  '2025-11-01 00:00:00'
+    ),
+    home AS (
+      SELECT u.*,
+             SUM(mb) OVER (PARTITION BY subscriber_id ORDER BY started_at, id
+                           ROWS UNBOUNDED PRECEDING) AS cum_mb
+      FROM usage u
+      WHERE roaming_zone IS NULL OR roaming_zone = 'EU'
+    ),
+    cum_over AS (               -- cumulative overage = running max of (cum - available)
+      SELECT h.*,
+             MAX(0, MAX(cum_mb - avail_mb) OVER (PARTITION BY subscriber_id
+                                                 ORDER BY started_at, id
+                                                 ROWS UNBOUNDED PRECEDING)) AS over_to_date
+      FROM home h
+    ),
+    rec_over AS (
+      SELECT subscriber_id, rate,
+             over_to_date - COALESCE(LAG(over_to_date) OVER (PARTITION BY subscriber_id
+                                                             ORDER BY started_at, id), 0)
+               AS over_mb
+      FROM cum_over
+    ),
+    per_sub AS (
+      SELECT subscriber_id, SUM(over_mb) AS over_mb, SUM(over_mb * rate) AS pence
+      FROM rec_over GROUP BY subscriber_id
+      UNION ALL
+      SELECT subscriber_id, 0, MIN(4500, SUM(mb) * 25)
+      FROM usage WHERE roaming_zone = 'ROW' GROUP BY subscriber_id
+    )
+    SELECT s.msisdn,
+           COALESCE(SUM(ps.over_mb), 0) AS overage_mb,
+           COALESCE(SUM(ps.pence), 0) AS charge_pence
+    FROM subscribers s
+    JOIN (SELECT DISTINCT subscriber_id FROM inforce) c ON c.subscriber_id = s.id
+    LEFT JOIN per_sub ps ON ps.subscriber_id = s.id
+    GROUP BY s.id, s.msisdn
+    ORDER BY s.msisdn;
+- id: sql-fifo-margin-october
+  task_type: sql_generation
+  difficulty: medium
+  tags:
+  - trap
+  - edge_case
+  - numeric
+  - domain:retail
+  source: synthetic
+  prompt: |
+    A kitchen-appliance retailer values stock FIFO, separately in each warehouse. SQLite
+    schema:
+    ```sql
+    CREATE TABLE stock_lots (
+      id              INTEGER PRIMARY KEY,
+      warehouse       TEXT NOT NULL,    -- 'MAN' | 'LDS'
+      sku             TEXT NOT NULL,
+      received_at     TEXT NOT NULL,    -- UTC 'YYYY-MM-DD HH:MM:SS'
+      qty             INTEGER NOT NULL,
+      unit_cost_pence INTEGER NOT NULL
+    );
+    CREATE TABLE sales (
+      id               INTEGER PRIMARY KEY,
+      warehouse        TEXT NOT NULL,
+      sku              TEXT NOT NULL,
+      sold_at          TEXT NOT NULL,   -- UTC 'YYYY-MM-DD HH:MM:SS'
+      qty              INTEGER NOT NULL,
+      unit_price_pence INTEGER NOT NULL,
+      status           TEXT NOT NULL,   -- 'completed' | 'cancelled' | 'returned'
+      returned_at      TEXT             -- UTC; set only when status = 'returned'
+    );
+    CREATE TABLE write_offs (           -- damaged or lost stock
+      id             INTEGER PRIMARY KEY,
+      warehouse      TEXT NOT NULL,
+      sku            TEXT NOT NULL,
+      written_off_at TEXT NOT NULL,     -- UTC 'YYYY-MM-DD HH:MM:SS'
+      qty            INTEGER NOT NULL
+    );
+    ```
+    Stock rules (per warehouse and sku):
+    - Units leave in the order their lots were received (`received_at`, ties by lot `id`).
+    - Sales and write-offs both take stock, in time order (`sold_at` / `written_off_at`).
+      At the same timestamp, sales go before write-offs; ties within each by `id`.
+    - A cancelled sale never took any stock. A returned sale did take stock when it was
+      sold; the whole sale was returned later and the units were scrapped (never
+      restocked).
+    - The data is consistent: nothing ever took more stock than had been received by then.
+
+    Finance reporting (UTC months): a sale's revenue and its FIFO cost count in the month
+    it was sold (returned sales included). A return reverses that sale's revenue, units
+    and original FIFO cost in the month of `returned_at`. Write-offs are not cost of
+    sales.
+
+    Write one SQLite query for October 2025 returning, per sku with all warehouses
+    combined: `sku`, `units` (net of returns), `revenue_pence` (net), `cogs_pence` (net)
+    and `margin_pct` (100 * (revenue - cogs) / revenue, as a number). Include every sku
+    with at least one sale (not cancelled) or one return in October 2025. Order by `sku`.
+    Return only the query in a ```sql block.
+  grader:
+    type: sql_result
+    order_matters: true
+    schema: |
+      CREATE TABLE stock_lots (id INTEGER PRIMARY KEY, warehouse TEXT NOT NULL,
+                               sku TEXT NOT NULL, received_at TEXT NOT NULL,
+                               qty INTEGER NOT NULL, unit_cost_pence INTEGER NOT NULL);
+      CREATE TABLE sales (id INTEGER PRIMARY KEY, warehouse TEXT NOT NULL, sku TEXT NOT NULL,
+                          sold_at TEXT NOT NULL, qty INTEGER NOT NULL,
+                          unit_price_pence INTEGER NOT NULL, status TEXT NOT NULL,
+                          returned_at TEXT);
+      CREATE TABLE write_offs (id INTEGER PRIMARY KEY, warehouse TEXT NOT NULL,
+                               sku TEXT NOT NULL, written_off_at TEXT NOT NULL,
+                               qty INTEGER NOT NULL);
+      INSERT INTO stock_lots VALUES
+        (1, 'MAN', 'KET-01', '2025-08-01 09:00:00', 10, 1000),
+        (2, 'MAN', 'KET-01', '2025-09-10 09:00:00', 10, 1200),
+        (3, 'MAN', 'KET-01', '2025-10-05 09:00:00', 10, 1500),
+        (4, 'LDS', 'KET-01', '2025-07-01 08:00:00',  5, 1100),
+        (5, 'LDS', 'KET-01', '2025-07-01 08:00:00',  5,  900),
+        (6, 'MAN', 'TOA-02', '2025-09-01 09:00:00',  6, 2500),
+        (7, 'MAN', 'TOA-02', '2025-10-01 09:00:00', 10, 2000),
+        (8, 'MAN', 'BLN-04', '2025-09-01 09:00:00',  5, 3000),
+        (9, 'LDS', 'IRN-03', '2025-08-01 09:00:00',  6, 1800);
+      INSERT INTO sales VALUES
+        (1,  'MAN', 'KET-01', '2025-09-05 12:00:00', 6, 2000, 'completed', NULL),
+        (2,  'MAN', 'KET-01', '2025-09-20 12:00:00', 3, 2000, 'cancelled', NULL),
+        (3,  'MAN', 'KET-01', '2025-10-02 12:00:00', 5, 2000, 'completed', NULL),
+        (4,  'MAN', 'KET-01', '2025-10-20 12:00:00', 8, 2200, 'returned', '2025-11-03 10:00:00'),
+        (5,  'LDS', 'KET-01', '2025-10-10 12:00:00', 7, 2100, 'completed', NULL),
+        (6,  'MAN', 'TOA-02', '2025-09-15 12:00:00', 4, 4000, 'returned', '2025-10-03 15:00:00'),
+        (7,  'MAN', 'TOA-02', '2025-10-15 12:00:00', 6, 3500, 'completed', NULL),
+        (8,  'MAN', 'TOA-02', '2025-10-31 23:30:00', 2, 3500, 'completed', NULL),
+        (9,  'MAN', 'TOA-02', '2025-11-01 00:00:00', 1, 3500, 'completed', NULL),
+        (10, 'MAN', 'BLN-04', '2025-10-05 12:00:00', 2, 6000, 'cancelled', NULL),
+        (11, 'LDS', 'IRN-03', '2025-09-12 12:00:00', 2, 3000, 'returned', '2025-10-20 11:00:00');
+      INSERT INTO write_offs VALUES
+        (1, 'MAN', 'KET-01', '2025-09-25 16:00:00', 2),
+        (2, 'MAN', 'BLN-04', '2025-10-06 16:00:00', 1),
+        (3, 'LDS', 'KET-01', '2025-10-10 12:00:00', 1);
+  reference: |
+    WITH lots AS (
+      SELECT l.*,
+             SUM(qty) OVER w - qty AS lot_from,
+             SUM(qty) OVER w       AS lot_to
+      FROM stock_lots l
+      WINDOW w AS (PARTITION BY warehouse, sku ORDER BY received_at, id
+                   ROWS UNBOUNDED PRECEDING)
+    ),
+    takes AS (                       -- every event that took stock
+      SELECT id AS sale_id, warehouse, sku, sold_at AS at, 0 AS kind, id, qty
+      FROM sales WHERE status IN ('completed', 'returned')
+      UNION ALL
+      SELECT NULL, warehouse, sku, written_off_at, 1, id, qty
+      FROM write_offs
+    ),
+    ranged AS (
+      SELECT t.*,
+             SUM(qty) OVER w - qty AS take_from,
+             SUM(qty) OVER w       AS take_to
+      FROM takes t
+      WINDOW w AS (PARTITION BY warehouse, sku ORDER BY at, kind, id
+                   ROWS UNBOUNDED PRECEDING)
+    ),
+    sale_cost AS (
+      SELECT r.sale_id,
+             SUM((MIN(r.take_to, l.lot_to) - MAX(r.take_from, l.lot_from))
+                 * l.unit_cost_pence) AS cost_pence
+      FROM ranged r
+      JOIN lots l
+        ON l.warehouse = r.warehouse AND l.sku = r.sku
+       AND l.lot_from < r.take_to AND l.lot_to > r.take_from
+      WHERE r.sale_id IS NOT NULL
+      GROUP BY r.sale_id
+    ),
+    movements AS (
+      SELECT s.sku, s.qty AS units, s.qty * s.unit_price_pence AS revenue, c.cost_pence AS cogs
+      FROM sales s JOIN sale_cost c ON c.sale_id = s.id
+      WHERE s.sold_at >= '2025-10-01 00:00:00' AND s.sold_at < '2025-11-01 00:00:00'
+      UNION ALL
+      SELECT s.sku, -s.qty, -s.qty * s.unit_price_pence, -c.cost_pence
+      FROM sales s JOIN sale_cost c ON c.sale_id = s.id
+      WHERE s.status = 'returned'
+        AND s.returned_at >= '2025-10-01 00:00:00' AND s.returned_at < '2025-11-01 00:00:00'
+    )
+    SELECT sku,
+           SUM(units)   AS units,
+           SUM(revenue) AS revenue_pence,
+           SUM(cogs)    AS cogs_pence,
+           100.0 * (SUM(revenue) - SUM(cogs)) / SUM(revenue) AS margin_pct
+    FROM movements
+    GROUP BY sku
+    ORDER BY sku;

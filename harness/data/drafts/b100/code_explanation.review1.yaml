@@ -1,0 +1,23 @@
+round: 1
+summary: "All four tasks are factually correct, their references pass, and every plausible wrong answer I wrote fails the contains part while differently formatted correct answers pass. Languages (Kotlin, TypeScript, Python, Java) and domains are well spread, and no task duplicates a pilot task. The batch-level difficulty mix is off: after the honest relabel of explain-telematics-discount-audit the batch is 1 easy / 3 medium / 0 hard, while the spec asks for ~30% hard, so the generator should add one new hard (ideally frontier) code_explanation task in a later batch rather than force a relabel here."
+tasks:
+  - id: explain-lease-excess-mileage
+    verdict: accept
+    failed_checks: []
+    evidence: "Arithmetic checked: 12,000 x 36 / 12 = 36,000; 38,500 - 36,000 = 2,500; (2,500 - 500) x 8 = 16,000. No Int overflow or truncation at these values. validate --check-references: ok. Wrong answer charging the whole excess once over the grace (ANSWER: 20000) fails. Correct variants 'ANSWER: 16,000 pence', '**ANSWER: 16000**' and 'Answer: 16000p' all pass. Easy label credible: routine, no hidden trap. Nit: 'answer: 16000' is also a prefix of 'answer: 160000', but no realistic wrong answer gives that."
+    fixes: []
+  - id: explain-ev-tariff-default-sort
+    verdict: accept
+    failed_checks: []
+    evidence: "Verified: [45, 79, 105].sort() compares as strings, so it gives [105, 45, 79]; lowest = 105, which returns ULTRA. Reference passes. The obvious wrong answer 'ANSWER: SLOW-AC' fails; 'ANSWER: `ULTRA`' and 'ANSWER: ULTRA (105p)' pass. The rubric names the trap (default string sort), the false premise (cache TTL) and a numeric-comparator fix, with an explicit pass bar (1,035 chars). Medium + trap/edge_case/false_premise tags fit. C10 vs the pilot: it reuses the pilot explain-async-foreach-daily-total template (JS, non-developer audience, a developer's wrong infrastructure theory, a deterministic bug, an ANSWER line), but the trap is different (default sort, not forEach ignoring async callbacks), so it is not a near-duplicate. Nit: the rubric's 'only goes wrong where a price of 100p or more is offered' is strictly also true of single-digit prices; that doesn't matter for realistic tariffs."
+    fixes: []
+  - id: explain-claim-excess-falsy-default
+    verdict: accept
+    failed_checks: []
+    evidence: "Verified: Decimal('0.00') is falsy, so `x or default` replaces it; after the PR, 1200.00 - (100.00 + 250.00) = 850.00. The rubric's small-claim example (300 - 350, floored to 0) is also correct. Wrong answers 'ANSWER: 1100.00' and 'ANSWER: £1,100.00' (believing the refactor is pure) fail; 'ANSWER: £850.00', 'ANSWER: 850' and \"ANSWER: Decimal('850.00')\" pass. Medium label fits. Nits, not blocking: the sentence saying policy-admin stores a chosen zero as Decimal(\"0.00\") plus the zero-excess ANSWER question point the reader at the zero case (a model still has to know that zero Decimals are falsy); the `numeric` tag is a stretch, since the trap is really edge_case (falsy zero)."
+    fixes: []
+  - id: explain-telematics-discount-audit
+    verdict: accept
+    failed_checks: []
+    evidence: "Java semantics verified. BASE_PCT is a compile-time constant (inlined, base=20). MAX_DISCOUNT_PCT is set by a method call, so it is still 0 when DEFAULT is built: corvane cap=0 and the cap is disabled. Partner instances from computeIfAbsent are built after class init, so cap=25. Integer == compares references, Jackson boxes ids via Integer.valueOf, and the default cache is -128..127: 40213 never matches, while 7/19/23/42/88 do. Recomputed: A=30 (600 mi, night 8%, +10, uncapped), B=0, C=13 (400/300=1, so -2; 7000/300=23 > 20, so -5), D=30 capped to 25. Reference passes. Every single-trap miss fails: cap applied everywhere (A/B/corvane lines missing), Integer cache missed (B=30), cap thought dead for partners too (D=30, partner=no), float division (C=12), named driver counted (A=23). Correct answers with prose before the lines, 'No'/'Yes' capitalisation, or the lines inside a code fence pass. C5: Haiku 5.5 passed both allowed probes (4/5, 5/5), so relabelling it medium and removing frontier follows the lane rule; the traps are real, so the trap tags stay valid. C8: static-init order and Integer-cache identity are real production Java bugs, not trivia. Nits: prompt 4,123 chars and rubric 1,231 chars, both just over the guide limits; acceptable for a multi-policy audit."
+    fixes: []

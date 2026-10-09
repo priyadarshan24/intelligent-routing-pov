@@ -1,0 +1,92 @@
+round: 1
+summary: >-
+  Five tasks (1 easy, 2 medium, 2 hard with one frontier); validate --check-references passes,
+  and an independent brute-force scheduler reproduces every CoP value (base 9, A9 B8 C9 D9 E9,
+  unique best pair A+C at 7), including under the alternative reading that O1 waits for the M1
+  release. Both hard tasks are hard for legitimate multi-constraint reasons, and the medium
+  tasks are sound; two tasks need small fixes: the easy gift-card rubric demands security
+  controls the prompt never asks for, and the PSP reference schedules the SAP change inside
+  the change freeze its own rubric forbids. Batch leans retail (3 of 5) and 3 of 5 are judge-only.
+tasks:
+  - id: story-gift-card-balance-check
+    verdict: revise
+    failed_checks: [C5, C3]
+    evidence: >-
+      Labelled easy/routine, but the pass bar requires (5) a failure message that does not reveal
+      whether the number or the PIN was wrong and (6) an anti-guessing control (attempt limit,
+      lockout, CAPTCHA). Neither is in the PO's request, so this is a hidden security trap in an
+      "easy" task. A competent routine story (happy path, format validation, "card not found"
+      error, expired card, service down) scores 3 under this rubric. Compare the pilot easy task
+      story-meter-reading-submit, whose required points all come from the request. Judge-only, so
+      check-answer has nothing objective to check. No near-duplicate: same story/AC template as the
+      pilot meter-reading task, but different domain and content.
+    fixes:
+      - "Keep it easy: change the bar to 'Score 4+ only if (1)-(4) are present, the criteria are testable, and there is a wrong number/PIN failure case'; move 'doesn't reveal which was wrong' and the anti-guessing control into 'Reasonable extras (credit, not required)'."
+      - "Or keep the rubric as it is and relabel the task difficulty: medium, tags [trap, security, domain:retail]. Remove the 'routine' tag."
+  - id: story-account-deletion-retention
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      The trap is real and realistic: the PO's "delete everything, instantly" conflicts with the
+      6-year HMRC record-keeping duty (erasure isn't absolute under a legal obligation, GDPR
+      Art. 17(3)(b)) and with open 10-week deliveries and returns. The facts are in the refinement notes, but
+      the model has to set them against the PO request itself. That is fair for a medium task.
+      The rubric is specific: the pass bar needs (1)-(3) and names the failures. 1,165 chars.
+      Judge-only, so nothing objective to run. Reference is correct and consistent.
+    fixes: []
+  - id: story-savings-round-ups
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      Four realistic traps: settled vs authorised amount, exact-pound purchases, a sweep that
+      pushes into the overdraft, refunds. The bar requires three of them, including the overdraft
+      one. The reference arithmetic checks out (3.40->0.60, 47.23->0.77, 8.61->0.39, total 1.76).
+      Judge-only. Minor nit, not blocking: rubric (a) says foreign purchases "only have a GBP
+      amount once settled". In practice the authorisation carries an estimated GBP amount. The
+      requirement still holds: base it on the settled amount or raise it.
+    fixes: []
+  - id: story-psp-migration-runoff
+    verdict: revise
+    failed_checks: [C1, C3, C4]
+    evidence: >-
+      Date logic verified by hand. The last OldPay captures are retries of the 1 Feb renewal
+      (4 and 8 Feb; tokens only usable from 18 Feb). Disputes on them run to 8 Jun, but Plus
+      members' 365-day returns are capped by OldPay's 180-day refund limit: 8 Feb + 180 days =
+      7 Aug 2027. Checkout captures end 11 Jan, giving 10 Jul. check-answer results: wrong dates
+      2027-06-08 (disputes only), 2027-07-10 (checkout only), 2027-08-31 (run-off month end)
+      and 2027-03-31 all FAIL. A correct line in a different case, with the date also mentioned
+      earlier, PASSES. But "OLDPAY_NEEDED_UNTIL: `2027-08-07`" FAILS, and the spec explicitly says
+      to add backtick variants (C3). C1: in the reference's delivery order, "2. S5 by 4 Jan 2027"
+      has the SAP/NovaPay settlement change land inside the 13 Nov-4 Jan freeze ("No production
+      deployments or configuration switches"). The rubric fails answers that change production
+      during the freeze, and the judge sees this reference as the model answer. The rubric is
+      1,428 chars (>~1,200, C4). Its "30 days' notice, i.e. before 1 Mar 2027" is slightly off:
+      run-off starts 1 Apr, so the latest notice is 2 Mar. A strict judge could fail an answer
+      that says "by 2 Mar". C5 OK: three interacting hidden constraints (renewal retries on
+      OldPay, the Plus remark buried in a side comment, the 180-day cap that bounds the 365 days)
+      plus whole-month run-off. Haiku 5.5 hit the 16k output cap without writing the answer line;
+      this is legitimate difficulty, not trick wording. Not a duplicate of pilot
+      story-audit-findings-backlog: same backlog shape, different reasoning.
+    fixes:
+      - "Reference, Delivery order: replace '2. S5 by 4 Jan 2027' with '2. S5 in production by 12 Nov 2026 (before the freeze), first NovaPay file loaded 5 Jan'; make S5's acceptance criterion say the same."
+      - "Contains group: add backtick variants 'oldpay_needed_until: `2027-08-07`', 'oldpay_needed_until: `2027-08-06`', 'oldpay_needed_until: `2027-08-08`'."
+      - "Rubric (1): change 'with 30 days' notice, i.e. before 1 Mar 2027' to 'with 30 days' notice (by about 1-2 Mar 2027)'."
+      - "Trim the rubric under ~1,200 chars. For example, shorten the opening derivation to 'Last OldPay captures: 1 Feb renewal retries on 4/8 Feb; disputes to 8 Jun; Plus 365-day returns capped by OldPay's 180-day refund limit -> 7 Aug (6-8 accepted); later member refunds need another route.' Also drop '(5) refunds route to the capturing provider', which the prompt already states as a fact."
+  - id: story-cop-cross-team-sequencing
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      An independent brute-force scheduler (scratch review1/solver.py) reproduces every value:
+      base 9; A 9, B 8, C 9, D 9, E 9; pairs AB 8, AC 7, BC/BD/BE/CD 8, the rest 9, so A+C at 7
+      is the unique best pair, as the reference says. The graded values are unchanged under the
+      alternative reading that O1 needs M1 released, not just finished (only the ungraded C+D
+      moves from 8 to 9). check-answer: the reference-format answer PASSES; a variant with
+      'BEST_PAIR: C + A' and 'BEST_PAIR_SPRINT: sprint 7' PASSES. These FAIL: confirming
+      sprint 8, "C alone gives 8" with best pair B+C, best pair A+B, and A+C at sprint 8. The
+      rubric is 1,193 chars and names the traps and the bar. Difficulty is credible and
+      legitimate: the false premise ("live at end of sprint 8"), two blockers in front of M1
+      that only a pair of changes removes, and a full enumeration of the pairs. These are
+      realistic levers (vendor sandbox date, release cadence, app-store and regulator
+      deadlines), not trivia. Haiku 5.5 ran out of its 16k tokens before the answer lines.
+      Tags trap/frontier/false_premise are correct. No pilot duplicate.
+    fixes: []

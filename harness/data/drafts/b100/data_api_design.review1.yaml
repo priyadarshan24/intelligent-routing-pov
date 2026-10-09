@@ -1,0 +1,80 @@
+round: 1
+summary: >-
+  Four tasks (1 easy, 2 medium, 1 hard), all references pass validate --check-references, and
+  most planted traps are caught by the graders. Two sql_schema graders let a realistic wrong
+  design through: a COALESCE(deleted_at, '') unique index on the soft-delete task, and a
+  one-directional or set-based (not multiset) reversal mirror check on the ledger task. The
+  ledger's `frontier` tag is not credible, because Haiku 5.5 missed only one check.
+  The status-code task needs format variants added. No near-duplicates of the pilot
+  schema tasks (warehouse bins, policy version validity).
+tasks:
+  - id: schema-product-category-links
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      Reference passes. Three wrong answers fail: no composite key on the link table (a
+      duplicate link is accepted, reject 8), ON DELETE CASCADE on category_id (category delete
+      allowed, reject 13), and nullable position (reject 12). A differently written correct
+      answer passes: lowercase DDL, a named UNIQUE instead of the PK, table-level FOREIGN KEYs,
+      a default NO ACTION on the category FK, an extra index and prose around the block.
+      Easy with no hidden trap, so the label fits. M:N with cascade/restrict does not duplicate
+      the pilot's schema-warehouse-bins.
+    fixes: []
+  - id: schema-payments-api-status-codes
+    verdict: revise
+    failed_checks: [C3]
+    evidence: >-
+      All ten answers follow from the quoted style guide (S8 409 before 422 and S9 403 before
+      404 by precedence, S10 429 before 400, S6 401 before 400, S7 replays 202). Wrong answers
+      fail: ignoring precedence (S8 422, S9 404, S10 400) fails 3 groups, S3 403 / S7 409 fails
+      2, S6 400 fails 1. Correct answers with reason phrases ("S1: 201 Created") or bullet
+      prefixes pass. But a correct answer written as "S1: `201`" or "S1: HTTP 201" fails every
+      group. CATEGORY_SPECS asks for backtick variants on ANSWER-style lines. Medium with a
+      trap is credible: several traps, all resolvable from the stated precedence.
+    fixes:
+      - "for each Sn group add the variants 'sN: `CODE`' and 'sN: http CODE' (e.g. ['s1: 201', 's1:201', 's1: `201`', 's1: http 201'])"
+  - id: schema-merchant-sku-soft-delete
+    verdict: revise
+    failed_checks: [C2]
+    evidence: >-
+      Reference passes, and so does a trigger-based correct alternative. Wrong answers fail:
+      UNIQUE(merchant_id, sku, deleted_at) (NULLs are distinct, rejects 0-3 accepted), a
+      global partial index on sku (accept 4 fails) and UNIQUE(merchant_id, sku) (several
+      failures). But the common sentinel pattern
+      `CREATE UNIQUE INDEX ... ON products(merchant_id, sku, COALESCE(deleted_at, ''))`
+      PASSES. It is wrong, because the prompt says the same SKU "may appear on any number of
+      deleted products", and this index blocks two deletions of one SKU with the same
+      timestamp (for example a bulk delete). The two deleted HOC-002 rows in the fixtures
+      happen to have different timestamps. I checked the fix below in a scratch copy: the
+      reference and the trigger alternative still pass, and the COALESCE answer fails
+      (accept_failed [10]).
+    fixes:
+      - "append accept: INSERT INTO products (id, merchant_id, sku, title, price_pence, deleted_at) VALUES (8, 1, 'HOC-002', 'Fig candle gift set', 2500, '2026-07-01T10:00:00Z');  (same SKU and same deleted_at as product 5)"
+  - id: schema-ledger-posting-integrity
+    verdict: revise
+    failed_checks: [C2, C5]
+    evidence: >-
+      The reference is correct and passes. Most traps are well tested (I checked each mutant
+      with check-answer): an unconditional currency/kind lock (check 4), overdraft excluding
+      the draft being posted (rejects 36, 37), a per-posting overdraft check (reject 37), >= 0
+      instead of > 0 (checks 5, 7), a missing UNIQUE on reverses_id (rejects 38, 43), allowing
+      a reversal of a reversal (reject 39), no reverses_id update trigger (reject 42), <= on
+      posted_at (check 6), a posting update that checks only OLD.entry_id (reject 23),
+      balance not per currency (many), no born-as-draft trigger (reject 10), no typeof check
+      (reject 15) and a per-account-total mirror (reject 44). C2 problem: requirement 11
+      demands a line-for-line (multiset) mirror, but three realistic wrong mirror checks PASS
+      at 1.0: (a) one-directional NOT EXISTS (every original line has a negated match in the
+      reversal), (b) set-based NOT EXISTS in both directions, (c) (a) plus equal posting
+      counts. No fixture has a reversal with duplicate or extra lines that still balances.
+      C5: the author's own probe says Haiku 5.5 failed only the account-lock check (0.99),
+      and with this gap an answer can also get the mirror rule wrong and still pass. Hard is
+      defensible (many interacting rules, realistic ledger domain, no artificial trickery),
+      but `frontier` (we expect Sonnet to fail) is not. I checked the fixes below in a scratch
+      copy: the reference still passes, (a), (b) and (c) now fail on the new reject, and the
+      unconditional lock still fails.
+    fixes:
+      - "append accept (all internal accounts, so no overdraft interaction): INSERT INTO journal_entries (id, reference) VALUES (15, 'JE-0015'); postings (38,15,1,100,'GBP'), (39,15,1,100,'GBP'), (40,15,2,100,'GBP'), (41,15,5,-300,'GBP'); UPDATE journal_entries SET status='posted', posted_at='2026-03-03T09:00:00Z' WHERE id=15; INSERT INTO journal_entries (id, reference, reverses_id) VALUES (16, 'JE-0016', 15); postings (42,16,1,-100,'GBP'), (43,16,2,-100,'GBP'), (44,16,2,-100,'GBP'), (45,16,5,300,'GBP')  (balanced, same line count, every line has a mirror, but the wrong multiset)"
+      - "append reject: UPDATE journal_entries SET status = 'posted', posted_at = '2026-03-11T09:00:00Z' WHERE id = 16;"
+      - "append check: setup 'UPDATE postings SET account_id = 1 WHERE id = 44; UPDATE journal_entries SET status = ''posted'', posted_at = ''2026-03-11T09:00:00Z'' WHERE id = 16;' query 'SELECT status FROM journal_entries WHERE id = 16;' rows [[posted]]"
+      - "update existing checks for the new fixtures: check 0 adds rows [15, posted] and [16, draft]; check 2 (postings count after deleting entry 5) becomes [[40]]"
+      - "drop the `frontier` tag (keep difficulty hard); Haiku 5.5 came within one check, so Sonnet 5.5 is very likely to pass"

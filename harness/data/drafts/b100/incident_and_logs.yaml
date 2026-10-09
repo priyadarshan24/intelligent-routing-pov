@@ -1,0 +1,633 @@
+tasks:
+- id: incident-otp-sms-bind-failure
+  task_type: incident_and_logs
+  difficulty: easy
+  tags:
+  - domain:telecom
+  - pattern:session
+  source: session-pattern
+  prompt: |
+    Summarise this in one line for the status page of our telecom messaging platform (no
+    internal hostnames in the line). Then end with a final plain-text line
+    `ANSWER: <component whose connection to the carrier is failing>` using the component
+    name from the logs.
+
+    ```
+    2026-10-06T06:00:01Z vault-agent   INFO  rendered secret smpp/credentials -> /etc/smpp-gw/bind.conf (version 14, rotated by policy smpp-90d)
+    2026-10-06T06:00:02Z smpp-gw       INFO  config change detected, re-binding to SMSC smsc-a.carrier.example:2775
+    2026-10-06T06:00:02Z smpp-gw       ERROR bind_transceiver failed: command_status=0x0000000D ESME_RBINDFAIL (system_id=tdw-otp)
+    2026-10-06T06:00:07Z smpp-gw       ERROR bind_transceiver failed: ESME_RBINDFAIL (retry 2/5)
+    2026-10-06T06:00:20Z otp-svc       WARN  send OTP via smpp-gw queued, no active bind (queue=312)
+    2026-10-06T06:00:41Z smpp-gw       ERROR bind_transceiver failed: ESME_RBINDFAIL (retry 5/5), giving up for 300s
+    2026-10-06T06:01:00Z otp-svc       ERROR OTP delivery timeout for 1,204 messages (login and payment confirmations)
+    2026-10-06T06:01:03Z push-svc      INFO  sent 8,931 push notifications, 0 failures
+    2026-10-06T06:01:10Z alertmanager  FIRING OtpDeliveryFailureHigh otp-svc failure=97%
+    2026-10-06T06:02:15Z carrier-noc   NOTE  (email) "We have not received a credential change request for system_id tdw-otp; the password on our side is unchanged."
+    ```
+  grader:
+    type: all_of
+    parts:
+    - type: contains
+      must_include:
+      - - 'answer: smpp-gw'
+        - 'answer: `smpp-gw`'
+    - type: llm_judge
+      rubric: |
+        The status line must say SMS one-time passcodes (OTP) are not being delivered (since
+        about 06:00 UTC) and are being investigated or fixed; push notifications are fine.
+        The final line names smpp-gw, whose bind to the carrier's SMSC is failing: the
+        automatic credential rotation (vault-agent policy smpp-90d) gave it a new password
+        that the carrier never received, so every bind fails with ESME_RBINDFAIL. Fixes: put
+        back the previous credential or get the carrier to set the new one. Score 4+ only if
+        the status text itself is a single line (a short label such as "Status page:" is
+        fine), accurate, has no internal hostnames, and the final line is smpp-gw. Score 3
+        or lower if it blames otp-svc or a carrier outage, leaks hostnames, or the status
+        text runs to more than one line.
+  reference: |
+    Since 06:00 UTC SMS one-time passcodes for login and payment confirmation are not being delivered; push notifications are unaffected and we are restoring SMS delivery.
+    ANSWER: smpp-gw
+- id: incident-card-auth-hsm-pool
+  task_type: incident_and_logs
+  difficulty: medium
+  tags:
+  - trap
+  - long_context
+  - domain:banking
+  - domain:payments
+  source: synthetic
+  prompt: |
+    Harbourline Bank's card authorisations degraded overnight and the payment scheme put us
+    into stand-in processing for a while. The night on-call says "fraud-svc was timing out,
+    and the fraud-svc v7.4 deploy at 02:15 probably did it". Read the combined log below
+    (all timestamps UTC) and write a short incident note: what happened, the root cause, the
+    evidence, and the first fix. Only state what the log supports.
+
+    Path per authorisation: card-switch -> auth-svc -> (hsm-proxy for PIN/cryptogram
+    verification, then fraud-svc for scoring). auth-svc has a 1500 ms total budget per
+    authorisation; whatever is left after the HSM step is given to fraud-svc.
+
+    ```
+    02:00:00.104 card-switch  INFO  auth tps=212 approve=96.1% stip=0
+    02:00:00.311 auth-svc     INFO  auth p99=212ms hsm.wait.p99=4ms fraud.p99=61ms
+    02:00:30.002 receipt-mailer ERROR NullPointerException at ReceiptTemplate.render(ReceiptTemplate.java:88) merchantLogo=null
+    02:01:00.090 card-switch  INFO  auth tps=208 approve=96.3% stip=0
+    02:01:12.551 fraud-svc    INFO  model ensemble v31 loaded, p99=58ms
+    02:02:00.120 card-switch  INFO  auth tps=215 approve=96.0% stip=0
+    02:02:41.903 receipt-mailer ERROR NullPointerException at ReceiptTemplate.render(ReceiptTemplate.java:88) merchantLogo=null
+    02:03:14.227 hsm-proxy    INFO  config reload from cfg-sync rev 5521: hsm.connections.perDevice 16 -> 2 (devices=2, author: cfg-sync-bot)
+    02:03:14.230 hsm-proxy    INFO  connection pool resized: 4 total
+    02:04:00.088 card-switch  INFO  auth tps=211 approve=95.8% stip=0
+    02:04:00.302 auth-svc     INFO  auth p99=690ms hsm.wait.p99=455ms fraud.p99=63ms
+    02:05:00.091 card-switch  INFO  auth tps=219 approve=94.2% stip=0
+    02:05:47.610 auth-svc     WARN  fraud-svc call timed out after 40ms (remaining budget) authId=A-7731020
+    02:05:47.902 auth-svc     WARN  fraud-svc call timed out after 22ms (remaining budget) authId=A-7731044
+    02:06:00.093 card-switch  WARN  auth tps=223 approve=81.7% stip=0 timeouts=3.9%
+    02:06:12.430 auth-svc     WARN  fraud-svc call timed out after 15ms (remaining budget) authId=A-7731390
+    02:06:30.001 receipt-mailer ERROR NullPointerException at ReceiptTemplate.render(ReceiptTemplate.java:88) merchantLogo=null
+    02:07:00.097 card-switch  ERROR auth response timeout rate 11.2%, scheme stand-in (STIP) engaged for BIN 455671
+    02:07:00.300 auth-svc     INFO  auth p99=1500ms hsm.wait.p99=1460ms fraud.p99=64ms
+    02:07:22.118 auth-svc     WARN  fraud-svc call timed out after 9ms (remaining budget) authId=A-7732611
+    02:08:00.090 alertmanager FIRING FraudScoringTimeouts auth-svc fraud_timeouts=1,184/min
+    02:08:00.104 card-switch  ERROR auth tps=220 approve=63.0% stip=27.5% timeouts=14.8%
+    02:09:31.442 auth-svc     WARN  fraud-svc call timed out after 4ms (remaining budget) authId=A-7733980
+    02:10:00.095 card-switch  ERROR auth tps=217 approve=61.4% stip=29.0% timeouts=15.6%
+    02:11:05.700 receipt-mailer ERROR NullPointerException at ReceiptTemplate.render(ReceiptTemplate.java:88) merchantLogo=null
+    02:12:00.098 alertmanager FIRING FraudScoringTimeouts auth-svc fraud_timeouts=1,402/min
+    02:13:40.019 auth-svc     WARN  fraud-svc call timed out after 0ms (remaining budget) authId=A-7736201
+    02:15:02.300 deployer     INFO  fraud-svc v7.4.0 rolled out (4/4 pods)
+    02:15:40.410 fraud-svc    INFO  model ensemble v31 loaded, p99=57ms
+    02:16:00.093 card-switch  ERROR auth tps=214 approve=60.9% stip=29.8% timeouts=15.9%
+    02:17:00.302 auth-svc     INFO  auth p99=1500ms hsm.wait.p99=1470ms fraud.p99=59ms
+    02:18:18.554 auth-svc     WARN  fraud-svc call timed out after 0ms (remaining budget) authId=A-7739922
+    02:20:00.090 alertmanager FIRING FraudScoringTimeouts auth-svc fraud_timeouts=1,377/min
+    02:22:11.300 deployer     INFO  fraud-svc rolled back to v7.3.2 (4/4 pods)
+    02:24:00.094 card-switch  ERROR auth tps=216 approve=61.2% stip=29.1% timeouts=15.7%
+    02:26:30.006 receipt-mailer ERROR NullPointerException at ReceiptTemplate.render(ReceiptTemplate.java:88) merchantLogo=null
+    02:29:00.090 alertmanager FIRING FraudScoringTimeouts auth-svc fraud_timeouts=1,390/min
+    02:31:00.311 auth-svc     INFO  auth p99=1500ms hsm.wait.p99=1468ms fraud.p99=60ms
+    02:34:00.092 card-switch  ERROR auth tps=210 approve=62.0% stip=28.4% timeouts=15.2%
+    02:36:45.800 receipt-mailer ERROR NullPointerException at ReceiptTemplate.render(ReceiptTemplate.java:88) merchantLogo=null
+    02:40:00.091 card-switch  ERROR auth tps=213 approve=61.7% stip=28.8% timeouts=15.4%
+    ```
+
+    End your answer with a final plain-text line (no markdown):
+    `CAUSE: <the config revision number or deploy version that started the incident, number
+    or version only, e.g. 1234 or v1.2.3>`
+  grader:
+    type: all_of
+    parts:
+    - type: contains
+      must_include:
+      - - 'cause: 5521'
+        - 'cause: `5521`'
+        - 'cause: rev 5521'
+        - 'cause: rev5521'
+        - 'cause: rev. 5521'
+        - 'cause: revision 5521'
+        - 'cause: `rev 5521`'
+        - 'cause: cfg-sync rev 5521'
+        - 'cause: cfg-sync revision 5521'
+        - 'cause: `cfg-sync rev 5521`'
+        - 'cause: config rev 5521'
+        - 'cause: config revision 5521'
+        - 'cause: hsm-proxy rev 5521'
+        - 'cause: hsm-proxy config rev 5521'
+        - 'cause: hsm-proxy config revision 5521'
+        - 'cause: r5521'
+    - type: llm_judge
+      rubric: |
+        Root cause: at 02:03:14 cfg-sync rev 5521 cut hsm-proxy connections per device from
+        16 to 2 (4 connections in total across 2 HSMs). HSM wait p99 climbed from 4ms to
+        ~1,460ms, which used up almost all of auth-svc's 1500ms budget, so fraud-svc got
+        only the few ms left and "timed out" even though fraud-svc itself stayed at ~60ms
+        p99. Timeouts sent traffic to scheme stand-in (STIP, ~29%). The fraud-svc v7.4
+        deploy (02:15) came after the incident began (02:04-02:07) and rolling it back
+        changed nothing; the receipt-mailer NPE is unrelated noise from before the start.
+        First fix: revert rev 5521 (restore 16 connections per device); then guard
+        cfg-sync changes and alert on hsm wait. Score 4+ only if rev 5521 / the HSM pool
+        shrink is named as the cause with the budget mechanism explained and the deploy
+        ruled out. Score 3 or lower if it blames fraud-svc, the deploy or the NPE, or
+        invents facts.
+  reference: |
+    What happened: from about 02:04 UTC card authorisations slowed until auth responses hit
+    the 1500 ms budget; ~15% of authorisations timed out and the scheme put ~29% of traffic
+    into stand-in processing (STIP). It had not recovered by 02:40.
+
+    Root cause: at 02:03:14 cfg-sync rev 5521 (cfg-sync-bot) changed hsm-proxy
+    `hsm.connections.perDevice` from 16 to 2, leaving 4 HSM connections in total for ~215
+    tps. Authorisations queued for an HSM connection: hsm.wait.p99 went 4ms -> 455ms
+    (02:04) -> ~1,460ms (02:07 onward). Because fraud-svc gets only the budget left after
+    the HSM step, its calls "timed out" after 40, 22, 9, then 0 ms, while fraud-svc's own
+    p99 stayed ~60ms. The fraud timeouts are a symptom.
+
+    Not the cause: the fraud-svc v7.4.0 deploy at 02:15 came 11 minutes after degradation
+    started, and the rollback at 02:22 changed nothing. The receipt-mailer NPE was already
+    happening before the incident and is not on the authorisation path.
+
+    First fix: revert rev 5521 (restore 16 connections per device) and confirm hsm.wait
+    drops; then add review/guard rails for cfg-sync changes to hsm-proxy and an alert on
+    HSM wait time; fix the receipt-mailer NPE separately.
+
+    CAUSE: 5521
+- id: incident-subscriber-api-jwt-clock-skew
+  task_type: incident_and_logs
+  difficulty: medium
+  tags:
+  - trap
+  - false_premise
+  - edge_case
+  - domain:telecom
+  - lang:go
+  source: synthetic
+  prompt: |
+    Tidewater Mobile's subscriber-profile API (Go, on Kubernetes) is returning intermittent
+    401s to the self-care app since yesterday afternoon: about a third of requests fail,
+    retrying usually works. The identity team rotated the token signing key at 14:00 UTC
+    yesterday and the app team is sure that's the cause. Using the evidence below, say what
+    the cause is, whether the key rotation is to blame, and the fix.
+
+    subscriber-profile validates tokens with `leeway = 30 * time.Second` for exp/nbf/iat.
+    The identity service sets `nbf = iat = now` when it issues a token; tokens live 300 s.
+
+    Pods (from `kubectl get pods -o wide`):
+    ```
+    NAME                          NODE
+    subscriber-profile-7c9f-2kq4x  ip-10-4-1-21
+    subscriber-profile-7c9f-8vd2m  ip-10-4-2-17
+    subscriber-profile-7c9f-tn5wq  ip-10-4-3-09
+    ```
+
+    subscriber-profile logs (timestamps from each pod's own clock):
+    ```
+    2026-10-07T14:00:03Z 2kq4x INFO  jwks refreshed kids=[sig-2026-09, sig-2026-10]
+    2026-10-07T13:58:31Z 8vd2m INFO  jwks refreshed kids=[sig-2026-09, sig-2026-10]
+    2026-10-07T14:00:04Z tn5wq INFO  jwks refreshed kids=[sig-2026-09, sig-2026-10]
+    2026-10-08T09:12:10Z 2kq4x INFO  GET /v1/subscribers/me 200 kid=sig-2026-10
+    2026-10-08T09:10:39Z 8vd2m WARN  GET /v1/subscribers/me 401 token is not valid yet (nbf) kid=sig-2026-10
+    2026-10-08T09:12:11Z tn5wq INFO  GET /v1/subscribers/me 200 kid=sig-2026-10
+    2026-10-08T09:10:41Z 8vd2m WARN  GET /v1/subscribers/me 401 token is not valid yet (nbf) kid=sig-2026-10
+    2026-10-08T09:12:13Z 2kq4x INFO  GET /v1/subscribers/me/bundles 200 kid=sig-2026-10
+    2026-10-08T09:10:44Z 8vd2m INFO  GET /v1/subscribers/me 200 kid=sig-2026-10 (token age 171s)
+    2026-10-08T09:12:15Z tn5wq INFO  GET /v1/subscribers/me 200 kid=sig-2026-09
+    ```
+
+    Node agent logs:
+    ```
+    ip-10-4-1-21 chronyd: Selected source 169.254.169.123, offset -0.000214 s
+    ip-10-4-2-17 chronyd: Can't synchronise: no selectable sources (since 2026-10-05T22:40Z)
+    ip-10-4-2-17 node-problem-detector: NTPProblem condition True for 2d10h
+    ip-10-4-3-09 chronyd: Selected source 169.254.169.123, offset +0.000391 s
+    ```
+
+    identity-service:
+    ```
+    2026-10-07T14:00:00Z INFO key rotation: new signing kid=sig-2026-10, previous kid=sig-2026-09 kept in JWKS for 7d
+    ```
+
+    End with exactly two plain-text lines (no markdown):
+    `ANSWER: <node name of the faulty node>`
+    `KEY_ROTATION_CAUSE: <yes|no>`
+  grader:
+    type: all_of
+    parts:
+    - type: contains
+      must_include:
+      - - 'answer: ip-10-4-2-17'
+        - 'answer: `ip-10-4-2-17`'
+      - - 'key_rotation_cause: no'
+    - type: llm_judge
+      rubric: |
+        Cause: node ip-10-4-2-17 has lost NTP sync (chronyd has had no selectable sources
+        since 2026-10-05) and its clock is about 90 s behind (its pod 8vd2m logs ~91-92 s
+        earlier than the other pods). Tokens with nbf = issue time therefore look ~90 s in
+        the future there, beyond the 30 s leeway, so fresh tokens get 401 "not valid yet"
+        on that pod only (about one in three requests, matching three replicas); older
+        tokens (e.g. age 171 s) pass, which is why retries work. Key rotation is not the
+        cause: both kids are in every pod's JWKS, the 401 reason is nbf not signature, and
+        the other pods accept sig-2026-10. Fix: cordon/drain the node or fix its time sync
+        (restore chrony sources), alert on NTP conditions; widening the leeway is at most a
+        stopgap. Score 4+ only if the skewed node is identified with the nbf mechanism and
+        rotation is ruled out with evidence. Score 3 or lower if it blames the rotation or
+        JWKS caching, or suggests disabling nbf checks as the fix.
+  reference: |
+    Cause: node ip-10-4-2-17 has lost time sync. chronyd there has had no selectable sources
+    since 2026-10-05T22:40Z (NTPProblem for 2d10h), and pod 8vd2m on that node logs about
+    90 s behind its siblings (09:10:39 vs 09:12:10 for the same moment; 13:58:31 vs 14:00:03
+    for the JWKS refresh). The identity service sets nbf to the issue time, so on that pod a
+    fresh token appears to become valid ~90 s in the future, beyond the 30 s leeway: 401
+    "token is not valid yet (nbf)". Only one of three replicas is affected, hence ~1/3 of
+    requests failing; tokens older than ~60 s pass (the 171 s-old token got 200), and a
+    retry usually lands on another pod.
+
+    Not the key rotation: every pod has both kids in its JWKS, the other two pods accept
+    sig-2026-10 tokens, and the failure reason is nbf, not signature verification.
+
+    Fix: cordon and drain ip-10-4-2-17 (or replace the node) now, then restore its NTP
+    sources and add alerting on NTPProblem/clock offset. Don't disable nbf checks; widening
+    leeway would only hide the skew.
+
+    ANSWER: ip-10-4-2-17
+    KEY_ROTATION_CAUSE: no
+- id: incident-payment-timeouts-double-debits
+  task_type: incident_and_logs
+  difficulty: medium
+  tags:
+  - trap
+  - numeric
+  - edge_case
+  - domain:banking
+  - domain:payments
+  source: synthetic
+  prompt: |
+    Larkspur Bank had a 25-minute spell of payment timeouts on the mobile app yesterday and
+    customers are reporting being debited twice. Operations need: the root cause of the
+    timeouts, why some timeouts became double debits (every mechanism the evidence shows),
+    the exact list of customers who are **still** double-debited and need a refund, the
+    total refund amount, and follow-up actions.
+
+    How it works:
+    - payments-gateway (pgw) has an 8000 ms upstream timeout. On timeout it returns 504 to
+      the app, but payment-core keeps processing and submits the payment to the scheme.
+    - pgw deduplicates on the `Idempotency-Key` header using Redis (key -> core
+      transaction, TTL 24 h). A retry with a known key returns the original transaction
+      (`idem=hit`). payment-core has no deduplication of its own.
+    - `ref` is the app's client payment reference: it is created once when the customer
+      confirms a payment and kept across retries of that payment. A customer making a new
+      payment gets a new `ref`.
+    - App 5.2.x reuses the idempotency key on retry. App 5.1.x was released with a bug that
+      generates a new idempotency key on every retry.
+    - Every core transaction ACCEPTED by the scheme debits the customer.
+
+    pgw access log (UTC, complete for 14:00-14:30):
+    ```
+    14:05:10 cus_1050 app=5.2.0 ref=cr-1050-a key=k-1050-1 120.00 GBP -> 504 core=TX-5101 idem=new
+    14:05:31 cus_1050 app=5.2.0 ref=cr-1050-a key=k-1050-1 120.00 GBP -> 200 core=TX-5101 idem=hit
+    14:06:02 cus_1182 app=5.1.3 ref=cr-1182-a key=k-1182-1 250.00 GBP -> 504 core=TX-5102 idem=new
+    14:06:20 cus_1182 app=5.1.3 ref=cr-1182-a key=k-1182-2 250.00 GBP -> 201 core=TX-5103 idem=new
+    14:07:44 cus_1734 app=5.1.3 ref=cr-1734-a key=k-1734-1 35.00 GBP -> 504 core=TX-5104 idem=new
+    14:08:03 cus_1734 app=5.1.3 ref=cr-1734-a key=k-1734-2 35.00 GBP -> 201 core=TX-5105 idem=new
+    14:09:15 cus_4417 app=5.1.3 ref=cr-4417-a key=k-4417-1 40.00 GBP -> 504 core=TX-5106 idem=new
+    14:09:31 cus_4417 app=5.1.3 ref=cr-4417-a key=k-4417-2 40.00 GBP -> 504 core=TX-5107 idem=new
+    14:09:52 cus_4417 app=5.1.3 ref=cr-4417-a key=k-4417-3 40.00 GBP -> 201 core=TX-5108 idem=new
+    14:11:40 cus_2291 app=5.1.3 ref=cr-2291-a key=k-2291-1 310.00 GBP -> 504 core=TX-5109 idem=new
+    14:11:58 cus_2291 app=5.1.3 ref=cr-2291-a key=k-2291-2 310.00 GBP -> 201 core=TX-5110 idem=new
+    14:12:30 cus_3371 app=5.2.0 ref=cr-3371-a key=k-3371-1 18.99 GBP -> 201 core=TX-5111 idem=new
+    14:14:05 cus_5126 app=5.1.3 ref=cr-5126-a key=k-5126-1 900.00 GBP -> 504 core=TX-5112 idem=new
+    14:14:22 cus_5126 app=5.1.3 ref=cr-5126-a key=k-5126-2 900.00 GBP -> 422 insufficient_funds core=- idem=new
+    14:16:48 cus_6093 app=5.1.3 ref=cr-6093-a key=k-6093-1 75.50 GBP -> 504 core=TX-5113 idem=new
+    14:17:09 cus_6093 app=5.1.3 ref=cr-6093-a key=k-6093-2 75.50 GBP -> 201 core=TX-5114 idem=new
+    14:19:20 cus_3902 app=5.2.0 ref=cr-3902-a key=k-3902-1 60.00 GBP -> 201 core=TX-5115 idem=new
+    14:19:40 cus_4720 app=5.2.0 ref=cr-4720-a key=k-4720-1 95.00 GBP -> 504 core=TX-5116 idem=new
+    14:20:05 cus_2840 app=5.2.0 ref=cr-2840-a key=k-2840-1 1200.00 GBP -> 504 core=TX-5117 idem=new
+    14:20:12 cus_5580 app=5.2.0 ref=cr-5580-a key=k-5580-1 450.00 GBP -> 504 core=TX-5118 idem=new
+    14:20:41 cus_2840 app=5.2.0 ref=cr-2840-a key=k-2840-1 1200.00 GBP -> 201 core=TX-5119 idem=miss
+    14:20:50 cus_4720 app=5.2.0 ref=cr-4720-a key=k-4720-1 95.00 GBP -> 200 core=TX-5116 idem=hit
+    14:21:30 cus_5580 app=5.2.0 ref=cr-5580-a key=k-5580-1 450.00 GBP -> 201 core=TX-5120 idem=miss
+    14:22:10 cus_7015 app=5.1.3 ref=cr-7015-a key=k-7015-1 500.00 GBP -> 504 core=TX-5121 idem=new
+    14:22:30 cus_7015 app=5.1.3 ref=cr-7015-a key=k-7015-2 500.00 GBP -> 201 core=TX-5122 idem=new
+    14:26:02 cus_3902 app=5.2.0 ref=cr-3902-b key=k-3902-2 60.00 GBP -> 201 core=TX-5123 idem=new
+    ```
+
+    scheme-adapter (UTC):
+    ```
+    14:03:00 WARN  scheme gateway p99=9,400ms (baseline 900ms), TCP retransmits high on link fps-b
+    14:05:18 TX-5101 ACCEPTED     14:06:10 TX-5102 ACCEPTED     14:06:22 TX-5103 ACCEPTED
+    14:07:52 TX-5104 REJECTED (connection reset before submission, not sent)
+    14:08:05 TX-5105 ACCEPTED     14:09:24 TX-5106 ACCEPTED     14:09:40 TX-5107 ACCEPTED
+    14:09:54 TX-5108 ACCEPTED     14:11:49 TX-5109 ACCEPTED     14:12:00 TX-5110 ACCEPTED
+    14:12:31 TX-5111 ACCEPTED     14:14:13 TX-5112 ACCEPTED     14:16:57 TX-5113 ACCEPTED
+    14:17:11 TX-5114 ACCEPTED     14:19:21 TX-5115 ACCEPTED     14:19:49 TX-5116 ACCEPTED
+    14:20:14 TX-5117 ACCEPTED
+    14:20:21 TX-5118 REJECTED (beneficiary bank unavailable)
+    14:20:43 TX-5119 ACCEPTED     14:21:32 TX-5120 ACCEPTED
+    14:22:18 TX-5121 TIMEOUT (no response from scheme; status UNKNOWN, enquiry raised)
+    14:22:31 TX-5122 ACCEPTED     14:26:03 TX-5123 ACCEPTED
+    14:29:30 INFO  traffic moved to link fps-a, p99=870ms
+    ```
+
+    redis-sentinel (UTC):
+    ```
+    14:20:31 +sdown master idem-cache 10.8.3.11 6379
+    14:20:31 +switch-master idem-cache 10.8.3.11 6379 10.8.3.12 6379
+    14:20:32 idem-cache new master 10.8.3.12: replication had been stalled; dataset as of 14:19:58 (writes after that on the old master are lost)
+    ```
+
+    Scheme inbound returns (UTC; a return credits the payer back in full):
+    ```
+    15:41:09 RETURN of TX-5103 250.00 GBP reason=AC04 beneficiary account closed, credited to cus_1182
+    ```
+
+    Ops refunds already attempted (UTC):
+    ```
+    15:08:51 refund for TX-5107 40.00 GBP to cus_4417: COMPLETED
+    15:10:04 refund for TX-5110 31.00 GBP to cus_2291: COMPLETED
+    15:12:40 refund for TX-5113 75.50 GBP to cus_6093: FAILED (ledger lock timeout), not retried
+    ```
+
+    Policy: a transaction whose scheme status is UNKNOWN must not be refunded or counted
+    until the scheme enquiry resolves; list such customers separately.
+
+    End your answer with exactly these three plain-text lines (no markdown):
+    `DOUBLE_DEBITED: <customer ids still needing a refund, ascending, comma-separated, no spaces>`
+    `REFUND_TOTAL_GBP: <total still to refund, 2 decimal places, no currency symbol>`
+    `AWAITING_ENQUIRY: <customer ids held for a scheme enquiry, ascending, comma-separated, or none>`
+  grader:
+    type: all_of
+    parts:
+    - type: contains
+      must_include:
+      - - 'double_debited: cus_2291,cus_2840,cus_4417,cus_6093'
+        - 'double_debited: cus_2291, cus_2840, cus_4417, cus_6093'
+      - - 'refund_total_gbp: 1594.50'
+        - 'refund_total_gbp: 1,594.50'
+      - - 'awaiting_enquiry: cus_7015'
+    - type: llm_judge
+      rubric: |
+        Timeouts: scheme link fps-b p99 9.4s from 14:03 exceeded pgw's 8s timeout, until the
+        move to fps-a at 14:29:30. Duplicate mechanisms (both needed): (1) app 5.1.x sends a
+        new idempotency key on retry and payment-core has no dedupe; (2) the Redis failover
+        at 14:20:31 lost keys written after 14:19:58, so 5.2.x retries of k-2840-1 and
+        k-5580-1 missed. Still owed: cus_2291 279.00 (refund was 31.00 not 310.00),
+        cus_2840 1200.00, cus_4417 40.00 (three accepted, one extra already refunded),
+        cus_6093 75.50 (refund failed) = 1594.50. cus_7015 held: TX-5121 status UNKNOWN.
+        Not owed: cus_1182 (TX-5103 returned by scheme), cus_1734 and cus_5580 (first
+        attempt rejected), cus_5126 (422), cus_3902 (two refs = two genuine payments),
+        cus_1050 and cus_4720 (idem hit). Actions: dedupe in payment-core on ref,
+        force-upgrade 5.1.x, durable idempotency store, fix/retry refunds, pending status
+        instead of 504. Score 4+ only if both mechanisms are explained and the list, total
+        and held customer match. Score 3 or lower if it treats cus_2291 as settled, refunds
+        cus_1182, cus_7015 or cus_3902, or gets cus_4417 wrong.
+  reference: |
+    Root cause of the timeouts: from 14:03 the scheme gateway link fps-b degraded (p99
+    9.4 s vs 900 ms baseline, TCP retransmits), above pgw's 8 s timeout. pgw returned 504
+    while payment-core kept going and the scheme still accepted most payments. It ended
+    when traffic moved to fps-a at 14:29:30.
+
+    Why timeouts became double debits (two mechanisms; payment-core has no dedupe):
+    1. App 5.1.x bug: every retry carries a new idempotency key, so pgw treats it as a new
+       payment (cus_1182, cus_4417, cus_2291, cus_6093, cus_7015; cus_1734 and cus_5126
+       escaped).
+    2. Redis failover at 14:20:31: the new master only had data as of 14:19:58, so keys
+       written in 14:19:58-14:20:31 were lost. App 5.2.0 retries with the same key then got
+       idem=miss and created new transactions: cus_2840 (k-2840-1 written 14:20:05) and
+       cus_5580 (14:20:12). cus_4720's key was written at 14:19:40, before the cut-off, so
+       its retry was a hit.
+
+    Per customer (same ref = one intended payment; count ACCEPTED transactions, then
+    subtract returns and completed refunds):
+    - cus_2291: TX-5109 + TX-5110 accepted; the "completed" refund was 31.00, not 310.00
+      -> 279.00 still owed (and the refund amount needs correcting).
+    - cus_2840: TX-5117 + TX-5119 accepted (key lost in failover) -> 1200.00 owed.
+    - cus_4417: TX-5106, TX-5107, TX-5108 all accepted (two extra); TX-5107 refunded
+      -> 40.00 owed.
+    - cus_6093: TX-5113 + TX-5114 accepted; the refund of TX-5113 FAILED -> 75.50 owed.
+    - cus_7015: TX-5122 accepted but TX-5121 is UNKNOWN -> held for the scheme enquiry.
+    - cus_1182: TX-5102 + TX-5103 accepted, but the scheme returned TX-5103 (AC04) and
+      credited the customer -> nothing owed.
+    - cus_1734: TX-5104 was never sent -> single debit.
+    - cus_5580: TX-5118 rejected -> single debit (TX-5120), despite the failover miss.
+    - cus_5126: retry got 422, no second transaction.
+    - cus_3902: two different refs 7 minutes apart -> two genuine payments.
+    - cus_1050, cus_4720: retries were idempotency hits; cus_3371: no retry.
+    Total still to refund: 279.00 + 1200.00 + 40.00 + 75.50 = 1594.50 GBP.
+
+    Actions: retry the failed cus_6093 refund, correct the cus_2291 refund (279.00 more),
+    refund cus_2840 and cus_4417 now; resolve the TX-5121 enquiry for cus_7015; add
+    deduplication in payment-core on (customer, ref); force-upgrade app 5.1.x; make the
+    idempotency store durable across failover (or fall back to a core lookup on miss);
+    return a "pending" status instead of a bare 504 so the app polls rather than retries;
+    validate refund amounts against the original transaction; alert on scheme link
+    latency and fail over sooner.
+
+    DOUBLE_DEBITED: cus_2291,cus_2840,cus_4417,cus_6093
+    REFUND_TOTAL_GBP: 1594.50
+    AWAITING_ENQUIRY: cus_7015
+- id: incident-cdr-rating-rebalance-loop
+  task_type: incident_and_logs
+  difficulty: hard
+  tags:
+  - trap
+  - frontier
+  - false_premise
+  - numeric
+  - domain:telecom
+  - lang:java
+  source: synthetic
+  prompt: |
+    Tidewater Mobile's postpaid rating pipeline fell behind for over an hour this morning and
+    billing reports duplicate charges. You're the senior engineer on the incident. Give: the
+    root cause, the mechanism that kept it failing, an assessment of the five proposals in
+    the incident channel, the exact number of duplicate rated records on
+    `rated-cdrs` once the backlog had fully drained (every CDR counted once is correct;
+    every extra copy is a duplicate), and the actions.
+
+    Setup: Kafka 3.7. rating-svc (Java, 6 pods rating-0..rating-5) consumes topic `cdr-raw`
+    (6 partitions) in group `rating-v3` with the cooperative-sticky assignor. For each CDR it
+    looks up the tariff in Postgres and produces one rated record to `rated-cdrs`
+    (idempotent producer, not transactional) as soon as that CDR is rated. Offsets are
+    committed with `commitSync()` only after the whole polled batch is done. billing-svc sums
+    every record on `rated-cdrs` into invoices and does not deduplicate. After the 10:53:10
+    scale-up every batch committed normally, and by 11:10 every partition had caught up.
+
+    ```
+    enable.auto.commit=false  max.poll.records=500  max.poll.interval.ms=300000
+    session.timeout.ms=10000  heartbeat.interval.ms=3000
+    ```
+
+    db-migrate job (UTC):
+    ```
+    09:41:02 Flyway: migrating schema "tariff" to version 412 - rebuild tariff zone index
+    09:41:02 V412 step 1/2: DROP INDEX idx_tariff_plan_zone ... OK (12 ms)
+    09:41:32 V412 step 2/2: CREATE INDEX CONCURRENTLY idx_tariff_plan_zone ON tariff_rate (plan_id, zone_id) ... ERROR: canceling statement due to lock timeout
+    09:41:32 Flyway: V412 marked FAILED (non-transactional migration, not rolled back)
+    10:52:30 Flyway: V414 - CREATE INDEX CONCURRENTLY idx_tariff_plan_zone ... OK (61 s)
+    ```
+
+    rating-svc metrics (UTC):
+    ```
+    09:40 consumers=6 rate.per_record.p50=4ms   lag.total=1,210
+    09:45 consumers=6 rate.per_record.p50=640ms lag.total=55,800
+    09:55 consumers=6 rate.per_record.p50=641ms lag.total=196,000
+    10:10 consumers=0 rate.per_record.p50=n/a   lag.total=402,000
+    10:40 consumers=0 rate.per_record.p50=n/a   lag.total=834,000
+    11:00 consumers=6 rate.per_record.p50=4ms   lag.total=507,000 (draining)
+    ```
+
+    rating-svc batch log (UTC): every batch whose commit failed or that was abandoned, plus a
+    few successful long batches; every other batch committed successfully. Also on-call and
+    kafka-ops actions. Offset ranges are inclusive; a batch only ends (and logs) after every
+    record in it has been rated and produced.
+    ```
+    09:44:05 rating-0 batch p0[51200..51389] took=121s commitSync OK
+    09:44:40 rating-3 batch p3[70010..70219] took=134s commitSync OK
+    09:47:02 rating-2 WARN consumer poll timeout has expired (max.poll.interval.ms=300000); leaving group
+    09:47:21 rating-2 batch p2[88100..88599] took=319s commitSync FAILED CommitFailedException: group has already rebalanced
+    09:47:24 rating-3 assigned p2 (resuming at committed offset 88100)
+    09:48:56 rating-0 batch p0[51390..51844] took=291s commitSync OK
+    09:49:50 rating-5 WARN consumer poll timeout has expired (max.poll.interval.ms=300000); leaving group
+    09:50:12 rating-5 batch p5[30500..30999] took=322s commitSync FAILED CommitFailedException: group has already rebalanced
+    09:50:15 rating-1 assigned p5 (resuming at committed offset 30500)
+    09:52:24 rating-3 WARN consumer poll timeout has expired (max.poll.interval.ms=300000); leaving group
+    09:52:46 rating-3 batch p2[88100..88599] took=322s commitSync FAILED CommitFailedException: group has already rebalanced
+    09:52:49 rating-2 assigned p2 (resuming at committed offset 88100)
+    09:55:32 rating-1 WARN consumer poll timeout has expired (max.poll.interval.ms=300000); leaving group
+    09:55:40 rating-1 batch p1[64000..64239] p5[30500..30739] took=308s commitSync FAILED CommitFailedException: group has already rebalanced
+    09:55:41 on-call: kubectl scale deployment/rating-svc --replicas=0
+    09:55:42 rating-0 SIGTERM: closing consumer; abandoning in-flight batch p0[52478..52977], last produced source offset: none
+    09:55:42 rating-2 SIGTERM: closing consumer; abandoning in-flight batch p2[88100..88599], last produced source offset: 88369
+    09:55:42 rating-4 SIGTERM: closing consumer; abandoning in-flight batch p4[41000..41499], last produced source offset: 41211
+    09:55:43 rating-1 SIGTERM: closing consumer; no in-flight batch
+    09:55:43 rating-3 SIGTERM: closing consumer; no in-flight batch
+    09:55:43 rating-5 SIGTERM: closing consumer; no in-flight batch
+    10:18:00 kafka-ops INFO planned rolling restart of brokers kafka-0..kafka-2 started
+    10:24:40 kafka-ops INFO rolling restart complete
+    10:53:10 on-call: kubectl scale deployment/rating-svc --replicas=6
+    ```
+
+    billing-svc (Java, Kafka 3.7 client) consumes `rated-cdrs` with default consumer
+    settings apart from `group.id`.
+
+    Proposals in the incident channel:
+    - A: "Consumers keep getting kicked out. Raise session.timeout.ms from 10s to 60s."
+    - B: "Scale rating-svc from 6 to 12 pods to drain the lag faster."
+    - C: "It started with the Kafka broker rolling restart; let's stop doing those in
+      business hours and we're done."
+    - D: "Raise max.poll.interval.ms to 600000 until the index is back."
+    - E: "Switch rating-svc to a transactional producer with sendOffsetsToTransaction;
+      that alone stops duplicate charges in billing."
+
+    For each proposal, judge the specific claim it makes, against the evidence.
+
+    End your answer with exactly these seven plain-text lines (no markdown):
+    `TRIGGER: <Flyway migration version that started it, e.g. V123>`
+    `DUPLICATE_RATED_RECORDS: <integer>`
+    `A_SESSION_TIMEOUT_STOPS_EVICTIONS: <yes|no>`
+    `B_SCALE_TO_12_DRAINS_FASTER: <yes|no>`
+    `C_BROKER_RESTART_CAUSE: <yes|no>`
+    `D_POLL_INTERVAL_STOPS_LOOP: <yes|no>`
+    `E_TRANSACTIONS_ALONE_STOP_BILLING_DUPLICATES: <yes|no>`
+  grader:
+    type: all_of
+    parts:
+    - type: contains
+      must_include:
+      - - 'trigger: v412'
+        - 'trigger: `v412`'
+      - - 'duplicate_rated_records: 2462'
+        - 'duplicate_rated_records: 2,462'
+      - - 'a_session_timeout_stops_evictions: no'
+      - - 'b_scale_to_12_drains_faster: no'
+      - - 'c_broker_restart_cause: no'
+      - - 'd_poll_interval_stops_loop: yes'
+      - - 'e_transactions_alone_stop_billing_duplicates: no'
+    - type: llm_judge
+      rubric: |
+        Cause: V412 dropped idx_tariff_plan_zone and the re-create failed; lookups went
+        ~4ms -> ~640ms. Loop: 500-record batches took ~320s > max.poll.interval.ms, so the
+        consumer left the group, its commit failed, and the next owner reprocessed the same
+        offsets (p2 three times, p5 twice). Proposals: A no (heartbeats run on a background
+        thread; eviction is the poll interval); B no (6 partitions, extra pods idle); C no
+        (restart 10:18, first eviction 09:47, rating-svc already at 0 replicas); D yes as a
+        stopgap (~320s < 600s); E no (Java billing defaults to read_uncommitted and would
+        still read aborted records; it needs read_committed or dedupe too). Duplicates: 500
+        + 500 + 500 + 480 (240 p1 + 240 p5) + 270 (rating-2's abandoned p2 88100..88369) +
+        212 (p4 41000..41211) = 2462; committed batches and rating-0's abandoned batch add
+        none. Actions: keep the rebuilt index, safer migrations, size max.poll.records to
+        the interval, dedupe in billing by CDR id or EOS end to end, reverse the duplicates.
+        Score 4+ only if all of these are right. Score 3 or lower otherwise.
+  reference: |
+    Root cause: Flyway V412 at 09:41 dropped `idx_tariff_plan_zone` and its
+    `CREATE INDEX CONCURRENTLY` failed on a lock timeout. Being non-transactional, the
+    drop was not rolled back, so the tariff table had no index. Per-CDR rating went from
+    ~4 ms to ~640 ms.
+
+    Why it kept failing: small polls still finished (190, 210, 455 records, all under
+    300 s). A full poll of 500 records took 500 x 640 ms = ~320 s, more than
+    max.poll.interval.ms (300 s). The consumer then left the group, its commitSync failed
+    with CommitFailedException, and the partition moved to another pod, which resumed at the
+    old committed offset and hit the same limit (p2: rating-2, then rating-3, then rating-2
+    again; p5: rating-5, then rating-1). Every record in such a batch had already been
+    produced to `rated-cdrs`, so each failed batch was a full set of duplicates. On-call
+    stopped the loop by scaling to 0 at 09:55:41 (lag then grew to ~1M) and scaled back up
+    after V414 rebuilt the index at 10:52:30.
+
+    Proposals:
+    - A, no: since KIP-62 heartbeats come from a background thread, so session.timeout.ms
+      only covers a dead process. The consumers were evicted by max.poll.interval.ms.
+    - B, no: `cdr-raw` has 6 partitions, so pods 7-12 would get no partitions; and each
+      slow batch would still exceed the poll interval.
+    - C, no: the first eviction was 09:47:02 and the loop was already stopped (0 replicas)
+      when the broker restart started at 10:18.
+    - D, yes (as a stopgap): a full batch at ~640 ms/record is ~320 s, under 600 s, so
+      consumers stop being evicted and batches commit. Throughput stays poor until the
+      index is back, and a stuck consumer takes longer to be noticed.
+    - E, no (not alone): with transactions, a fenced or failed batch is aborted, but
+      aborted records stay in the log. billing-svc is a Java client with defaults, i.e.
+      `isolation.level=read_uncommitted`, so it would still read them. Billing must also
+      switch to `read_committed` (or dedupe by CDR id).
+
+    Duplicates on `rated-cdrs` (records produced in batches whose offsets were never
+    committed; everything was later reprocessed once more and committed; ranges inclusive):
+    - rating-2 p2[88100..88599] = 500
+    - rating-5 p5[30500..30999] = 500
+    - rating-3 p2[88100..88599] again = 500
+    - rating-1 p1[64000..64239] + p5[30500..30739] = 240 + 240 = 480
+    - rating-2 p2 abandoned at scale-down after producing 88100..88369 = 270
+    - rating-4 p4 abandoned after producing 41000..41211 = 212
+    Total 2462 (p2 1270, p5 740, p1 240, p4 212). None from the batches that committed or
+    from rating-0's abandoned batch (nothing produced).
+
+    Actions: keep the rebuilt index and make index changes create-new-then-drop-old; alert on
+    failed migrations; as a guard, size max.poll.records so a batch fits the interval at
+    degraded latency (or raise max.poll.interval.ms), or commit per record/sub-batch; stop
+    duplicates reaching invoices: dedupe in billing by CDR id, or use Kafka transactions
+    (read-process-write with sendOffsetsToTransaction) with billing on read_committed;
+    reverse the 2462 duplicate charges before invoices close.
+
+    TRIGGER: V412
+    DUPLICATE_RATED_RECORDS: 2462
+    A_SESSION_TIMEOUT_STOPS_EVICTIONS: no
+    B_SCALE_TO_12_DRAINS_FASTER: no
+    C_BROKER_RESTART_CAUSE: no
+    D_POLL_INTERVAL_STOPS_LOOP: yes
+    E_TRANSACTIONS_ALONE_STOP_BILLING_DUPLICATES: no

@@ -1,0 +1,86 @@
+round: 1
+summary: >-
+  All 5 tasks pass validate --check-references. I hand-verified every reference result row by row,
+  and every plausible wrong answer I wrote (33 in all) fails check-answer, while independently
+  written correct answers in a different style pass (including a recursive-CTE solution for the
+  overage task and a correlated-subquery FIFO). Batch-level note, not a task defect: the batch has
+  1 easy, 4 medium and 0 hard tasks, because both multi-constraint tasks were relabelled medium after
+  Haiku 5.5 passed them. The relabel follows the spec, but this lane adds no hard sql_generation
+  tasks, so other batches need to supply them. I couldn't check the probe results myself (no API
+  calls were allowed).
+tasks:
+  - id: sql-category-units-q3
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      Reference rows (Kitchen 11, Garden 7, Toys 7) match a hand count. The data covers both
+      quarter edges (06-30, 07-01, 09-30, 10-01), a units tie broken by name, and a category with
+      no Q3 sales. Wrong answers that fail: strict > / < on the quarter edges (Kitchen 3 instead
+      of 11); a LEFT JOIN listing Books with 0 (4 rows). An alternative using strftime('%Y-%m') IN
+      (...), GROUP BY name and ORDER BY 2 DESC, 1 passes. The easy label fits: it is routine work
+      with no hidden trap.
+    fixes: []
+  - id: sql-fix-aov-line-fanout
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      Reference web 3 / 31.153 and app 2 / 28.24 match a hand calculation (9346p/3 and 5648p/2).
+      Wrong answers that fail: (a) fixing the fan-out with COUNT(DISTINCT) but keeping BETWEEN
+      '2025-10-01' AND '2025-10-31', which drops order 2 at 21:15 on 31 Oct; (b) COUNT(DISTINCT)
+      with shipping still added on every line; (c) totals per order but /COUNT(*)/100 integer
+      division. A pre-aggregated subquery with strftime month filter and ROUND(...,2), plus
+      explanatory prose, passes. Nit, not blocking: the format example 'e.g. 31.15' is exactly
+      the expected web value. The prompt does not include the data, so it gives nothing away;
+      the author can change it to another number if they want to.
+    fixes: []
+  - id: sql-lapsed-prepaid-topups
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      Reference rows (…202 2025-09-20, …203 NULL, …207 2025-08-02, …208 2025-09-30) match a hand
+      check. The trap is real and not hinted: there are NULL subscriber_id 'ok' top-ups in October,
+      so a NOT IN anti-join returns 0 rows and fails. Other wrong answers that fail: BETWEEN
+      '2025-10-01' AND '2025-10-31' wrongly includes …206, whose top-up was on 31 Oct at 23:45
+      (5 rows); last date taken without the < 1 Nov bound shows 2025-11-01 for …207; last date
+      counting failed top-ups gives 2025-07-04 for …203. A LEFT JOIN + GROUP BY + HAVING
+      alternative using substr(...,1,10) passes. C10: this shares the month-boundary and status
+      filters with the pilot task sql-branch-settled-debits, but the core trap (NULL in a NOT IN
+      anti-join, plus a correlated 'last before' date) is different, so it is not a near-duplicate.
+    fixes: []
+  - id: sql-data-overage-plan-change
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      I worked through all 7 output rows by hand and they match the reference. For example, …101:
+      1000 allowance at the start; 150 MB overage at 3p on 15 Oct at 11:59:59; +1096 top-up
+      (floor(2000*17/31)); 4 MB overage at 2p; ROW 5000 capped to 4500, giving 154 / 4958.
+      …108: +96 top-up exactly at the 09:00 change, giving 304 / 3012. The running-max formulation
+      is correct because the available allowance never decreases. An independent recursive-CTE
+      allowance walk, with remaining days from strftime('%d'), passes. All 12 realistic wrong
+      variants fail: simple per-record threshold; no ROW cap; cap applied to the total charge;
+      ROUND instead of floor; roaming_zone <> 'ROW' (drops NULL home usage); a downgrade that
+      reduces the allowance; no pro-rating for a first plan that starts mid-cycle; the full
+      upgrade difference without pro-rating; fractional or exclusive remaining days; the top-up
+      applied strictly after the change moment; all subscribers listed (…106 has no plan in
+      October); the rate taken from the current plan. The one variant that passes (reversing the
+      id tie-break) is equivalent, because same-timestamp home/EU records change neither the
+      totals nor the rate. C5: the medium label is consistent with the reported Haiku 5.5 passes
+      and with the spec's relabel rule; the tags (trap, edge_case, null_handling, numeric) fit.
+      C8: realistic billing rules, not puzzles.
+    fixes: []
+  - id: sql-fifo-margin-october
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      I worked through all 3 rows by hand and they match the reference. KET-01 (both warehouses):
+      20 units / 42300 / 22800. That includes the LDS tie at the same timestamp (sale before
+      write-off: 7300, not 7100) and the lot tie broken by id (not 6700). TOA-02: 4 / 12000 /
+      7000, where the September sale returned in October reverses 16000 / 10000. IRN-03:
+      return-only row -2 / -6000 / -3600 / 40. An independent correlated-subquery FIFO with
+      strftime month filters and ROUND passes. All 12 wrong variants fail: returned sales left out
+      of October; returned sales not taking stock; write-offs ignored; write-offs before sales
+      at a tie; lot tie reversed; no per-warehouse partition; cancelled sales taking stock; no
+      return reversal; reversal handled only by excluding returned sales; integer margin; lots
+      limited to October; cancelled-only sku included (BLN-04). The rules are unambiguous for the
+      data given. C5: the medium label follows the reported probe; the tags fit.
+    fixes: []

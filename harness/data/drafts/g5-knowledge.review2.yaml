@@ -1,0 +1,67 @@
+round: 2
+summary: >-
+  All four round-1 fixes were applied, validate --check-references passes for all six tasks, and
+  every revised grader now accepts the correct-answer variants it used to reject (backticked ids,
+  backticked kinds) while still rejecting the plausible wrong answers. The Go task now asks a neutral
+  question and uses a free-text MISPLACED_STATEMENT line in place of the menu, and the Kafka task's
+  bursty volume rules out segment.bytes. All four are accepted. One non-blocking substring nit is
+  noted on the RAG task.
+tasks:
+  - id: rag-meter-ingest-escalation
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      Round-1 fix applied: the group now has the backtick variants. "ANSWER: `ingest-oncall`, 30",
+      "ANSWER: ingest-oncall, 30", "ANSWER: ingest-oncall, 30 minutes" and "**ANSWER: ingest-oncall,
+      30**" all pass. The plausible wrong answers fail: "ingest-oncall and platform-oncall, 15" (read
+      as P1), "ingest-oncall, 15" and "#meter-ingest-support, 30" (business-hours route). Reference
+      re-checked: 8% > 5% is P2, 23:10 Tuesday is out of hours, so page ingest-oncall and acknowledge
+      within 30 minutes. The easy label is credible. Non-blocking nit: "ANSWER: ingest-oncall, 300"
+      also passes because "30" is a prefix of "300". No realistic reading of the runbook gives 300,
+      so this does not fail C2.
+    fixes: []
+  - id: explain-go-loopvar-toolchain
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      Round-1 fixes applied: ask (1) is now neutral ("what RefreshBalances does today and whether it
+      is correct"), and the NONE/MUTEX/WAITGROUP/CONTEXT menu is replaced by a free-text
+      MISPLACED_STATEMENT line. Facts re-checked: per-iteration loop variables follow go.mod's `go 1.21`
+      line, not `toolchain go1.24.2`, and there is no file-level go1.22 build tag. So the copy is still
+      needed, and wg.Add(1) inside the goroutine really races wg.Wait(). Grader: "no / wg.Add(1)",
+      "No / `wg.Add(1)`", "wg.Add(1) (inside the goroutine; move before go)" and "wg.Add(1) - replace
+      with wg.Add(len(accounts)) before the loop" all pass. "yes / wg.Add(1)", "no / NONE", "no /
+      defer wg.Done()", "no / wg.Wait()" and "no / mu.Unlock()" all fail. The rubric is 1,153 chars,
+      names both insights and the trap, and has an explicit 4+/3- bar. Prompt is 1.8k chars. C5: the
+      output line still says a misplaced statement may exist, but NONE is an allowed value and the
+      model must name the exact statement unaided. Passing also needs the less widely known
+      go.mod-vs-toolchain point and rejecting the PR's false premise, so hard/frontier is a defensible
+      intent; measurement will confirm it. Only a double space after the colon fails, which is
+      outside the stated exact form.
+    fixes: []
+  - id: fact-k8s-daemonset
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      Round-1 fix applied: "answer: `daemonset`" is in the group. "ANSWER: DaemonSet", "ANSWER:
+      `DaemonSet`" and "ANSWER: DaemonSet (apps/v1)" pass. "Deployment", "StatefulSet" and an answer
+      that mentions DaemonSet in the body but ends "ANSWER: Deployment" all fail, so only the final
+      line counts. The reference is sourced from the kubernetes.io DaemonSet docs. Easy is the right
+      label for a routine turn.
+    fixes: []
+  - id: fact-kafka-segment-ms-retention
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      Round-1 fix applied: volume is now "a few KB most days, 500 MB in an hour on replays". On quiet
+      days the 1 GB default segment.bytes is never reached, so a size-based roll cannot bound deletion
+      to about a day, and segment.ms is the only defensible single answer. Reference re-checked
+      against the Kafka Topic Configs docs: the active segment is never deleted, and the default
+      segment.ms of 7 days explains the 6-day-old reads. "ANSWER: segment.ms", "ANSWER: `segment.ms`"
+      and "ANSWER: segment.ms (e.g. 3600000)" pass. retention.ms, segment.bytes,
+      log.retention.check.interval.ms, log.roll.ms (the broker-level name; the prompt asks for
+      topic-level) and an answer that mentions segment.ms in the body but ends with
+      file.delete.delay.ms all fail. The medium/trap label is credible because the retention.ms
+      misconception is the obvious answer. Nit, not blocking: the trap type would be better tagged as
+      a misconception than `edge_case`, but the spec has no such tag.
+    fixes: []

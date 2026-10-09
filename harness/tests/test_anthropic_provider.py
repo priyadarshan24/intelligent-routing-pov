@@ -14,9 +14,20 @@ class StubMessages:
         self.response = response
         self.requests = []
 
-    def create(self, **request):
+    def stream(self, **request):
         self.requests.append(request)
-        return self.response
+        response = self.response
+
+        class Stream:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def get_final_message(self):
+                return response
+        return Stream()
 
 
 def stub_client(**usage_overrides):

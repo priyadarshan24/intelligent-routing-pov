@@ -1,0 +1,82 @@
+round: 3
+summary: >-
+  The round-2 fixes were applied exactly to both tasks, and `validate --check-references`
+  passes. The facts, rubrics (1,063 and 1,088 characters), difficulty labels and prompts are
+  still sound. Both tasks still fail C2/C3 for one structural reason: each has a free-text
+  "explain why" contains group, and after three rounds of adding synonyms it both lets
+  wrong answers through and rejects correct ones. The fix is to stop chasing synonyms:
+  drop the DS-06 explanation group, and turn the PP-10 explanation group into a PP-10 id
+  group. The judge rubrics already make both points hard requirements. I tested this on a
+  scratch copy.
+tasks:
+  - id: reqrev-delivery-slot-booking
+    verdict: revise
+    failed_checks: [C2, C3]
+    evidence: >-
+      Round-2 fix applied: bare "hold" and "locked" are gone and the specific forms are in.
+      The round-2 answers still behave as expected: slot_wrong, slot_wrong2 and
+      slot_wrong_nohold fail; slot_right and slot_right2 pass.
+      The DS-06 explanation group is still leaky in both directions (scratch review3/):
+        - Wrong answers pass. Three answers miss the DS-04 vs DS-11 contradiction and the
+          hold-release gap, yet pass the contains part on generic stems:
+            - "the saved card has expired" (slot_wrong3_expiry.md, via "expir");
+            - "when funds are released" (slot_wrong4_released.md, via "released");
+            - DS-02 "time limit for render" (slot_wrong5_timelimit.md, via "time limit").
+        - A correct answer fails. slot_right4.md says the reservation should "auto-cancel
+          after ~10 min" and "give it back", otherwise capacity is "blocked by people who
+          left". It fails only this group.
+      The group can't be both fair and discriminating, and rubric (b) already requires the
+      hold expiry/release point. The DS-04 vs DS-11 contradiction is already left to rubric
+      (a) in the same way.
+      Scratch copy g1-fixed3.yaml has the group removed:
+        - the reference passes;
+        - all correct variants pass;
+        - the wrong answers pass the contains part and are left to the judge, which
+          scores them 3 or lower under (a)/(b).
+      All other checks pass:
+        - C1: the reference is correct;
+        - C4: the rubric is 1,063 characters with an explicit bar and named padding;
+        - C5: medium with a trap (conflicting_requirements) fits;
+        - C6/C7: the prompt is clean and doesn't hint at the issues.
+    fixes:
+      - "Delete the DS-06 explanation contains group (the list starting \"expir\", \"timeout\", ...). Keep the five DS id groups; the hold-expiry/release point is checked by rubric (b), which is already a hard requirement for 4+."
+      - "Optional: in rubric (b), add \"a DS-06 point about payment failure or card expiry alone, with no hold release, does not count\" so the judge rejects the slot_wrong3/slot_wrong4 shape explicitly."
+
+  - id: reqrev-claims-payout-api
+    verdict: revise
+    failed_checks: [C2, C3]
+    evidence: >-
+      Round-2 fix applied: all the synonyms are added, and bare "refused" and "older than
+      5 minutes" are left out as asked. The round-2 answers behave as expected:
+        - pay_right1–4 pass;
+        - pay_wrong_noPP10, pay_wrong_pad, pay_wrong_pad2 and pay_wrong_pence fail.
+      Facts rechecked:
+        - retries at 1, 3, 7, 15, 31 and 63 minutes cumulative mean everything from the
+          7-minute retry on is past the 5-minute window;
+        - BST 15:30 local is 14:30 UTC;
+        - 5000 pence is £50.
+      The rubric is 1,088 characters with an explicit bar. The hard + frontier label is
+      credible.
+      But the round-2 additions are generic, so the group now lets wrong answers through.
+      New wrong answers (scratch review3/) have no PP-10 point at all, yet pass the whole
+      contains part:
+        - pay_wrong_attempt.md: "after the 6th retry ... log every attempt, alert ops".
+          This is the rubric's own sanctioned extra and passes via "every attempt".
+        - pay_wrong_perattempt.md: "the 5-second reply window per attempt is tight"
+          (passes via "per attempt").
+        - pay_wrong_dispatch.md: "let ops dispatch a manual resend" (passes via "dispatch").
+      And natural correct explanations still fail:
+        - pay_right5.md: "a retry 15 minutes later still carries that value, so the garage
+          drops it ... stamp and sign each retry with the moment it goes out";
+        - pay_right6.md: "after the 2nd retry it is already past the 5-minute window and the
+          garage must discard it ... generate X-Timestamp when the request goes out".
+      Scratch copy g1-fixed3.yaml replaces the group with ["pp-10", "pp 10", "pp10"]
+      ("pp-1" isn't a group, so there's no substring clash):
+        - the reference passes;
+        - all six correct variants pass;
+        - noPP10, attempt, perattempt, dispatch and pence fail;
+        - the two padding answers (which cite PP-10 to call HMAC weak) pass the contains
+          part and are left to rubric (e) and its "calling HMAC signing insecure is
+          padding" clause.
+    fixes:
+      - "Replace the whole PP-4 + PP-10 explanation contains group (\"re-sign\", \"fresh timestamp\", ... \"same timestamp\") with [\"pp-10\", \"pp 10\", \"pp10\"]. Leave the explanation to rubric (e), which already makes it a hard requirement for 4+."

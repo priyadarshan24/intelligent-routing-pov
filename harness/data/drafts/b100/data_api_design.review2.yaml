@@ -1,0 +1,64 @@
+round: 2
+summary: >-
+  All round-1 fixes were applied, and validate --check-references passes for all four tasks. The
+  three revised tasks now catch every realistic wrong answer I tried, including the COALESCE
+  sentinel index and the one-way, set-based and amount-only reversal mirrors. Correct answers
+  written differently still pass. The ledger task no longer has the `frontier` tag. It stays
+  `hard`, which is credible: Haiku 5.5 failed the probe because it misread how far a stated
+  rule reaches, a legitimate reason. That failure is narrow, so the full run should confirm the
+  label.
+tasks:
+  - id: schema-payments-api-status-codes
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      Fix applied: every Sn group now has 'sN: `CODE`' and 'sN: http CODE' variants. These correct
+      answers pass at 1.0: "S1: `201`" / "S2: HTTP 202", and answers with reason phrases and an
+      intro line ("S1: 201 Created ..."). These wrong answers fail. Ignoring precedence (S8 422,
+      S9 404, S10 400) fails with 0.7. S3 403 with S7 409 fails with 0.8. 201 for async payment
+      initiation and its replay fails with 0.8. S6 400 fails with 0.9. A bold-markdown answer
+      fails, which is acceptable because the prompt says "no markdown". There are no substring
+      clashes: "s1: 2xx" can't match inside "s10: 429". Every answer follows from the quoted guide.
+      Medium with several precedence traps is credible.
+    fixes: []
+  - id: schema-merchant-sku-soft-delete
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      Fix applied (accept 10: a second deleted HOC-002 with the same deleted_at). These wrong
+      answers now fail. COALESCE(deleted_at, '') unique index: accept_failed [10]. The IFNULL
+      'LIVE' sentinel: [10]. UNIQUE(merchant_id, sku, deleted_at): rejects 0-3 accepted plus
+      accept 10. UNIQUE(merchant_id, sku, deleted_at IS NULL): accepts 6 and 10. A global
+      partial index on sku: accept 4. An insert-only trigger: rejects 2 and 3, which un-delete or
+      re-SKU into a clash. These correct answers pass at 1.0: a lowercase partial index with a
+      different name and prose around the block, and a BEFORE INSERT plus BEFORE UPDATE trigger
+      pair. Every reject maps to a stated rule. This is not a near-duplicate of the pilot's
+      schema-warehouse-bins: that task has a per-tenant UNIQUE, and this one has a soft-delete
+      partial index.
+    fixes: []
+  - id: schema-ledger-posting-integrity
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      All round-1 fixes are applied: entries 15/16 with a wrong-multiset reversal, reject 47, the
+      last check fixing posting 44 so the reversal posts, check 0 and check 2 updated, and
+      `frontier` dropped. The reference passes. I graded 17 mutants with check-answer, and each
+      fails on its intended item. One-way NOT EXISTS mirror, set-based both-ways mirror, one-way
+      plus equal count, amount-only multiset ignoring account: reject 47. Unconditional
+      currency/kind lock (Haiku's probe failure): check 4. Overdraft excluding the draft being
+      posted: rejects 36 and 37. >= 0 overdraft: checks 5 and 7. Reversal uniqueness only among
+      posted entries: rejects 38 and 43. Reversal of a reversal allowed: 39. <= on posted_at:
+      check 6. Posting update guarding only OLD.entry_id: 23. No reverses_id update trigger: 42.
+      No typeof check: 15. No born-as-draft trigger: 10. Balance not per currency: many items. Two
+      differently written correct answers pass at 1.0. One uses an AFTER UPDATE overdraft trigger
+      and a different currency CHECK. The other uses a mirror that compares per-(account, amount)
+      counts over the union of keys. An overdraft check over all customer accounts (not just those
+      in the entry) also passes. That is equivalent, because the invariant already holds for
+      untouched accounts. C5: requirement 8 limits the lock to accounts that have postings, and
+      check 4 also tests the delete half of that rule, so the check is fair (C3). Haiku 5.5's 0.99
+      failure is narrow but real, and it comes from reading the requirement precisely, not from
+      trickery (C8). The new multiset reject may also catch it. `hard` without `frontier` is
+      credible; if the full run shows Haiku passing, relabel it then. This is not a near-duplicate
+      of the pilot's schema-policy-version-validity: that task has temporal non-overlap, and this
+      one has ledger state-machine and aggregate invariants.
+    fixes: []

@@ -1,0 +1,106 @@
+round: 1
+summary: >-
+  validate --check-references passes for all 4 tasks. I wrote 18 wrong and alternative
+  answers and graded them with check-answer. The guard-clause and carrier-label tasks
+  discriminate well. Two medium tasks have a grader gap that lets a realistic wrong answer
+  pass: claims-summary does not check its single-pass constraint (`claims = list(claims)`
+  passes), and bom-explosion does not catch a memo that scales linearly from the first
+  quantity it saw. That breaks the author's claim that per-unit memos fail. After the
+  author relabelled bom-explosion to medium (Haiku 5.5 passed both probes), the file has
+  no hard task (1 easy, 3 medium). Other refactoring chunks need to make up the ~30% hard
+  share. None of the tasks duplicates a pilot task.
+tasks:
+  - id: refactor-motor-uw-guard-clauses
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      The reference passes. Three wrong answers fail: (1) the convictions check moved above
+      the licence check fails on {age 20, licence 0, convictions 5}, giving DECLINE where
+      REFER is expected; (2) `if not age` / `if not applicant` fails on age 0 and on {} with
+      the wrong message; (3) the old pyramid with only the None checks hoisted fails the AST
+      check (if-depth 4). A correct alternative passes: different constant names, a helper
+      function, `>= 3` instead of `> 2`, and a ternary at the end. The easy label fits: the
+      only care point is keeping the check order. Non-blocking nit: the 'named constants'
+      constraint is untested, so an answer that keeps the magic numbers passes. That is
+      acceptable for an easy task.
+    fixes: []
+  - id: refactor-claims-summary-single-pass
+    verdict: revise
+    failed_checks: [C2]
+    evidence: >-
+      The trap is covered. Initialising the largest-paid tracker to Decimal('0') fails the
+      nil-only case (largest_settlement is None). Using `>=` fails the tie case (returns
+      CL-1006 where CL-1004 is expected). A correct alternative passes: Decimal totals, a
+      tuple for the largest, and `{**stats}`. But the task's core constraint, a single pass
+      with no materialising, is untested. An answer that adds `claims = list(claims)` above
+      the old code passes every test (score 1.0). So does an itertools.tee(claims, 4) version
+      that builds lists. Every test input is a small list or iter() over a list, so neither
+      memory nor single iteration is checked.
+    fixes:
+      - |
+        Add a laziness test that fails when the input is materialised. I verified it in
+        scratch: it passes the reference and a correct alternative, and it fails both the
+        list() and tee() answers.
+          import weakref
+          class _Claim(dict):
+              __slots__ = ("__weakref__",)
+          def _lazy_feed(n):
+              refs = []
+              for i in range(n):
+                  c = _Claim(claim_ref=f"Z{i}", status="SETTLED" if i % 2 else "OPEN",
+                             paid=D(i), reserve=D("1"))
+                  refs.append(weakref.ref(c))
+                  yield c
+                  del c
+                  if i >= 3:
+                      assert refs[i - 3]() is None, "claims are held in memory (materialised)"
+          r = summarise_claims(_lazy_feed(50))
+          assert r["claims"] == 50 and r["largest_settlement"] == "Z49", r
+  - id: refactor-carrier-labels-pr-comments
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      The reference passes. Each wrong answer fails: (1) all four comments applied fails on
+      the DPX/NORTHLINE ref cases; (2) only comment 2 applied (`.get(key, "N/A")`) fails on
+      DPX None, which prints None; (3) only comment 3 applied (`int(kg + 0.5)`), with refs
+      otherwise correct, fails on ROADRUNNER 2.5 kg, giving 3KG where 2KG is expected;
+      (4) falsy refs folded to N/A everywhere fails on NORTHLINE None/''; (5) truncating
+      before upper() fails on the 'ß' case; (6) hard-coded if-branches beside a dummy
+      CARRIERS dict fails the CARRIERS.pop check. A correct alternative passes: it uses
+      different CARRIERS field names and a NORTHLINE special case. Comment 2's "it's all
+      equivalent" is a false premise and comment 3 is a misleading reviewer comment, so the
+      false_premise/trap tags fit, and so does medium. C10: like pilot
+      refactor-shipping-rate-table, it moves per-variant rules into a module-level dict.
+      But the trap differs (whether to apply reviewer comments vs a `<`/`<=` boundary), so
+      it is not a near-duplicate.
+    fixes: []
+  - id: refactor-bom-explosion-iterative
+    verdict: revise
+    failed_checks: [C2]
+    evidence: >-
+      The reference passes, and so does an alternative iterative version with an
+      (item, qty) memo. Two wrong answers fail: an explicit-stack DFS with no memo fails the
+      deep test (too slow), and an item-keyed memo that applies ceil per unit fails the
+      hamper quantities. But an iterative answer that memoises by item only and scales
+      linearly from the first quantity it explored (need / q0) passes every test (score
+      1.0). The cause: in every test BOM, a shared sub-assembly that has a ceil-rounded
+      sub-assembly child (PACK-SNACK) is only reached at one quantity per call, and
+      PACK-INSERT, which is reached at several quantities, has only stock-part children, so
+      its explosion is linear. So the grader does not enforce the non-linearity the author's
+      change was meant to add. C5: given the two Haiku 5.5 passes, medium with trap/numeric
+      tags is the right label now. C8: deep packaging chains and heavily shared hamper packs
+      are a plausible scale problem. C10: like pilot refactor-cdr-dedupe-linear it is a
+      'make it fast, keep output identical' task, but the code, domain and trap
+      (cycle-path message, whole-unit rounding, key order) are distinct.
+    fixes:
+      - |
+        Add a BOM where one shared sub-assembly, which itself has a ceil-rounded
+        sub-assembly child, is reached at two different quantities in one explosion. I
+        checked it in scratch: the original recursive code, the reference and the
+        (item, qty)-memo alternative all return this; the linear-scaling memo returns
+        BAR-OAT 12, CARD-A6 3, SLEEVE 1.2.
+          duo = {"KIT-DUO": [("PACK-SNACK", 1), ("PACK-SNACK", 2)],
+                 "PACK-SNACK": bom["PACK-SNACK"], "PACK-INSERT": bom["PACK-INSERT"]}
+          assert list(material_requirements(duo, "KIT-DUO").items()) == [
+              ("BAG-S", 3), ("BAR-OAT", 11), ("TAPE-M", D("0.75")), ("CARD-A6", 2), ("SLEEVE", D("0.8"))]
+      - "Also add one assert where the integer values must not become floats, e.g. assert type(material_requirements(duo, 'KIT-DUO')['CARD-A6']) is int (optional; this catches scaling by division)."

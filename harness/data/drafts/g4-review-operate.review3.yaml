@@ -1,0 +1,44 @@
+round: 3
+summary: >-
+  Both round-2 fixes were applied, validate --check-references passes for all 6 tasks, and
+  14 check-answer runs on the two re-reviewed tasks behaved as expected: every planted wrong
+  answer fails and every correctly worded variant passes. incident-ledger-cert-expiry now
+  gates only on the ANSWER line and leaves the fix to the judge. incident-quote-retry-storm-tz
+  now carries the false_premise tag and a 1,072-char rubric. Both are accepted, so the group
+  is complete (6/6 accepted).
+tasks:
+  - id: incident-ledger-cert-expiry
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      Round-2 fix applied: the fix-verb group was dropped, and must_include is now only
+      ['answer: ledger-svc', 'answer: ledger']. The reference passes. Wrong answers fail with
+      score 0.0: 'ANSWER: payments-api' (blames the loud caller) and 'ANSWER: statements-job'.
+      The three wordings that failed in round 2 now pass: "update the TLS certificate on
+      ledger-svc", "replace the expired certificate and redeploy" with
+      'ANSWER: ledger-svc.core.internal', and "install a current certificate" with
+      'Answer: Ledger-SVC'. The fix and "don't disable verification" are still enforced by the
+      judge rubric (613 chars, explicit 4+/3- bar). The facts hold: notAfter
+      2026-02-28T23:59:59Z, and the log line at 00:00:04Z is after it. The plain-HTTP local
+      healthcheck explains the healthy-looking service. The easy label with no trap tag fits a
+      routine "summarise this" turn. The prompt is 1,164 chars and clean.
+    fixes: []
+  - id: incident-quote-retry-storm-tz
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      Both round-2 fixes were applied: tags are now [trap, timezone, false_premise, frontier,
+      domain:logistics, lang:java], and the rubric is 1,072 chars and keeps the explicit bar.
+      I re-verified the facts. Asia/Kolkata is UTC+05:30 with no DST, so 20:32:10 = 15:02:10Z,
+      20:32:00 (p99 39ms, healthy) = 15:02:00Z, which rules out rev 8811 at 15:01:52Z, the GC
+      pause at 20:31:20 = 15:01:20Z, 20:37:55 = 15:07:55Z and 21:01:40 = 15:31:40Z, consistent
+      with recovery by 15:33-15:35. maxRetries=3 means 4 attempts, so ~1.1k becomes ~4.4k
+      calls/s, which matches the logs. The reference passes. Wrong answers fail:
+      TRIGGER_UTC 15:01 (rev 8811), 15:01 (GC), 20:32 (unconverted), 15:03 (first symptom),
+      15:02 with DEPLOY_CAUSE yes, and 15:09/yes (deploy). Correct variants pass:
+      '15:02:10' with 'No', and lowercase 'trigger_utc: 15:02 UTC' with
+      'deploy_cause: no (red herring)'. The prompt does not leak the zone: it appears only in
+      the JVM args line. Minor nit, not blocking: 'TRIGGER_UTC:15:02' with no space after
+      the colon fails. The prompt asks for "exactly these two lines" with the space shown, so
+      this is a deviation from the stated format, not a formatting trap.
+    fixes: []

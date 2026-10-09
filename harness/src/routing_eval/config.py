@@ -38,7 +38,9 @@ class Setup:
     type: str  # single_model | bedrock_router
     model: str | None = None
     router_arn: str | None = None
-    max_tokens: int = 16000
+    # Room for models that reason before answering; 16k cut off Haiku 5.5 on long tasks
+    # (sdlc-pilot, 2026-10-09). Costs nothing unless used.
+    max_tokens: int = 32000
     additional_fields: dict[str, Any] = field(default_factory=dict)
 
 

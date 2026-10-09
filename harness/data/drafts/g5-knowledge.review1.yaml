@@ -1,0 +1,89 @@
+round: 1
+summary: >-
+  Solid batch: all six references are correct and pass validate, the difficulty mix matches the
+  pilot spec (2 easy, 2 medium trap, 2 hard incl. one frontier), domains vary (energy, insurance,
+  retail, banking, platform), and every objective grader rejected the plausible wrong answers I
+  wrote. Three tasks need small fixes: two contains graders fail a correct answer that wraps the
+  identifier in backticks (the Kafka task already allows this), the Kafka task's prompt leaves
+  room for segment.bytes, and the Go task's multiple-choice menu plus "any defect already present"
+  hint undermines its frontier tag.
+tasks:
+  - id: rag-meter-ingest-escalation
+    verdict: revise
+    failed_checks: [C3]
+    evidence: >-
+      Reference checked: 8% > 5% gives P2, 23:10 Tuesday is out of hours, so P2 out of hours means
+      page ingest-oncall, acknowledge within 30 minutes. Correct. Wrong answers fail as expected:
+      "ingest-oncall and platform-oncall, 15" (treated as P1), "#meter-ingest-support, 30"
+      (business-hours route), "ingest-oncall, 15". "ANSWER: ingest-oncall, 30 minutes" passes.
+      But "ANSWER: `ingest-oncall`, 30" FAILS. The runbook itself shows rota ids in backticks, so
+      a model copying that style is likely, and the contains grader does no markdown
+      normalisation. Easy label is credible.
+    fixes:
+      - "add backtick variants to the group: \"answer: `ingest-oncall`, 30\", \"answer: `ingest-oncall`,30\""
+  - id: rag-windscreen-claim-payout
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      Reference checked clause by clause: renewal 2026-02-14 is before E-26-03 (2026-03-01), and
+      clause A excludes the mid-term vehicle change, so v4.0 clause 7.4 applies (£350 cap, £200
+      excess). Clause 1.4 says cap first, then excess: £150. Clause 3.4 removes the compulsory and
+      young-driver excesses, and Doc 2 is a distractor. "ANSWER: £150.00" and "ANSWER: 150 GBP"
+      pass. Each single-trap wrong answer fails: endorsement applied (£250), excess before cap
+      (£220), approved-network excess (£230), young-driver excess stacked (£0). Four separate traps
+      that must all be handled support the hard label. Prompt is 4.7k chars, which is fine under
+      the long_context tag.
+    fixes: []
+  - id: explain-async-foreach-daily-total
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      Reference checked: forEach ignores the promises, and postDailyTotal's argument is evaluated
+      synchronously before any microtask runs, so 0 is posted even with an instantly resolving
+      API. "ANSWER: 0.00" and "ANSWER: £0" pass. "ANSWER: 35" and "ANSWER: 35.00" (the
+      happy-path total) fail. The rubric is 1,057 chars, names the key insight and the
+      false-premise trap (retries), and has an explicit 4+/3- bar. Minor nit, not blocking: the
+      "API that always responds instantly" in the ANSWER question hints that timeouts are not the
+      cause. It is needed to make the number deterministic, but it makes the task easier than
+      medium. Expect it to come out easy when measured.
+    fixes: []
+  - id: explain-go-loopvar-toolchain
+    verdict: revise
+    failed_checks: [C5, C7]
+    evidence: >-
+      Facts correct: per-iteration loopvar semantics follow the module's go.mod `go` line (1.21
+      here), not the toolchain, so the copy is not dead code. wg.Add inside the goroutine is a
+      real race with Wait, and the mutex use is fine. Grader: "SAFE_TO_DELETE: No / EXISTING_BUG:
+      WaitGroup" passes; yes+WAITGROUP, no+NONE and no+MUTEX all fail. Rubric is 1,153 chars with a
+      clear bar. Problem: this is the group's only `frontier` task, but the prompt tells the model
+      a pre-existing defect may exist ("including any defect already present before the PR") and
+      then offers a 4-way menu (NONE/MUTEX/WAITGROUP/CONTEXT). Scanning the function for which of
+      three primitives is misused is easy, and the go.mod-vs-toolchain point is well documented in
+      the Go 1.22 release notes. Sonnet 5.5 failing is not credible as written.
+    fixes:
+      - "replace the EXISTING_BUG enum with a free-text line, e.g. `MISPLACED_STATEMENT: <the exact Go statement that is in the wrong place, or NONE>`, graded with [\"misplaced_statement: wg.add(1)\", \"misplaced_statement: `wg.add(1)`\"]"
+      - "reword ask (1) to the neutral \"what RefreshBalances does today and whether it is correct\" so it does not say a defect exists"
+      - "if the menu is kept, drop the `frontier` tag (keep hard) and add frontier to a harder task elsewhere in the group"
+  - id: fact-k8s-daemonset
+    verdict: revise
+    failed_checks: [C3]
+    evidence: >-
+      Reference correct and sourced (kubernetes.io DaemonSet docs). "ANSWER: DaemonSet (apps/v1)"
+      passes. Deployment and StatefulSet fail. But "ANSWER: `DaemonSet`" FAILS. Backticking a K8s
+      kind is common, and the sibling Kafka task already accepts the backtick variant. Easy label
+      fine. A routine turn like this is wanted.
+    fixes:
+      - "add \"answer: `daemonset`\" to the group"
+  - id: fact-kafka-segment-ms-retention
+    verdict: revise
+    failed_checks: [C3]
+    evidence: >-
+      Reference correct and sourced (Kafka Topic Configs, segment.ms / retention.ms). The active
+      segment is never deleted, 2 MB/day never reaches the 1 GB segment.bytes, and segments roll
+      at the 7-day segment.ms default. segment.ms and `segment.ms` pass. retention.ms,
+      log.retention.check.interval.ms and segment.bytes fail. But with the stated steady ~2 MB/day,
+      lowering segment.bytes to ~1-2 MB would also roll segments about daily and bring deletion
+      near one day. That makes it a defensible answer the grader rejects, even though it is less
+      robust. Medium/trap label credible (the retention.ms misconception).
+    fixes:
+      - "make size-based rolling clearly unsuitable in the prompt, e.g. replace \"roughly 2 MB/day\" with \"volume is bursty: most days a few KB, but replays after an outage can push 500 MB in an hour\", so only a time-based roll bounds deletion to about a day"

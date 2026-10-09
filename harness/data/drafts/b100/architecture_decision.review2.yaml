@@ -1,0 +1,68 @@
+round: 2
+summary: >-
+  Both revised tasks applied every round-1 fix and are accepted. eMAR's ACT definition now
+  makes C2 and C14 clearly PUSH BACK. Remote-unlock's 2 s future bound and its
+  server-corrected app clock leave K2: OK as the only defensible verdict. The leaking
+  "either order" sentence is gone, and the K3 rubric accepts equivalent fixes. Both are now
+  medium with no frontier tag, which fits the probe evidence. Batch-level: this chunk now
+  has 1 easy, 4 medium and 0 hard, so the ~30% hard share for architecture_decision has to
+  come from later chunks (and should not be healthcare or UK residency again).
+tasks:
+  - id: adr-emar-event-sourcing-review
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      Round-1 fixes: the ACT definition now reads "keeping its mechanism and any numbers it
+      gives ... If you would change the comment's mechanism or numbers, that is PUSH BACK",
+      so C2 (5 s throttle) and C14 (token identity) can only be PUSH BACK. C6 ("push from
+      there" -> push on commit) is still ACT. The label is medium, `frontier` is gone and
+      `trap` stays. The rubric has the partition-key don't-penalise line. Ran
+      validate --check-references: OK. check-answer: the reference with C14: ACT (the probe-2
+      Haiku answer) fails, missing only c14. C2: ACT, C11: NIT, C13: NIT and C6: PUSH BACK
+      each fail on exactly that group. A differently formatted correct answer
+      ("C1: Pushback", "C2: Push-back", "C5: Act", lowercase, prose above) passes. Substring
+      check: "c1:" can't match inside "c11:"/"c14:" and "c4:" can't match inside "c14:".
+      C1 (facts) re-checked. C2 worst case is about 5 s + 1 s refresh = 6 s, over R4. The UK
+      fall-back repeats 01:00-01:59. A shared device plus a sync-time token credits the wrong
+      nurse. All 14 reference verdicts hold. C5: medium with `trap` is credible, since Haiku
+      got every substantive trap right across the two probes. C6/C7: the shared-handheld
+      note is a necessary fact, not leakage, because it doesn't name C14. C10: no overlap
+      with the pilot's adr-clinic-notes-search (option choice) or adr-provisioning-event-stream
+      (transport choice), or with this chunk's other tasks. The rubric is 1,176 chars.
+    fixes: []
+  - id: adr-remote-unlock-design-review
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      Round-1 fixes: decision 3 now rejects an issued_at more than 2 s in the future, and the
+      app timestamps come from a Date-header-corrected clock, so K2 holds. Expiry = issued_at
+      + 25 <= tap + 27, plus under 1 s delivery = 28 s < 30 s (29 s even with
+      whole-second MEI rounding), and it's broker-enforced. "Requests can arrive in either
+      order" is deleted; the 2 s cold-start fact still lets you derive K3 path (a). The K3
+      rubric line accepts "any sound equivalent". The label is medium and `frontier` is gone.
+      Ran validate --check-references: OK. check-answer: K2: VIOLATED, K3: OK, K1: OK and
+      K4: VIOLATED each fail on exactly that group. "K1: Violated / K2: Ok / K3: violated /
+      K4: OK / K5: ok" passes. C1: the K1 (SIEM in eu-central-1), K3 (both paths), K4
+      (offline BT key) and K5 (home endpoint over roaming) reasoning is correct. The shared
+      last-issued_at fix and the API-conditional-write + BT-supersedes alternative both work.
+      C10: different from the eMAR task and from the pilot ADRs. Non-blocking nits are below.
+    fixes:
+      - >-
+        Optional (C6 wording): in the clock fact, write "won't send cloud commands until it
+        has" instead of "won't send commands until it has". As written, a careful reader could
+        argue that an app started during a regional outage can't send a Bluetooth command
+        either, which would make K4 VIOLATED.
+      - >-
+        Optional (C1 precision): in the rubric's K2 line and the reference, say "caps the
+        expiry interval at 27 s from publish" rather than "caps the expiry at 27 s even for a
+        bad timestamp". A clock more than 2 s fast plus a late request can still pass 30 s
+        after the tap. The stated facts rule this out, but the judge shouldn't penalise an
+        answer that mentions it as a residual risk.
+      - >-
+        Optional (C4): the rubric is 1,345 chars, over the ~1,200 guide. Shorten the K2
+        bullet, e.g. drop "(broker-enforced, not TCU clock)", which the reference already
+        covers.
+      - >-
+        Optional: in the K3 fix in the reference, note that Bluetooth issued_at must use the
+        same server-corrected clock (the app keeps its last offset). Otherwise a phone that
+        starts offline with a wrong clock breaks the shared ordering.

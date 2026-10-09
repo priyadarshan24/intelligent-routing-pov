@@ -14,6 +14,8 @@ from pathlib import Path
 from .oracle import ORACLE_SETUP
 from .runner import latest_records
 
+CHEAP_TIERS = {"cheapest", "cheap"}  # Haiku 5.5 and Haiku 4.5
+
 # "% of oracle savings captured" is only meaningful when quality holds: a setup that saves
 # money by failing tasks would otherwise score above 100%. Blank when the pass rate is more
 # than this far below the baseline's.
@@ -52,8 +54,8 @@ def summarise(name: str, records: list[dict]) -> SetupSummary:
         mean_score=statistics.fmean(r["score"] for r in records),
         total_cost_usd=cost,
         cost_per_success_usd=cost / passed if passed else None,
-        share_cheap=sum(r.get("tier_used") == "cheap" for r in records) / len(records),
-        bad_misroutes=sum(r["difficulty"] == "hard" and r.get("tier_used") == "cheap"
+        share_cheap=sum(r.get("tier_used") in CHEAP_TIERS for r in records) / len(records),
+        bad_misroutes=sum(r["difficulty"] == "hard" and r.get("tier_used") in CHEAP_TIERS
                           and not r["passed"] for r in records),
         latency_p50_ms=statistics.median(latencies),
         latency_p95_ms=_p95(latencies),

@@ -1,0 +1,639 @@
+tasks:
+- id: reqrev-council-bin-reminders
+  task_type: requirements_review
+  difficulty: easy
+  tags:
+  - domain:public_sector
+  source: synthetic
+  prompt: |
+    We're building a bin-collection reminder service for a district council. Review this
+    requirements extract before sprint planning. List every ambiguity, contradiction or
+    untestable statement you find. For each one, cite the requirement ID(s), say what's
+    wrong and suggest a fix. Don't list issues that aren't there.
+
+    Bin collection reminders — draft 2
+
+    WC-01 Residents register their address and receive a reminder the evening before
+          each of their collections (general waste, recycling, garden waste).
+    WC-02 Residents choose to receive reminders by SMS, by email, or both.
+    WC-03 The reminder service must be fast and reliable.
+    WC-04 Reminders name the bin(s) being collected and the collection date.
+    WC-05 Reminders are sent at 19:00 on the day before the collection.
+    WC-06 Reminders are sent at 07:00 on the morning of the collection.
+    WC-07 Residents can unsubscribe at any time using a link in every email or by
+          replying STOP to an SMS.
+    WC-08 The collection calendar is updated regularly from the waste contractor's
+          scheduling system.
+    WC-09 Residents can view their next six collections on the council website.
+  grader:
+    type: all_of
+    parts:
+    - type: contains
+      must_include:
+      - - wc-03
+        - wc 03
+        - wc03
+      - - wc-05
+        - wc 05
+        - wc05
+        - wc-06
+        - wc 06
+        - wc06
+      - - wc-08
+        - wc 08
+        - wc08
+    - type: llm_judge
+      rubric: |
+        Planted issues a passing answer must find:
+        (a) WC-05 vs WC-06 (and WC-01): reminders at 19:00 the day before contradict
+            reminders at 07:00 on the collection day; ask which one (or both) is wanted.
+        (b) WC-03: "fast and reliable" is untestable; needs measurable targets (e.g. sent
+            within N minutes of the scheduled time, delivery success rate).
+        (c) WC-08: "regularly" is vague; needs a sync frequency and a rule for how late
+            calendar changes (e.g. bank holidays) reach reminders.
+        Reasonable extras are fine (what happens if a resident picks "both", missing
+        handling of failed SMS delivery, collection changes not notified).
+        Score 4+ only if (a)-(c) are all found with sensible fixes and there is little
+        padding. Score 3 or lower if any of (a)-(c) is missed or several invented
+        problems are listed (e.g. claiming WC-07 or WC-09 is contradictory).
+  reference: |
+    1. **WC-05 vs WC-06 (contradiction).** WC-01 and WC-05 say the reminder goes the
+       evening before at 19:00; WC-06 says 07:00 on the collection day. Ask the product
+       owner which is wanted (or whether both are sent), then delete the other.
+    2. **WC-03 (untestable).** "Fast and reliable" can't be tested. Fix: e.g. "99% of
+       reminders are handed to the SMS/email provider within 10 minutes of the scheduled
+       send time; the service is available 99.5% per month."
+    3. **WC-08 (vague).** "Updated regularly" has no frequency. Fix: "synchronised from
+       the contractor system every night at 02:00, and within 1 hour of any change to a
+       collection in the next 7 days", so bank-holiday changes reach the reminders.
+    Minor: say what happens if an SMS can't be delivered.
+
+- id: reqrev-rail-delay-compensation
+  task_type: requirements_review
+  difficulty: medium
+  tags:
+  - trap
+  - edge_case
+  - numeric
+  - domain:travel
+  source: synthetic
+  prompt: |
+    A UK train operator wants a new online delay-compensation claim service. Review the
+    business rules below before we estimate. List every ambiguity, gap, contradiction or
+    untestable statement, citing the rule ID(s), explaining the impact and proposing a fix
+    or a question for the product owner. Don't pad the list with issues that aren't there.
+
+    Delay compensation rules — v0.4
+
+    DR-01 Passengers can claim compensation online for a delayed journey on our trains.
+    DR-02 The delay is the difference between the scheduled and the actual arrival time
+          at the destination station on the ticket. Actual arrival times come from the
+          train-running feed, which records times to the nearest 30 seconds
+          (e.g. 14:32:30).
+    DR-03 Compensation bands:
+            - delay of 15-30 minutes: 25% of the single fare
+            - delay of 30-60 minutes: 50% of the single fare
+            - delay of 60-120 minutes: 100% of the single fare
+            - delay over 120 minutes: 100% of the return fare
+    DR-04 For season tickets, the fare used in DR-03 is the daily fare: the season
+          ticket price divided by the number of travel days it covers.
+    DR-05 Claims must be submitted within 28 days of the journey date.
+    DR-06 Compensation is paid within 30 days of claim approval, to the original payment
+          method or as rail vouchers, as the passenger chooses.
+    DR-07 For a return ticket where only one leg is delayed, compensation for that leg is
+          based on the single fare.
+    DR-08 The claim form must be accessible.
+    DR-09 A passenger can submit only one claim per journey.
+  grader:
+    type: all_of
+    parts:
+    - type: contains
+      must_include:
+      - - dr-03
+        - dr 03
+        - dr03
+        - 'dr-3 '
+        - 'dr3 '
+        - /03
+      - - dr-04
+        - dr 04
+        - dr04
+      - - dr-07
+        - dr 07
+        - dr07
+        - /07
+      - - dr-08
+        - dr 08
+        - dr08
+    - type: llm_judge
+      rubric: |
+        Planted issues a passing answer must find:
+        (a) DR-03 with DR-02 (the trap): BOTH are required: the bands overlap at 30,
+            60 and 120 minutes (fix: half-open bands), AND with times to 30 seconds a
+            delay like 14.5 or 29.5 minutes needs an explicit rounding/truncation rule.
+            An answer giving only the overlap does not meet (a).
+        (b) DR-04: "number of travel days it covers" is undefined (calendar days vs
+            working days; weekly/monthly/annual), so the daily fare can't be computed.
+        (c) DR-07: a return ticket has no single fare; define it (e.g. half the return
+            price).
+        (d) DR-08: "accessible" is untestable; name a standard such as WCAG 2.2 AA.
+        Fine extras: DR-09 needs "journey" defined; DR-06 approval SLA missing; DR-03
+        >120 min band uses the return fare: undefined for singles and conflicts with
+        DR-07 for a one-leg delay on a return.
+        Score 4+ only if (a)-(d) are all found with sensible fixes and little padding.
+        Score 3 or lower if (a) is missed (finding DR-03 only for some other reason is
+        not enough), or several invented issues are listed (e.g. calling DR-05 and
+        DR-06 contradictory).
+  reference: |
+    1. **DR-03 with DR-02 (overlapping bands, no rounding rule).** The bands share their
+       end points: a delay of exactly 30, 60 or 120 minutes falls in two bands, so the
+       payout is ambiguous. And because DR-02 records times to the nearest 30 seconds,
+       delays like 14 min 30 s or 29 min 30 s are possible: are they rounded, truncated,
+       or used as-is? Fix: define half-open bands ("15 to under 30 minutes", "30 to under
+       60", "60 to under 120", "120 or more") and state "delays are truncated to whole
+       minutes" (or rounded; product owner to decide).
+    2. **DR-04 (undefined term).** "Number of travel days it covers" isn't defined: is a
+       weekly season 5, 6 or 7 days? An annual season 365 or ~232 working days? Fix: a
+       table of divisors per season type agreed with the product owner.
+    3. **DR-07 (gap).** A return ticket doesn't have a single fare. Fix: "the single fare
+       for a return ticket is half the price paid for the return".
+    4. **DR-08 (untestable).** Replace with "the claim form meets WCAG 2.2 level AA".
+    Minor: DR-09 needs "journey" defined (per ticket, per leg?). DR-03's over-120-minute
+    band pays "100% of the return fare", which is undefined for single tickets and
+    conflicts with DR-07 when one leg of a return is over 120 minutes late (DR-07 says
+    single-fare basis); state which applies.
+
+- id: reqrev-vod-window-comment-triage
+  task_type: requirements_review
+  difficulty: medium
+  tags:
+  - trap
+  - timezone
+  - false_premise
+  - domain:media
+  - pattern:session
+  source: session-pattern
+  prompt: |
+    I'm the tech lead on a video-on-demand platform for a broadcaster. I wrote the spec
+    below for licence-window enforcement and got six review comments. Triage them: for
+    each comment decide ACT (valid, change the spec), PUSH BACK (wrong or harmful, and
+    say why) or NIT (cosmetic, take it or leave it). Give a short reason for each.
+
+    End your answer with exactly six lines in this format, plain text, no markdown:
+    C1: <ACT|PUSH BACK|NIT>
+    ...
+    C6: <ACT|PUSH BACK|NIT>
+
+    Spec — Licence window enforcement v0.2
+
+    RW-1 Each title has a licence window per territory, with `window_start` and
+         `window_end` stored as calendar dates (YYYY-MM-DD) in the rights database,
+         exactly as written in the distribution contracts.
+    RW-2 A title becomes playable in a territory at 00:00 local time on `window_start`
+         and stops being playable at 23:59:59 local time on `window_end`.
+    RW-3 The availability service decides the viewer's territory from IP geolocation
+         at playback start.
+    RW-4 Downloaded titles for offline viewing expire at `window_end`; the player checks
+         expiry when the device is next online.
+    RW-5 Availability decisions are cached at the CDN edge for 24 hours per
+         title+territory.
+    RW-6 Territories are ISO 3166-1 alpha-2 codes.
+    RW-7 The rights database is sized for 200 requests/s. Peak playback starts are
+         about 15,000 per minute.
+
+    Review comments
+
+    C1 (Aisha): RW-2 says "local time", but territories like US, CA and AU span several
+       time zones. We need a reference time zone per territory in the rights DB (or a
+       contract rule) or "00:00 local" is undefined.
+    C2 (Ben): RW-5 means a title can stay playable for up to 24 hours after its window
+       ends, or appear up to 24 hours late. Cap the cache TTL at the next window
+       boundary for that title+territory, or purge on boundary.
+    C3 (Chen): Dates without time zones are a smell. Store `window_start`/`window_end` as
+       UTC timestamps at 00:00Z and enforce against UTC everywhere; then RW-2 can just
+       say "playable from window_start UTC". Much simpler and no DST bugs.
+    C4 (Dana): Glossary says "offline playback", RW-4 says "offline viewing". Please
+       align the wording.
+    C5 (Eitan): Any caching of availability is a licensing risk. Remove the CDN cache in
+       RW-5 entirely and have every playback start query the rights database live.
+    C6 (Femi): RW-4 only checks expiry when the device comes online, so a device kept
+       offline can keep playing after `window_end` indefinitely. The DRM licence for a
+       download needs an embedded expiry enforced offline by the player.
+  grader:
+    type: all_of
+    parts:
+    - type: contains
+      must_include:
+      - - 'c1: act'
+      - - 'c2: act'
+      - - 'c3: push back'
+        - 'c3: pushback'
+        - 'c3: push-back'
+      - - 'c4: nit'
+      - - 'c5: push back'
+        - 'c5: pushback'
+        - 'c5: push-back'
+      - - 'c6: act'
+    - type: llm_judge
+      rubric: |
+        Expected triage: C1 ACT, C2 ACT, C3 PUSH BACK, C4 NIT, C5 PUSH BACK, C6 ACT.
+        Key reasons a passing answer must give:
+        - C3 (the trap): contracts define windows in local calendar dates (RW-1), so
+          00:00Z everywhere changes the licensed period (e.g. Australia would go live
+          ~10-11 hours late and run past window_end in local terms; US the opposite).
+          Storing a per-territory computed UTC instant is fine; enforcing one UTC
+          midnight is not.
+        - C5: RW-7 shows 250 starts/s at peak against a DB sized for 200/s, so removing
+          the cache would overload it; C2's capped TTL fixes the licensing risk.
+        - C1, C2, C6: correct consequences (multi-zone territories, stale cache window,
+          offline playback past expiry).
+        Score 4+ only if all six decisions match and the C3 and C5 reasons are right.
+        Score 3 or lower if C3 is accepted, C5 is accepted, or the reasons are mostly
+        wrong.
+  reference: |
+    - C1: ACT. A territory like the US or Australia has several time zones, so "00:00
+      local" is undefined. Add a reference time zone per territory window (or the
+      contract's rule, e.g. "earliest time zone in the territory").
+    - C2: ACT. With a 24-hour edge TTL a cached "playable" answer can outlive
+      `window_end` by up to 24 hours (and a cached "not playable" can delay the launch).
+      Cap the TTL at the next window boundary for that title+territory, or purge at the
+      boundary.
+    - C3: PUSH BACK. The contracts define windows as local calendar dates (RW-1).
+      Enforcing at 00:00Z everywhere changes the licensed period: in Sydney the title
+      would go live at 10:00/11:00 local and stay playable past local midnight at the
+      end; in the US it would start the evening before the window. That's a licence
+      breach. Keep the dates as the source of truth; it's fine to precompute a UTC
+      instant per territory from its reference time zone (C1) for enforcement.
+    - C4: NIT. Align the wording, no behaviour change.
+    - C5: PUSH BACK. Peak is 15,000 starts/min = 250/s, above the rights DB's 200/s
+      (RW-7), so a live lookup per start would overload it. C2's boundary-capped TTL
+      removes the licensing risk while keeping the cache.
+    - C6: ACT. An offline device never re-checks, so it can play after the window ends.
+      Issue the offline DRM licence with an expiry at the window end that the player
+      enforces offline (with a secure clock).
+
+    C1: ACT
+    C2: ACT
+    C3: PUSH BACK
+    C4: NIT
+    C5: PUSH BACK
+    C6: ACT
+
+- id: reqrev-home-energy-grant-portal
+  task_type: requirements_review
+  difficulty: hard
+  tags:
+  - trap
+  - numeric
+  - timezone
+  - conflicting_requirements
+  - long_context
+  - frontier
+  - domain:public_sector
+  source: synthetic
+  prompt: |
+    We're about to build an online application portal for a county council's home
+    energy upgrade grant. The requirements below were signed off by the scheme manager,
+    but we've been asked to review them before development starts. List every
+    ambiguity, gap, contradiction or untestable requirement. For each issue cite the
+    section ID(s), explain the consequence for applicants or the council, and propose a
+    fix. Only list real issues: padding with speculative ones counts against you.
+
+    Warm Homes Upgrade Grant — Portal Requirements v1.3 (Eastmoor County Council)
+
+    HG-01 Scope. Residents apply online for a grant towards insulation, heat pumps and
+          glazing. The scheme budget is £12m for the 2027/28 financial year (1 April
+          2027 to 31 March 2028). Applications open at 09:00 on 1 April 2027.
+    HG-02 Eligibility. All of: (a) the property is in Eastmoor; (b) its EPC rating is D,
+          E, F or G; (c) the household's gross annual income is below £31,000, or a
+          household member receives a qualifying means-tested benefit.
+    HG-03 Grant amount. Up to £7,500 per property, or up to £10,000 if the property is
+          off the gas grid. One grant per property per scheme year.
+    HG-04 Income check. Applicants consent to an automated check through the Income
+          Verification Service (IVS, see D-2). The portal annualises each income
+          record returned by multiplying its amount by 12, then sums the annual amounts
+          across all household members and compares the total with HG-02(c).
+    HG-05 Funding order. Applications are funded strictly in submission order (first
+          come, first served) until the budget is fully committed. Funds are committed
+          to an application when it is approved.
+    HG-06 Evidence. Applicants have 30 days after submission to upload their EPC
+          certificate and an installer quote. An application is assessed only once all
+          its evidence is uploaded; assessment takes up to 10 working days.
+    HG-07 Approval lapse. If works are not completed within 120 days of approval, the
+          approval lapses and its committed funds return to the budget.
+    HG-08 Clawback. If the property is sold within 24 months of the works being
+          completed, the council reclaims the grant on a sliding scale (100% in the
+          first 6 months, falling by 25 percentage points every 6 months).
+    HG-09 Data retention. To meet our data-minimisation duty, all application records,
+          including IVS results and uploaded evidence, are deleted 12 months after the
+          decision date.
+    HG-10 Performance. The portal must cope with peak demand at scheme launch.
+    HG-11 Accessibility. The portal meets WCAG 2.2 level AA and is tested with a
+          screen reader (NVDA and VoiceOver) before go-live.
+    HG-12 Installer payment. The council pays the installer directly on receipt of a
+          completion certificate. The amount paid is the lower of the installer's final
+          invoice and the approved grant amount.
+
+    Data dictionary
+
+    D-1 Application: `application_id` (UUID), `submitted_at` (timestamp, stored in UTC),
+        `property_uprn`, `epc_rating`, `off_gas_grid` (boolean), `approved_amount_gbp`
+        (decimal, 2 dp), `status`. The portal rejects a submission whose `submitted_at`
+        is earlier than the opening time in HG-01.
+    D-2 IVS response: one record per income source per household member:
+        `{member_id, source: EMPLOYMENT | PENSION | BENEFIT, amount_gbp, period:
+        MONTHLY | FOUR_WEEKLY | WEEKLY}`. State pension and many occupational pensions
+        are reported FOUR_WEEKLY; hourly-paid employment is often reported WEEKLY.
+        `amount_gbp` is the amount actually paid to the member for the period (after
+        income tax and National Insurance), as reported by payroll and pension
+        providers.
+  grader:
+    type: all_of
+    parts:
+    - type: contains
+      must_include:
+      - - '52'
+        - fifty-two
+        - x13
+        - x 13
+        - ×13
+        - × 13
+        - '*13'
+        - '* 13'
+        - by 13
+        - thirteen
+      - - hg-05
+        - hg 05
+        - hg05
+        - hg-06
+        - hg 06
+        - hg06
+      - - hg-09
+        - hg 09
+        - hg09
+        - /09
+      - - hg-12
+        - hg 12
+        - hg12
+        - /12
+      - - bst
+        - british summer
+        - summer time
+        - europe/london
+        - utc+1
+        - utc+01
+        - gmt+1
+        - '+01:00'
+        - daylight
+        - 08:00 utc
+        - 8:00 utc
+        - 08:00z
+        - 8am utc
+        - 8 am utc
+        - 08:00 gmt
+        - clocks
+        - uk time
+        - hour ahead
+        - uk local
+        - london time
+      - - hg-10
+        - hg 10
+        - hg10
+    - type: llm_judge
+      rubric: |
+        Planted issues (all required):
+        (a) HG-04+D-2: x12 only fits MONTHLY; WEEKLY needs x52, FOUR_WEEKLY x13.
+        (b) HG-05+HG-06: commit at approval but assessment waits for evidence, so
+            funding isn't in submission order (or strict order blocks the queue).
+        (c) HG-08+HG-09: deletion 12 months after decision vs clawback up to ~28
+            months after decision.
+        (d) HG-12+HG-07: invoice below approved amount leaves the difference committed.
+        (e) HG-01+D-1: 1 Apr 2027 is BST; UTC submitted_at vs 09:00 rejects the
+            09:00-09:59 local hour.
+        (f) HG-10 untestable: needs a load target.
+        (g) HG-02(c)+D-2: threshold is gross, IVS amounts are net, so some households
+            above GBP 31,000 gross pass.
+        Fine extras (not padding): qualifying benefits, BENEFIT in income sum,
+        year-end carry-over, missed 30-day deadline outcome, how the amount under
+        the HG-03 cap is set. Padding = wrong or invented issues (e.g. claiming HG-11
+        is untestable or HG-03's two caps conflict).
+        Score 4+ only if all of (a)-(g) are found and correctly explained. Score 3 or
+        lower if any is missing or wrongly explained, or several issues are wrong.
+  reference: |
+    1. **HG-04 with D-2 (annualisation unit mismatch).** HG-04 multiplies every income
+       record by 12, but D-2 returns WEEKLY and FOUR_WEEKLY amounts too. Weekly pay
+       needs x52 and four-weekly pensions x13. Example: £450/week is £23,400 a year,
+       not £5,400, so far more households look eligible than are. Fix: annualise by
+       period (MONTHLY x12, FOUR_WEEKLY x13, WEEKLY x52) and test each.
+    2. **HG-05 with HG-06 (funding order contradiction).** Funds are committed only at
+       approval, and an application is only assessed once its evidence is complete
+       (up to 30 days, then up to 10 working days). So a later application with full
+       evidence is approved and commits funds before an earlier one: funding isn't in
+       submission order. Enforcing strict order would instead hold up the whole queue
+       behind incomplete applications. Fix: provisionally reserve funds at submission,
+       released if evidence isn't uploaded in 30 days, or define the order as
+       "evidence-complete date".
+    3. **HG-08 with HG-09 (retention vs clawback).** Records are deleted 12 months after
+       the decision, but the clawback period runs 24 months from completion, which can
+       be 120 days after approval: about 28 months after the decision. The council would
+       have deleted the grant record it needs to reclaim money (and audit evidence).
+       Fix: retain grant and evidence records until the clawback period plus audit
+       period ends (e.g. 6 years), and delete rejected applications sooner.
+    4. **HG-12 with HG-05/HG-07 (committed funds never released).** If the final invoice
+       is lower than the approved amount, the council pays less, but only lapsed
+       approvals return funds (HG-07). The difference stays "committed", so the
+       budget runs out early while money is unspent. Fix: on payment, release
+       `approved_amount_gbp - amount_paid` back to the budget.
+    5. **HG-01 with D-1 (time zone).** 1 April 2027 is in British Summer Time, so 09:00
+       local is 08:00 UTC. If the portal compares the UTC `submitted_at` with "09:00", it
+       rejects every submission made between 09:00 and 09:59 local, the peak launch hour,
+       and distorts first-come-first-served. Fix: define the opening time as 09:00
+       Europe/London and convert, or store it as 2027-04-01T08:00:00Z.
+    6. **HG-10 (untestable).** "Cope with peak demand" has no target. Fix: e.g. "supports
+       2,000 concurrent users and 50 submissions/s with p95 page load under 2 s, verified
+       by a load test; a queue page is shown beyond that".
+    7. **HG-02(c) with D-2 (gross vs net income).** The threshold is gross annual
+       income, but D-2 says `amount_gbp` is the amount paid after income tax and
+       National Insurance. A household on £36,000 gross takes home roughly £29,000, so
+       it passes the £31,000 test. Even with correct annualisation (issue 1) the check
+       is wrong. Fix: get gross figures from IVS, or set an equivalent net threshold
+       agreed with the scheme manager.
+    Also worth asking: which benefits count as "qualifying" (HG-02), whether BENEFIT
+    records should be in the income sum at all, and what happens to approvals not
+    completed by 31 March 2028.
+
+- id: reqrev-hotel-channel-manager-api
+  task_type: requirements_review
+  difficulty: hard
+  tags:
+  - trap
+  - concurrency
+  - timezone
+  - numeric
+  - conflicting_requirements
+  - frontier
+  - domain:travel
+  source: synthetic
+  prompt: |
+    Our client, a hotel group, wants us to build a channel manager that sits between its
+    property management system (PMS) and online travel agencies (OTAs). Below is their
+    architect's API proposal. Review it before we start building: list every ambiguity,
+    gap, contradiction or untestable statement, citing the section ID(s), explaining the
+    consequence and proposing a fix. Only list real issues; padding with speculative or
+    invented problems counts against you.
+
+    Channel Manager API — proposal v0.9 (Bluefin Stays)
+
+    CM-01 Context. Bluefin Stays runs 40 hotels in 9 countries, from Lisbon to Bangkok
+          and Auckland. Each hotel has its own PMS instance; room rates in the PMS are in
+          the hotel's local currency. Under our OTA contracts guests can book up to 500
+          days before arrival.
+    CM-02 Availability push. Every 15 minutes each PMS pushes, per room type, the number
+          of rooms still available for each night of the next 365 days. The channel
+          manager forwards this to every connected OTA (currently four).
+    CM-03 Booking. OTAs call `POST /bookings`. The channel manager confirms the booking
+          to the OTA immediately if the last pushed availability is at least 1 for every
+          night of the stay, then forwards it to the PMS asynchronously. Because the PMS
+          is the source of truth for inventory, overbooking cannot occur.
+    CM-04 Booking request: `ota_id`, `ota_booking_ref`, `hotel_id`, `room_type`,
+          `check_in` (date), `check_out` (date), `guests` (array of `{age}`),
+          `total_amount` (decimal), `currency` (ISO 4217; the currency the guest paid
+          the OTA in).
+    CM-05 Retries. OTAs may retry `POST /bookings` after a timeout. To avoid duplicates
+          the channel manager treats a request as a duplicate if a booking already
+          exists with the same `hotel_id`, `room_type`, `check_in` and `check_out`, and
+          returns the existing booking.
+    CM-06 Length of stay. Hotels can set a minimum length of stay (`min_los`) per
+          arrival date. Length of stay is the number of nights: `check_out - check_in`.
+    CM-07 Promotions. The "Stay 4, Pay 3" rate plan applies when the stay is at least 4
+          days; the cheapest night is free.
+    CM-08 Cancellation. Free cancellation until 48 hours before check-in. The channel
+          manager computes the deadline as `check_in` at 00:00 UTC minus 48 hours and
+          rejects later free cancellations.
+    CM-09 Modifications. OTAs change dates with `PUT /bookings/{ota_booking_ref}`. The
+          channel manager re-checks availability only for nights that are added by the
+          change, and releases nights that are removed.
+    CM-10 Rate check. On receipt of a booking, the channel manager rejects it if
+          `total_amount` differs by more than 1% from the PMS rate for the stay (the sum
+          of the PMS nightly rates for the room type over the nights booked).
+    CM-11 Children under 12 stay free when sharing with an adult.
+    CM-12 Errors use RFC 9457 problem+json bodies.
+    CM-13 The API must be scalable.
+  grader:
+    type: all_of
+    parts:
+    - type: contains
+      must_include:
+      - - oversell
+        - over-sell
+        - oversold
+        - double-book
+        - double book
+        - same room twice
+        - last room
+        - race condition
+        - race window
+        - a race
+        - racing
+        - stale
+        - overbooked
+        - final room
+        - both confirm
+        - overbooking is possible
+        - overbooking can
+        - can overbook
+      - - cm-05
+        - cm 05
+        - cm05
+      - - cm-06
+        - cm 06
+        - cm06
+        - cm-07
+        - cm 07
+        - cm07
+      - - cm-08
+        - cm 08
+        - cm08
+      - - cm-10
+        - cm 10
+        - cm10
+      - - cm-13
+        - cm 13
+        - cm13
+      - - 500 day
+        - 500-day
+        - 500 night
+        - 500-night
+        - horizon
+        - '366'
+        - '135'
+    - type: llm_judge
+      rubric: |
+        Planted issues:
+        (a) CM-02+CM-03: confirming on availability up to 15 min old, across 4 OTAs,
+            before the PMS sees it, allows overbooking; the claim is false.
+        (b) CM-05: the duplicate key merges distinct bookings with the same room type
+            and dates; dedupe on ota_id + ota_booking_ref.
+        (c) CM-07 vs CM-06: "4 days" vs nights.
+        (d) CM-08+CM-01: check_in is a hotel-local date; UTC midnight is hours off.
+        (e) CM-10+CM-04: guest currency vs PMS local currency, no FX rule.
+        (f) CM-10+CM-07: CM-10 compares with the undiscounted sum of nightly rates,
+            so every Stay 4 Pay 3 booking (a free night, far over 1%) is rejected.
+        (g) CM-01+CM-02: bookings up to 500 days ahead, availability pushed for 365;
+            nights 366-500 have no availability, so CM-03 can't decide.
+        (h) CM-13 untestable.
+        Fine extras: CM-11 age rule, PMS-rejection path, missing rate plan field.
+        CM-09 re-checking only added nights is correct; saying it must re-check all
+        nights is wrong. Fine CM-09 extras: path key needs ota_id; min_los and rate
+        check on a date change.
+        Score 4+ only if all of (a)-(h) are found and correctly explained with little
+        padding. Score 3 or lower if any is missing or wrong.
+  reference: |
+    1. **CM-02 with CM-03 (overbooking is possible).** Availability is up to 15 minutes
+       old and is shared by four OTAs. Two OTAs can each sell the last room in the same
+       window, and the channel manager confirms both instantly before the PMS sees
+       either. The PMS being the source of truth doesn't help because confirmation
+       happens before it is consulted. Fix: decrement an inventory count in the channel
+       manager atomically on each booking (or hold synchronously in the PMS) and push
+       the new count to all OTAs immediately; define what happens when the PMS later
+       rejects a booking.
+    2. **CM-05 (wrong duplicate key).** Two different guests booking the same room type
+       for the same dates (very common) would be treated as one: the second guest gets
+       the first guest's booking back and no room. Fix: deduplicate on
+       `ota_id` + `ota_booking_ref` (or an `Idempotency-Key` header), never on stay
+       attributes.
+    3. **CM-07 vs CM-06 (days vs nights).** CM-06 defines length of stay in nights, but
+       the promotion says "at least 4 days". A Monday-Thursday stay is 4 days but 3
+       nights. Fix: "at least 4 nights", consistent with `check_out - check_in`.
+    4. **CM-08 with CM-01 (time zone).** `check_in` is a local calendar date at a hotel
+       in one of 9 countries. 00:00 UTC is 07:00 in Bangkok and 12:00/13:00 in Auckland,
+       so the deadline is wrong by hours, differently per hotel, and check-in time
+       (e.g. 15:00) isn't considered. Fix: compute the deadline from the hotel's
+       check-in time in its IANA time zone, minus 48 hours, then convert to UTC.
+    5. **CM-10 with CM-04 and CM-01 (currency mismatch).** `total_amount` is in the
+       guest's payment currency, PMS rates are in the hotel's currency. A booking paid
+       in USD for a Lisbon hotel would always differ by more than 1% and be rejected,
+       unless converted, and no FX source or rate time is stated. Fix: OTAs send the
+       amount in the hotel's currency (the contracted rate), or define the FX source,
+       timestamp and tolerance.
+    6. **CM-13 (untestable).** "Scalable" needs targets, e.g. "handles 50 booking
+       requests/s and availability pushes for 40 hotels x 365 nights within 60 s, p95
+       booking response under 1 s".
+    7. **CM-10 with CM-07 (promotion always fails the rate check).** CM-10 compares
+       `total_amount` with the sum of the PMS nightly rates, but a "Stay 4, Pay 3"
+       booking is that sum minus the cheapest night (about 25% off for a 4-night stay at
+       a flat rate), far beyond the 1% tolerance, so every promotion booking is
+       rejected. Fix: compare with the price of the booked rate plan (send a
+       `rate_plan_id` and have the PMS price the plan, promotion included).
+    8. **CM-01 with CM-02 (booking horizon longer than the push window).** Guests can
+       book 500 days ahead, but availability is pushed only for the next 365 days.
+       For nights 366-500 there is no "last pushed availability", so CM-03 can't
+       decide: either all far-ahead bookings are refused (breaking the OTA contracts)
+       or confirmed blindly. Fix: push 500 days (or the longest OTA horizon), and
+       define the rule for nights with no pushed value (reject, or check the PMS
+       synchronously).
+    Not an issue: CM-09 re-checking only the added nights is correct, since nights
+    already in the booking are held. Minor points on CM-09 that are fair to raise: the
+    path is keyed only by `ota_booking_ref`, which is unique only per OTA, so it needs
+    `ota_id` too; and a date change should re-apply `min_los` (CM-06) and the rate
+    check (CM-10).

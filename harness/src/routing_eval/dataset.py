@@ -14,6 +14,7 @@ from typing import Any
 import yaml
 
 TASK_TYPES = {
+    # seed set (data/tasks.yaml)
     "code_generation",
     "unit_test_generation",
     "code_review",
@@ -22,6 +23,17 @@ TASK_TYPES = {
     "incident_summary",
     "rag_qa",
     "code_explanation",
+    # SDLC set (data/sdlc.yaml): the 15 categories in data/spec/CATEGORY_SPECS.md
+    "stories_and_backlog",
+    "requirements_review",
+    "architecture_decision",
+    "data_api_design",
+    "bug_fix",
+    "refactoring",
+    "code_and_pr_review",
+    "incident_and_logs",
+    "devops_and_dependencies",
+    "quick_facts",
 }
 DIFFICULTIES = {"easy", "medium", "hard"}
 
@@ -32,9 +44,20 @@ GRADER_REQUIRED_KEYS = {
     "sql_result": {"schema"},
     "llm_judge": {"rubric"},
     "contains": {"must_include"},
+    "sql_schema": {"accept", "reject"},
+    "all_of": {"parts"},  # every part must pass, e.g. contains (planted issues) + llm_judge
 }
-# grader types that need task.reference to grade
-GRADERS_NEEDING_REFERENCE = {"sql_result"}
+# grader types that need task.reference to grade (or, for sql_schema, to self-check)
+GRADERS_NEEDING_REFERENCE = {"sql_result", "sql_schema"}
+
+
+def grader_parts(grader: dict[str, Any]) -> list[dict[str, Any]]:
+    """The simple graders inside a grader: its parts for ``all_of``, else itself."""
+    return list(grader["parts"]) if grader.get("type") == "all_of" else [grader]
+
+
+def uses_judge(grader: dict[str, Any]) -> bool:
+    return any(part.get("type") == "llm_judge" for part in grader_parts(grader))
 
 
 @dataclass(frozen=True)
@@ -84,7 +107,16 @@ def validate(tasks: list[Task]) -> None:
         missing = GRADER_REQUIRED_KEYS[gtype] - t.grader.keys()
         if missing:
             problems.append(f"{t.id}: grader '{gtype}' missing {sorted(missing)}")
-        if gtype in GRADERS_NEEDING_REFERENCE and not t.reference:
+            continue
+        for part in grader_parts(t.grader) if gtype == "all_of" else []:
+            ptype = part.get("type")
+            if ptype not in GRADER_REQUIRED_KEYS or ptype == "all_of":
+                problems.append(f"{t.id}: all_of has unknown or nested part '{ptype}'")
+            elif GRADER_REQUIRED_KEYS[ptype] - part.keys():
+                problems.append(f"{t.id}: all_of part '{ptype}' missing "
+                                f"{sorted(GRADER_REQUIRED_KEYS[ptype] - part.keys())}")
+        needs_ref = {p.get("type") for p in grader_parts(t.grader)} & GRADERS_NEEDING_REFERENCE
+        if needs_ref and not t.reference:
             problems.append(f"{t.id}: grader '{gtype}' needs a reference")
     if problems:
         raise DatasetError("Invalid dataset:\n  " + "\n  ".join(problems))

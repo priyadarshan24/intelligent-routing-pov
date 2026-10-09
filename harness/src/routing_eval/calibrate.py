@@ -14,7 +14,7 @@ import statistics
 from pathlib import Path
 
 from .dataset import Task
-from .graders import JUDGE_PASS_SCORE
+from .graders import JUDGE_PASS_SCORE, judge_rubric
 from .runner import latest_records
 
 EXPORT_FIELDS = ["setup", "task_id", "task_type", "difficulty", "prompt", "rubric",
@@ -34,7 +34,7 @@ def export_sample(run_dir: Path, setups: list[str], tasks: list[Task], n: int, o
             task = by_id[r["task_id"]]
             writer.writerow({"setup": r["setup"], "task_id": r["task_id"],
                              "task_type": r["task_type"], "difficulty": r["difficulty"],
-                             "prompt": task.prompt, "rubric": task.grader["rubric"],
+                             "prompt": task.prompt, "rubric": judge_rubric(task),
                              "reference": task.reference or "", "response": r["output_text"],
                              "human_score": ""})
     return len(sample)

@@ -1,0 +1,92 @@
+# Quality rubrics: how good an answer is, separate from whether it is correct.
+#
+# Every answer in these categories gets a quality score from the judge: each dimension
+# 1-5, and `quality` = their mean. Pass/fail (correctness) stays with the task's own grader.
+# One rubric per category (not per task) so scores compare across tasks; the task's
+# reference answer shows the judge what a strong answer looks like.
+#
+# Categories not listed (quick_facts, sql_generation) get no quality score: for a fact or
+# a query, being correct is the quality.
+
+scale: >-
+  5 = what a strong senior practitioner would hand over as is; 4 = good, minor gaps;
+  3 = adequate, clear gaps a reviewer would send back; 2 = weak; 1 = poor or off-task.
+  Score each dimension independently. Judge substance, not length or formatting: do not
+  reward an answer for being longer, and score down padding, repetition, generic advice
+  and invented facts. An answer that is incorrect can still be scored on its quality.
+
+categories:
+  stories_and_backlog:
+    story_quality: Stories are independent, valuable, small enough and well-scoped (INVEST); the split is sensible.
+    acceptance_criteria: Criteria are specific and testable (e.g. Given/When/Then), including edge and failure cases.
+    hidden_requirements: Non-functional, regulatory, data and cross-team concerns are surfaced, not just the obvious feature.
+    sequencing: Dependencies and delivery order are explicit and realistic.
+
+  requirements_review:
+    issue_coverage: Finds the important problems (gaps, conflicts, ambiguities, untestable statements), most serious first.
+    precision: Raises no invented or trivial issues; each issue is grounded in the text.
+    actionability: Each issue comes with a concrete clarification question or proposed fix.
+
+  architecture_decision:
+    decision_fit: The choice follows from the stated constraints and the reasoning shows it.
+    tradeoffs: Alternatives are compared honestly, with the costs and risks of the chosen option.
+    consequences: Operability, migration, failure modes and what would change the decision are covered.
+
+  data_api_design:
+    modelling: Entities, keys and relationships fit the domain; normalisation is appropriate.
+    integrity: Constraints enforce the rules in the database, not just in prose.
+    evolvability: Naming, types and structure would survive realistic change (history, tenancy, growth).
+
+  code_generation:
+    readability: Clear names and structure; easy to review; comments where they help, not everywhere.
+    idiomatic: Uses the language and standard library well; no needless complexity.
+    robustness: Handles edge cases and invalid input beyond what the tests check.
+    efficiency: Sensible algorithmic and resource choices for the stated scale.
+
+  bug_fix:
+    root_cause: Fixes the actual cause, not just the reported symptom; explains it briefly.
+    minimality: The change is focused; no unrelated rewrites or new risks.
+    robustness: Nearby cases that the same mistake could break are handled.
+    readability: The fixed code is clear and easy to review.
+
+  refactoring:
+    behaviour_preserved: Keeps existing behaviour, including quirks the task said to keep.
+    design: The new structure is clearly better for the stated goal (duplication, testability, performance).
+    readability: Clear names and structure; easy to review.
+
+  unit_test_generation:
+    coverage: Tests exercise the important behaviours, boundaries and error paths.
+    clarity: Each test checks one idea, with clear inputs and expectations.
+    maintainability: Tests do not depend on implementation details or duplicate each other needlessly.
+
+  code_and_pr_review:
+    severity_ranking: Finds the critical issues and puts them first; severity is right.
+    precision: No false positives or nitpicks dressed up as problems.
+    actionability: Each finding says why it matters and how to fix it, with specifics.
+
+  incident_and_logs:
+    evidence: Root cause and timeline are backed by specific log lines, times and numbers.
+    alternatives: Red herrings and other candidate causes are ruled out with evidence.
+    impact: Impact is quantified as far as the data allows, without inventing figures.
+    actions: Follow-ups are specific, prioritised and address cause, amplification and detection.
+
+  devops_and_dependencies:
+    diagnosis: Identifies the real problem or risk, with reasoning grounded in the config or advisory.
+    fix_quality: The fix or recommendation is correct, minimal and safe to apply.
+    risk_judgement: Urgency and blast radius are assessed sensibly (exploitable here? what breaks?).
+
+  rag_qa:
+    groundedness: Every claim comes from the provided documents; nothing is invented.
+    citations: Cites the passages relied on; handles superseded or conflicting passages explicitly.
+    clarity: Answers the question directly first, then the necessary detail.
+
+  code_explanation:
+    accuracy: Explains what the code really does, including the subtle behaviour.
+    audience_fit: Pitched at the stated audience; no unnecessary jargon or condescension.
+    insight: Explains why it matters (consequences, risks) and not just a line-by-line paraphrase.
+
+# Seed-set task types share the closest SDLC rubric.
+aliases:
+  user_story: stories_and_backlog
+  code_review: code_and_pr_review
+  incident_summary: incident_and_logs

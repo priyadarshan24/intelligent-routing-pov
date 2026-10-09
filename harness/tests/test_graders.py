@@ -110,3 +110,78 @@ def test_parse_judge_reply_tolerates_surrounding_text():
 def test_parse_judge_reply_rejects_out_of_range():
     with pytest.raises(ValueError):
         parse_judge_reply('{"score": 9}')
+
+
+# ---- sql_schema and all_of (SDLC set) ----
+
+from routing_eval.dataset import DatasetError, Task, validate  # noqa: E402
+
+GOOD_DDL = """
+CREATE TABLE customers (id INTEGER PRIMARY KEY, email TEXT NOT NULL UNIQUE);
+CREATE TABLE orders (
+  id INTEGER PRIMARY KEY,
+  customer_id INTEGER NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+  total_cents INTEGER NOT NULL CHECK (total_cents >= 0));
+"""
+SCHEMA_TASK = Task(
+    id="schema-orders", task_type="data_api_design", difficulty="medium", prompt="p",
+    reference=GOOD_DDL,
+    grader={"type": "sql_schema",
+            "accept": ["INSERT INTO customers VALUES (1, 'a@x.com');",
+                       "INSERT INTO orders VALUES (10, 1, 500);"],
+            "reject": ["INSERT INTO customers VALUES (2, 'a@x.com');",       # duplicate email
+                       "INSERT INTO orders VALUES (11, 99, 100);",           # unknown customer
+                       "INSERT INTO orders VALUES (12, 1, -1);"],            # negative total
+            "checks": [{"setup": "DELETE FROM customers WHERE id = 1;",
+                        "query": "SELECT count(*) FROM orders", "rows": [[0]]}]})
+
+
+def test_sql_schema_reference_passes():
+    assert grade(SCHEMA_TASK, fenced("sql", GOOD_DDL)).passed
+
+
+def test_sql_schema_missing_constraints_fail():
+    weak = GOOD_DDL.replace(" UNIQUE", "").replace(" ON DELETE CASCADE", "")
+    result = grade(SCHEMA_TASK, fenced("sql", weak))
+    assert not result.passed
+    assert result.detail == {"reject_accepted": [0], "checks_wrong": [0]}
+    assert result.score == pytest.approx(4 / 6)
+
+
+def test_sql_schema_bad_ddl_scores_zero():
+    result = grade(SCHEMA_TASK, fenced("sql", "CREATE TABL oops;"))
+    assert not result.passed and result.score == 0 and "DDL error" in result.detail["error"]
+
+
+def _all_of(judge_rubric: str = "Names the trade-off.") -> Task:
+    return Task(id="t", task_type="requirements_review", difficulty="easy", prompt="p",
+                grader={"type": "all_of", "parts": [
+                    {"type": "llm_judge", "rubric": judge_rubric},
+                    {"type": "contains", "must_include": ["timezone", ["refund", "chargeback"]]}]})
+
+
+def test_all_of_needs_every_part():
+    answer = "The timezone is unclear and refund rules conflict."
+    assert grade(_all_of(), answer, _judge_returning(5)).passed
+    low = grade(_all_of(), answer, _judge_returning(3))
+    assert not low.passed and low.score == pytest.approx((1 + 0.5) / 2)
+
+
+def test_all_of_skips_judge_when_objective_part_fails():
+    def judge(prompt):
+        raise AssertionError("judge should not be called")
+    result = grade(_all_of(), "Only the timezone is unclear.", judge)
+    assert not result.passed and result.detail["judge_skipped"]
+
+
+def test_validate_rejects_bad_all_of_part():
+    bad = Task(id="b", task_type="quick_facts", difficulty="easy", prompt="p",
+               grader={"type": "all_of", "parts": [{"type": "contains"}]})
+    with pytest.raises(DatasetError, match="missing"):
+        validate([bad])
+
+
+def test_validate_requires_reference_for_sql_schema():
+    with pytest.raises(DatasetError, match="needs a reference"):
+        validate([Task(id="s", task_type="data_api_design", difficulty="easy", prompt="p",
+                       grader={"type": "sql_schema", "accept": [], "reject": []})])

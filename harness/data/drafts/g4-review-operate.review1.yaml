@@ -1,0 +1,93 @@
+round: 1
+summary: >-
+  The batch hits the spec's difficulty mix (2 easy, 2 medium with traps, 2 hard, 1 frontier),
+  uses session patterns 1 and 2, and covers TS/Kotlin/Java/K8s across retail, insurance,
+  banking, logistics, telecom and healthcare. validate --check-references passes. The main
+  problem is C3: in four of six tasks, a correct answer worded a little differently fails the
+  contains grader (e.g. "new TLS certificate", "4,200m", "TARGET_VERSION: corvid-databind:2.9.7",
+  "query parameter"). The only frontier task also gives away both of its traps in the prompt,
+  so the label isn't credible.
+tasks:
+  - id: review-product-search-ilike
+    verdict: revise
+    failed_checks: [C3]
+    evidence: >-
+      Reference passes. Wrong answers fail as expected: "escape single quotes and keep
+      interpolating" fails on the param group, and "looks fine" fails on "injection". But a
+      correct answer that says "use a bound query parameter" and fixes it with knex
+      whereILike (no literal $2) fails, because "parameteri" doesn't match "parameter" or
+      "bound query parameter". The risk is low, since most answers will show $2 in the code,
+      but it is a real false fail. Easy label and rubric are fine.
+    fixes:
+      - "Add 'query parameter', 'bind parameter', 'bound parameter', 'parameter binding' and 'bind it' to the second must_include group. Plain 'parameter' should stay out, because a wrong answer saying 'storeId is a parameter' would then match."
+  - id: review-pr-triage-claim-payout
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      Reference passes. The trap answer (C1: ACT, accepting the index drop) fails on the C1
+      group. Treating C5 as optional (C5: NIT) fails. A correct answer worded differently,
+      with a 'Triage:' header and different reasons, passes. All six labels are defensible:
+      C6 really is PUSHBACK, because .get() turns the 404 into a 500. The C1 trap is real and
+      not leaked. The medium/trap/false_premise tags fit. Nit: a strong answer may also say
+      that a catch-then-query after a constraint violation fails inside an aborted
+      @Transactional Postgres transaction. The rubric doesn't penalise that, which is right.
+    fixes: []
+  - id: incident-ledger-cert-expiry
+    verdict: revise
+    failed_checks: [C3]
+    evidence: >-
+      Reference passes, and 'ANSWER: payments-api' fails. But two correct three-sentence
+      updates fail the fix-phrase group: 'issue and deploy a new TLS certificate for ledger-svc'
+      ('new certificate' doesn't match 'new TLS certificate') and 'deploy a valid certificate
+      for ledger-svc'. That group is also weak at discriminating: an answer recommending
+      InsecureSkipVerify 'until the cert is renewed' passes it, so only the judge stops it.
+    fixes:
+      - "Widen the fix group to ['renew', 'rotat', 'reissue', 're-issue', 'new tls cert', 'new cert', 'new certificate', 'fresh cert', 'valid cert', 'valid tls cert', 'replace the cert', 'replace its cert', 'replace the tls cert', 'issue a new', 'updated cert'], or drop the group and let the judge check the fix. The ANSWER line already checks the service."
+  - id: incident-quote-retry-storm-tz
+    verdict: revise
+    failed_checks: [C5, C7]
+    evidence: >-
+      Facts check out: 20:32:10+0530 = 15:02:10Z, 21:01:40+0530 = 15:31:40Z, and retry
+      amplification 1.1k -> 4.4k with 4 attempts. Reference passes. A 'TRIGGER_UTC: 20:32'
+      answer (no conversion) fails, as do 15:03 (first symptom) and 15:09/yes (deploy). A
+      correct answer with markdown bold and 'No' passes. But this is the group's only
+      frontier task, and both traps are given away. The prompt says 'catalog-svc is called by
+      the web front end ..., not by quote-svc', which answers DEPLOY_CAUSE outright. The
+      rate-engine header says 'host runs with TZ=Asia/Kolkata' and every line also carries
+      +0530. Errors also start before the deploy. Sonnet-class models will very likely pass,
+      so 'frontier' (and arguably 'hard') isn't credible.
+    fixes:
+      - "Remove the sentence 'catalog-svc is called by the web front end for product pages, not by quote-svc.' Keep the request-path line so the topology can still be worked out but isn't stated."
+      - "Drop '(host runs with TZ=Asia/Kolkata)' from the rate-engine header, and log rate-engine lines without an offset (e.g. '2026-09-21 20:32:10.418'). Put the zone in a buried line, e.g. a startup line '... JVM user.timezone=Asia/Kolkata' early in the rate-engine log."
+      - "To earn 'frontier', add a second plausible trigger the model must rule out, e.g. a quote-svc config line at ~15:01Z that changes something irrelevant, or a rate-engine GC pause. Or keep the label honest: tag this hard without frontier and move frontier to another task in the group."
+  - id: devops-sca-databind-transitive
+    verdict: revise
+    failed_checks: [C3, C5]
+    evidence: >-
+      Reasoning and reference are sound: on the runtime classpath, preconditions not met (Id.NAME
+      only, serde uses the app mapper), 3.x needs Java 21, and a Gradle constraint gives 2.9.7.
+      Reference passes. P1/3.1.2 fails, and P2 with 'upgrade lumen-kafka-serde to 5.3.0'
+      fails. But a correct answer ending 'TARGET_VERSION: corvid-databind:2.9.7' (the
+      group:artifact:version form without the group id) fails. The 'recency' tag is wrong: the
+      library, CVE and versions are invented and fully given in the prompt, so nothing depends
+      on version knowledge.
+    fixes:
+      - "Add the alternatives 'target_version: corvid-databind:2.9.7', 'target_version: v2.9.7' and 'target_version: com.corvid:corvid-databind 2.9.7' to the second group."
+      - "Remove the 'recency' tag. Tag the trap as e.g. [trap, security, edge_case] instead: the trap is choosing the minimal compatible patch over 'latest'."
+  - id: devops-rollout-stuck-quota
+    verdict: revise
+    failed_checks: [C3]
+    evidence: >-
+      Arithmetic verified step by step: 2500 -> surge 3300 -> 2800 -> 3600 -> 3100 -> 3900 ->
+      3400 -> surge 4200 > 4000. This matches DESIRED 4 / CURRENT 3 and the old RS at 1.
+      Memory and pod quotas aren't binding. Reference passes. 'ANSWER: readiness-probe' fails,
+      and a bare 'ANSWER: resource-quota' with no arithmetic fails (good). But correct answers
+      fail too: one that writes '3,400m ... 4,200m' with thousands separators, and one that
+      argues from headroom ('only 600m left, a new pod needs 800m'). Hard label and
+      false_premise/numeric tags fit. Nit: the rubric's 'nodes have spare CPU' (from kubectl
+      top usage) is weak evidence. The stronger argument is that no Pending pod exists, so the
+      pod was never admitted. The judge should accept either.
+    fixes:
+      - "Change the arithmetic group to ['4200', '4,200', '4.2', '3400', '3,400', '3.4', '600m', '0.6 core', '600 millicores']."
+      - "Optional: add to the rubric: 'Accept either kubectl top headroom or the absence of a Pending pod as evidence against node capacity.'"
+      - "Optional: retag 'k8s' as 'stack:k8s' (or similar) to match the prefixed tag style."

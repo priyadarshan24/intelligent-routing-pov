@@ -1,0 +1,627 @@
+# Pilot batch, group 2 (Build): code_generation, bug_fix, refactoring. 2 tasks each.
+# Mix: easy x2 (codegen-parse-parcel-dimensions, bugfix-statement-page-count),
+#      medium+trap x2 (bugfix-meter-summary-generator, refactor-shipping-rate-table),
+#      hard x2 (codegen-clinic-free-slots [frontier], refactor-cdr-dedupe-linear).
+
+tasks:
+
+  # ---------------------------------------------------------------- code_generation
+  - id: codegen-parse-parcel-dimensions
+    task_type: code_generation
+    difficulty: easy
+    tags: [domain:logistics]
+    source: synthetic
+    prompt: |
+      We're building the parcel intake API for a logistics client (Northwind Freight). Shippers
+      type parcel dimensions into a free-text field and we need to normalise them.
+
+      Write a Python function `parse_dimensions(text: str) -> tuple[int, int, int]` that parses
+      a string of three dimensions plus a unit and returns (length, width, height) in whole
+      millimetres.
+
+      Rules:
+      - Format: three positive numbers separated by `x`, `X` or `×`, followed by a unit.
+        Whitespace around the separators and before the unit is optional, and leading or
+        trailing whitespace is ignored.
+      - Numbers may be integers or decimals with a `.` (e.g. `12.5`).
+      - Units: `mm`, `cm` or `m`, case-insensitive.
+      - Convert to millimetres and round to the nearest whole millimetre.
+      - Keep the order the dimensions were given in (don't sort them).
+      - Raise `ValueError` for anything else: missing unit, unknown unit, not exactly three
+        numbers, a zero dimension, or an empty string.
+
+      Examples: `"30 x 20 x 10 cm"` -> `(300, 200, 100)`; `"450X300X120mm"` -> `(450, 300, 120)`;
+      `"0.6 × 0.4 × 0.25 M"` -> `(600, 400, 250)`.
+
+      Return only the code in a ```python block.
+    grader:
+      type: python_tests
+      tests: |
+        assert parse_dimensions("30 x 20 x 10 cm") == (300, 200, 100)
+        assert parse_dimensions("450X300X120mm") == (450, 300, 120)
+        assert parse_dimensions("0.6 × 0.4 × 0.25 M") == (600, 400, 250)
+        assert parse_dimensions("  12.5x8x3 CM  ") == (125, 80, 30)
+        assert parse_dimensions("1 x 2 x 3 m") == (1000, 2000, 3000)
+        assert parse_dimensions("10x40x20cm") == (100, 400, 200)
+        assert parse_dimensions("1.001 x 0.5 x 0.3 m") == (1001, 500, 300)
+        assert parse_dimensions("0.57 x 1 x 1 cm") == (6, 10, 10)
+        r = parse_dimensions("5 x 5 x 5 mm")
+        assert r == (5, 5, 5) and all(type(v) is int for v in r)
+        for bad in ["", "30 x 20 cm", "30 x 20 x 10", "30 x 20 x 10 in", "30 x 0 x 10 cm",
+                    "30 x 20 x 10 x 5 cm", "a x b x c cm"]:
+            try:
+                parse_dimensions(bad)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError(f"expected ValueError for {bad!r}")
+    reference: |
+      import re
+
+      _PATTERN = re.compile(
+          r"^\s*(\d+(?:\.\d+)?)\s*[xX×]\s*(\d+(?:\.\d+)?)\s*[xX×]\s*(\d+(?:\.\d+)?)\s*(mm|cm|m)\s*$",
+          re.IGNORECASE,
+      )
+      _FACTOR = {"mm": 1, "cm": 10, "m": 1000}
+
+
+      def parse_dimensions(text: str) -> tuple[int, int, int]:
+          match = _PATTERN.match(text)
+          if not match:
+              raise ValueError(f"cannot parse dimensions: {text!r}")
+          factor = _FACTOR[match.group(4).lower()]
+          dims = tuple(round(float(match.group(i)) * factor) for i in (1, 2, 3))
+          if any(d <= 0 for d in dims):
+              raise ValueError("dimensions must be positive")
+          return dims
+
+  - id: codegen-clinic-free-slots
+    task_type: code_generation
+    difficulty: hard
+    tags: [trap, timezone, edge_case, frontier, domain:healthcare]
+    source: synthetic
+    prompt: |
+      For a UK private-clinic booking service we need the availability calculation that feeds
+      the "pick a time" screen. All clinics are in the UK (`Europe/London`).
+
+      Write a Python function:
+
+      ```python
+      def free_slots(
+          day: date,
+          blocks: list[tuple[time, time]],
+          bookings: list[tuple[datetime, datetime]],
+          slot_minutes: int,
+          buffer_minutes: int = 0,
+      ) -> list[datetime]:
+      ```
+
+      - `blocks` are a clinician's working blocks as UK local wall-clock times on `day`. If a
+        block's end is less than or equal to its start, the block runs overnight and ends on
+        the following day. Resolve local times with `zoneinfo.ZoneInfo("Europe/London")`
+        using its default behaviour (fold=0).
+      - Each block is cut into back-to-back slots of `slot_minutes` minutes, starting at the
+        block start. A slot is offered only if it ends at or before the block end. Slot length
+        is real elapsed time (a 60-minute appointment is 60 minutes of the patient's time).
+      - `bookings` are existing appointments as timezone-aware datetimes, possibly in
+        different UTC offsets (some come from a partner system in other time zones). Each is
+        half-open `[start, end)`. After every booking the room needs `buffer_minutes` of
+        cleaning time, so a booking makes `[start, end + buffer)` unavailable.
+      - A slot `[s, s + slot_minutes)` is free if it does not overlap any unavailable range.
+        Touching is not overlapping.
+      - Return the start times of all free slots across all blocks as timezone-aware UTC
+        datetimes (offset zero), sorted ascending, without duplicates (blocks may overlap).
+      - Standard library only.
+
+      Return only the code in a ```python block.
+    grader:
+      type: python_tests
+      tests: |
+        from datetime import date, time, datetime, timedelta, timezone
+
+        def Z(y, mo, d, h, mi=0):
+            return datetime(y, mo, d, h, mi, tzinfo=timezone.utc)
+
+        # Summer (BST): booking 09:30-10:00 local, given in UTC
+        summer = [(Z(2026, 6, 10, 8, 30), Z(2026, 6, 10, 9, 0))]
+        assert free_slots(date(2026, 6, 10), [(time(9), time(11))], summer, 30) == [
+            Z(2026, 6, 10, 8), Z(2026, 6, 10, 9), Z(2026, 6, 10, 9, 30)]
+        # Cleaning buffer pushes the next slot out
+        assert free_slots(date(2026, 6, 10), [(time(9), time(11))], summer, 30, 10) == [
+            Z(2026, 6, 10, 8), Z(2026, 6, 10, 9, 30)]
+        # Booking given in +05:30 (14:00 IST == 08:30 UTC)
+        ist = timezone(timedelta(hours=5, minutes=30))
+        b = [(datetime(2026, 6, 10, 14, 0, tzinfo=ist), datetime(2026, 6, 10, 14, 30, tzinfo=ist))]
+        assert free_slots(date(2026, 6, 10), [(time(9), time(10))], b, 30) == [Z(2026, 6, 10, 8)]
+        # A slot must fit inside the block
+        assert free_slots(date(2026, 6, 10), [(time(9), time(10, 45))], [], 30) == [
+            Z(2026, 6, 10, 8), Z(2026, 6, 10, 8, 30), Z(2026, 6, 10, 9)]
+        # Winter (GMT) and the spring-forward day itself
+        assert free_slots(date(2026, 1, 15), [(time(9), time(10))], [], 30) == [
+            Z(2026, 1, 15, 9), Z(2026, 1, 15, 9, 30)]
+        assert free_slots(date(2026, 3, 29), [(time(9), time(10))], [], 30) == [
+            Z(2026, 3, 29, 8), Z(2026, 3, 29, 8, 30)]
+        # Overnight block across the autumn clock change (25 Oct 2026, 02:00 BST -> 01:00 GMT):
+        # 22:00 BST to 03:00 GMT is six real hours.
+        night = free_slots(date(2026, 10, 24), [(time(22), time(3))], [], 60)
+        assert night == [Z(2026, 10, 24, 21), Z(2026, 10, 24, 22), Z(2026, 10, 24, 23),
+                         Z(2026, 10, 25, 0), Z(2026, 10, 25, 1), Z(2026, 10, 25, 2)], night
+        # Same night with a booking in the repeated hour (01:00-02:00 UTC)
+        nb = [(Z(2026, 10, 25, 1), Z(2026, 10, 25, 2))]
+        assert free_slots(date(2026, 10, 24), [(time(22), time(3))], nb, 60) == [
+            Z(2026, 10, 24, 21), Z(2026, 10, 24, 22), Z(2026, 10, 24, 23),
+            Z(2026, 10, 25, 0), Z(2026, 10, 25, 2)]
+        # Overlapping blocks: union, no duplicates
+        assert free_slots(date(2026, 1, 15), [(time(9), time(10)), (time(9, 30), time(10, 30))], [], 30) == [
+            Z(2026, 1, 15, 9), Z(2026, 1, 15, 9, 30), Z(2026, 1, 15, 10)]
+        # Returned values are UTC
+        res = free_slots(date(2026, 6, 10), [(time(9), time(10))], [], 30)
+        assert res and all(s.utcoffset() == timedelta(0) for s in res)
+        assert free_slots(date(2026, 6, 10), [], summer, 30) == []
+    reference: |
+      from datetime import date, datetime, time, timedelta, timezone
+      from zoneinfo import ZoneInfo
+
+      LONDON = ZoneInfo("Europe/London")
+
+
+      def free_slots(day: date, blocks: list[tuple[time, time]],
+                     bookings: list[tuple[datetime, datetime]],
+                     slot_minutes: int, buffer_minutes: int = 0) -> list[datetime]:
+          slot = timedelta(minutes=slot_minutes)
+          buffer = timedelta(minutes=buffer_minutes)
+          # Do all arithmetic in UTC: adding a timedelta to a ZoneInfo-aware datetime is
+          # wall-clock arithmetic, which is wrong across a clock change.
+          busy = [(s.astimezone(timezone.utc), (e + buffer).astimezone(timezone.utc))
+                  for s, e in bookings]
+          free: set[datetime] = set()
+          for block_start, block_end in blocks:
+              end_day = day if block_end > block_start else day + timedelta(days=1)
+              start = datetime.combine(day, block_start, tzinfo=LONDON).astimezone(timezone.utc)
+              end = datetime.combine(end_day, block_end, tzinfo=LONDON).astimezone(timezone.utc)
+              s = start
+              while s + slot <= end:
+                  if all(not (s < b_end and b_start < s + slot) for b_start, b_end in busy):
+                      free.add(s)
+                  s += slot
+          return sorted(free)
+
+  # ---------------------------------------------------------------- bug_fix
+  - id: bugfix-statement-page-count
+    task_type: bug_fix
+    difficulty: easy
+    tags: [pattern:session, domain:banking]
+    source: session-pattern
+    prompt: |
+      Bug from the retail-banking app backlog:
+
+      > **Statement screen hides the last transactions.** A customer with 30 transactions in
+      > March sees "Page 1 of 1" and 25 rows; there's no way to reach the other 5. Customers
+      > with exactly 25 or 50 transactions look fine.
+
+      This is the helper the statement API uses:
+
+      ```python
+      def paginate(transactions: list, page: int, per_page: int = 25) -> tuple[list, int]:
+          """Return (items_on_page, total_pages). Pages are 1-based.
+
+          An empty list has total_pages == 0. A page past the end returns an empty list.
+          Raise ValueError if page < 1 or per_page < 1.
+          """
+          if page < 1 or per_page < 1:
+              raise ValueError("page and per_page must be >= 1")
+          total_pages = len(transactions) // per_page
+          start = (page - 1) * per_page
+          return transactions[start:start + per_page], total_pages
+      ```
+
+      Fix the bug. Keep the signature and the documented behaviour. Return only the fixed
+      function in a ```python block.
+    grader:
+      type: python_tests
+      tests: |
+        tx = list(range(30))
+        assert paginate(tx, 1) == (list(range(25)), 2)
+        assert paginate(tx, 2) == (list(range(25, 30)), 2)
+        assert paginate(tx, 3) == ([], 2)
+        assert paginate(list(range(25)), 1) == (list(range(25)), 1)
+        assert paginate(list(range(50)), 2)[1] == 2
+        assert paginate(list(range(51)), 3) == ([50], 3)
+        assert paginate([], 1) == ([], 0)
+        assert paginate(list(range(7)), 2, per_page=3) == ([3, 4, 5], 3)
+        assert paginate(list(range(1)), 1) == ([0], 1)
+        for args in [(tx, 0), (tx, 1, 0)]:
+            try:
+                paginate(*args)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError(f"expected ValueError for {args[1:]}")
+    reference: |
+      def paginate(transactions: list, page: int, per_page: int = 25) -> tuple[list, int]:
+          """Return (items_on_page, total_pages). Pages are 1-based.
+
+          An empty list has total_pages == 0. A page past the end returns an empty list.
+          Raise ValueError if page < 1 or per_page < 1.
+          """
+          if page < 1 or per_page < 1:
+              raise ValueError("page and per_page must be >= 1")
+          total_pages = (len(transactions) + per_page - 1) // per_page
+          start = (page - 1) * per_page
+          return transactions[start:start + per_page], total_pages
+
+  - id: bugfix-meter-summary-generator
+    task_type: bug_fix
+    difficulty: medium
+    tags: [trap, edge_case, false_premise, pattern:session, domain:energy]
+    source: session-pattern
+    prompt: |
+      I'm on the smart-meter analytics team at an energy retailer. Since we switched the
+      nightly job from loading readings into a list to streaming them from the meter-data
+      service, it crashes for some meters:
+
+      ```
+      Traceback (most recent call last):
+        File "jobs/nightly_usage.py", line 41, in run
+          summary = summarise_readings(r for r in client.stream(meter_id, day) if r[1] is not None)
+        File "usage/summary.py", line 14, in summarise_readings
+          peak = max(kwh for _, kwh in readings)
+      ValueError: max() arg is an empty sequence
+      ```
+
+      Ops think these are meters that sent no data that day, so please add a guard for the
+      empty case. The unit tests (which pass lists) are all green. Here's the function:
+
+      ```python
+      def summarise_readings(readings):
+          """Summarise half-hourly readings for one meter-day.
+
+          readings: iterable of (timestamp, kwh) tuples.
+          Returns {"count": int, "total_kwh": float, "peak_kwh": float}, with
+          total_kwh rounded to 3 dp. No readings -> count 0, total 0.0, peak 0.0.
+          """
+          if not readings:
+              return {"count": 0, "total_kwh": 0.0, "peak_kwh": 0.0}
+          total = sum(kwh for _, kwh in readings)
+          count = sum(1 for _ in readings)
+          peak = max(kwh for _, kwh in readings)
+          return {"count": count, "total_kwh": round(total, 3), "peak_kwh": peak}
+      ```
+
+      Return the fixed `summarise_readings` in a ```python block. It must keep working when
+      called with a list.
+    grader:
+      type: python_tests
+      tests: |
+        rows = [("00:00", 0.25), ("00:30", 0.5), ("01:00", 1.125), ("01:30", 0.0)]
+        expected = {"count": 4, "total_kwh": 1.875, "peak_kwh": 1.125}
+        assert summarise_readings(rows) == expected
+        assert summarise_readings(iter(rows)) == expected
+        assert summarise_readings(r for r in rows if r[1] is not None) == expected
+        assert summarise_readings([]) == {"count": 0, "total_kwh": 0.0, "peak_kwh": 0.0}
+        assert summarise_readings(iter([])) == {"count": 0, "total_kwh": 0.0, "peak_kwh": 0.0}
+        assert summarise_readings(r for r in [] ) == {"count": 0, "total_kwh": 0.0, "peak_kwh": 0.0}
+        one = summarise_readings(x for x in [("00:00", 0.1), ("00:30", 0.2)])
+        assert one == {"count": 2, "total_kwh": 0.3, "peak_kwh": 0.2}, one
+        assert summarise_readings([("00:00", 0.0)]) == {"count": 1, "total_kwh": 0.0, "peak_kwh": 0.0}
+        t = tuple(rows)
+        assert summarise_readings(t) == expected
+    reference: |
+      def summarise_readings(readings):
+          """Summarise half-hourly readings for one meter-day.
+
+          readings: iterable of (timestamp, kwh) tuples (a list or a one-shot generator).
+          Returns {"count": int, "total_kwh": float, "peak_kwh": float}, with
+          total_kwh rounded to 3 dp. No readings -> count 0, total 0.0, peak 0.0.
+          """
+          # The real bug: a generator is always truthy and can only be iterated once, so the
+          # first sum() exhausted it and max() then saw nothing. Single pass fixes both.
+          count = 0
+          total = 0.0
+          peak = None
+          for _, kwh in readings:
+              count += 1
+              total += kwh
+              if peak is None or kwh > peak:
+                  peak = kwh
+          if count == 0:
+              return {"count": 0, "total_kwh": 0.0, "peak_kwh": 0.0}
+          return {"count": count, "total_kwh": round(total, 3), "peak_kwh": peak}
+
+  # ---------------------------------------------------------------- refactoring
+  - id: refactor-shipping-rate-table
+    task_type: refactoring
+    difficulty: medium
+    tags: [trap, edge_case, domain:retail]
+    source: synthetic
+    prompt: |
+      This function in our e-commerce checkout service has grown a nest of conditionals and
+      every rate change means editing code. Refactor it so the rates live in a module-level
+      dict called `RATES`, keyed by zone (`"UK"`, `"EU"`, `"ROW"`), and the function looks the
+      price up from that table instead of using per-zone if/elif chains. Merchants are billed
+      from these prices under existing contracts, so every input must produce exactly the
+      same result (or the same exception type) as today. Keep the signature.
+
+      ```python
+      def shipping_cost_pence(zone: str, weight_kg: float, express: bool = False) -> int:
+          if zone == "UK":
+              if weight_kg <= 2:
+                  cost = 395
+              elif weight_kg <= 10:
+                  cost = 695
+              elif weight_kg <= 30:
+                  cost = 1295
+              else:
+                  raise ValueError("parcel too heavy")
+          elif zone == "EU":
+              if weight_kg < 2:
+                  cost = 895
+              elif weight_kg < 10:
+                  cost = 1495
+              elif weight_kg <= 30:
+                  cost = 2995
+              else:
+                  raise ValueError("parcel too heavy")
+          elif zone == "ROW":
+              if weight_kg <= 2:
+                  cost = 1295
+              elif weight_kg <= 10:
+                  cost = 2495
+              else:
+                  raise ValueError("parcel too heavy")
+          else:
+              raise ValueError(f"unknown zone {zone}")
+          if express:
+              if zone == "UK":
+                  cost = cost + 500
+              else:
+                  cost = cost * 2
+          return cost
+      ```
+
+      Return the refactored module (the `RATES` table and the function) in a ```python block.
+    grader:
+      type: python_tests
+      tests: |
+        import math
+        assert isinstance(RATES, dict) and set(RATES) == {"UK", "EU", "ROW"}
+        cases = {
+            ("UK", 0.5): 395, ("UK", 2): 395, ("UK", 2.01): 695, ("UK", 10): 695,
+            ("UK", 10.5): 1295, ("UK", 30): 1295, ("UK", 0): 395,
+            ("EU", 1.99): 895, ("EU", 2): 1495, ("EU", 9.99): 1495, ("EU", 10): 2995,
+            ("EU", 30): 2995, ("EU", 1.995): 895, ("EU", 9.995): 1495,
+            ("UK", 2.001): 695,
+            ("ROW", 2): 1295, ("ROW", 2.5): 2495, ("ROW", 10): 2495, ("ROW", 2.001): 2495,
+            # Just below / just above the limits: no finite epsilon encodes these correctly
+            ("EU", math.nextafter(2, 0)): 895, ("EU", math.nextafter(10, 0)): 1495,
+            ("UK", math.nextafter(2, 3)): 695,
+        }
+        for (zone, kg), pence in cases.items():
+            got = shipping_cost_pence(zone, kg)
+            assert got == pence, (zone, kg, got, pence)
+        assert shipping_cost_pence("UK", 2, express=True) == 895
+        assert shipping_cost_pence("UK", 30, True) == 1795
+        assert shipping_cost_pence("EU", 2, express=True) == 2990
+        assert shipping_cost_pence("ROW", 10, express=True) == 4990
+        for args in [("UK", 30.01), ("EU", 31), ("ROW", 10.01), ("ROW", 20), ("US", 1), ("uk", 1),
+                     ("ROW", math.nextafter(10, 11))]:
+            try:
+                shipping_cost_pence(*args)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError(f"expected ValueError for {args}")
+        try:
+            shipping_cost_pence("XX", 1, express=True)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("unknown zone with express should raise")
+        # The function must really look prices up in RATES: removing a zone makes it unknown.
+        import copy
+        _saved = copy.deepcopy(RATES)
+        RATES.pop("ROW")
+        try:
+            shipping_cost_pence("ROW", 1)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("shipping_cost_pence does not read RATES")
+        finally:
+            RATES.clear()
+            RATES.update(_saved)
+    reference: |
+      # Each band is (max_weight_kg, max_inclusive, pence). EU's lower bands are exclusive
+      # of their upper limit, unlike UK/ROW; that is existing billed behaviour, kept as-is.
+      RATES = {
+          "UK": [(2, True, 395), (10, True, 695), (30, True, 1295)],
+          "EU": [(2, False, 895), (10, False, 1495), (30, True, 2995)],
+          "ROW": [(2, True, 1295), (10, True, 2495)],
+      }
+
+      EXPRESS_SURCHARGE_PENCE = {"UK": 500}  # other zones double the price
+
+
+      def shipping_cost_pence(zone: str, weight_kg: float, express: bool = False) -> int:
+          if zone not in RATES:
+              raise ValueError(f"unknown zone {zone}")
+          for limit, inclusive, pence in RATES[zone]:
+              if weight_kg < limit or (inclusive and weight_kg == limit):
+                  cost = pence
+                  break
+          else:
+              raise ValueError("parcel too heavy")
+          if express:
+              cost = cost + EXPRESS_SURCHARGE_PENCE[zone] if zone in EXPRESS_SURCHARGE_PENCE else cost * 2
+          return cost
+
+  - id: refactor-cdr-dedupe-linear
+    task_type: refactoring
+    difficulty: hard
+    tags: [trap, edge_case, domain:telecom]
+    source: synthetic
+    prompt: |
+      Our telecom billing pipeline deduplicates call detail records (CDRs) before rating.
+      The function below is correct as far as billing is concerned, but it's quadratic and
+      the nightly batch (around 2 million CDRs) now runs for hours. Rewrite it to run in
+      linear time. Billing reconciliation compares outputs record by record, so for every
+      input the feed can produce the result must be identical to today's: the same record
+      objects, in the same order. Don't mutate the input. Keep `dedupe_cdrs` and its
+      signature; you can change or remove the helpers.
+
+      The mediation platform guarantees that records arrive sorted by `start` ascending
+      (equal starts are possible), and every `start` is ISO-8601 UTC ending in `Z`, possibly
+      with fractional seconds. You may rely on both.
+
+      ```python
+      from datetime import datetime
+
+
+      def _norm(msisdn):
+          if not msisdn:
+              return ""
+          m = msisdn.replace(" ", "")
+          if m.startswith("+44"):
+              m = "0" + m[3:]
+          return m
+
+
+      def _start(record):
+          return datetime.fromisoformat(record["start"])
+
+
+      def dedupe_cdrs(records: list[dict]) -> list[dict]:
+          """Records are dicts with "msisdn", "start" and "duration" (seconds, may be None).
+          A record is a duplicate of a record already kept when the normalised MSISDN matches
+          and the starts are at most 60 seconds apart; keep the one with the longest duration."""
+          result = []
+          for r in records:
+              msisdn = _norm(r.get("msisdn"))
+              dup = False
+              if msisdn:
+                  for i, e in enumerate(result):
+                      if (_norm(e.get("msisdn")) == msisdn
+                              and abs((_start(r) - _start(e)).total_seconds()) <= 60):
+                          dup = True
+                          if (r.get("duration") or 0) > (e.get("duration") or 0):
+                              result[i] = r
+                          break
+              if not dup:
+                  result.append(r)
+          return result
+      ```
+
+      Return the refactored code in a ```python block.
+    grader:
+      type: python_tests
+      tests: |
+        import copy, time as _t
+
+        def rec(m, s, d):
+            return {"msisdn": m, "start": s, "duration": d}
+
+        # No MSISDN: never deduplicated
+        e1 = rec("", "2026-03-01T09:00:00Z", 5)
+        e2 = rec(None, "2026-03-01T09:00:00Z", 5)
+        e3 = rec(None, "2026-03-01T09:00:10Z", 99)
+        # Chain: b replaces a in a's slot and becomes the anchor; c is 50 s from b (dup, shorter)
+        a = rec("+44 7700 900123", "2026-03-01T10:00:00Z", 30)
+        b = rec("07700900123", "2026-03-01T10:00:50Z", 45)
+        c = rec("0770 0900 123", "2026-03-01T10:01:40Z", 10)
+        # Compare with the kept record, not the last one seen: q is dropped, s is 100 s from p
+        p = rec("07700900200", "2026-03-01T11:00:00Z", 30)
+        q = rec("07700900200", "2026-03-01T11:00:50Z", 10)
+        s = rec("07700900200", "2026-03-01T11:01:40Z", 5)
+        # Interleaved MSISDNs
+        x1 = rec("07700900301", "2026-03-01T12:00:00Z", 5)
+        y1 = rec("07700900302", "2026-03-01T12:00:10Z", 5)
+        x2 = rec("+447700900301", "2026-03-01T12:00:40Z", 9)   # replaces x1 in place
+        y2 = rec("07700900302", "2026-03-01T12:01:20Z", 1)     # 70 s from y1 -> separate
+        x3 = rec("07700900301", "2026-03-01T12:01:30Z", 1)     # 50 s from x2 -> dropped
+        # Boundaries: exactly 60 s is a duplicate, 60.5 s is not; minute boundary doesn't matter
+        t1 = rec("07700900400", "2026-03-01T13:00:00Z", 1)
+        t2 = rec("07700900400", "2026-03-01T13:01:00Z", 2)     # replaces t1
+        u1 = rec("07700900401", "2026-03-01T13:30:00Z", 1)
+        u2 = rec("07700900401", "2026-03-01T13:31:00.500Z", 2) # separate
+        z1 = rec("07700900402", "2026-03-01T13:40:50Z", 1)
+        z2 = rec("07700900402", "2026-03-01T13:41:10Z", 1)     # 20 s, tie -> dropped
+        # Ties and None durations
+        v1 = rec("07700900500", "2026-03-01T15:00:00Z", 45)
+        v2 = rec("07700900500", "2026-03-01T15:00:20Z", 45)    # tie -> v1 stays
+        w1 = rec("07700900600", "2026-03-01T16:00:00Z", None)
+        w2 = rec("07700900600", "2026-03-01T16:00:10Z", 0)     # 0 vs None is a tie
+        w3 = rec("07700900600", "2026-03-01T16:00:30Z", 3)     # 3 > None -> replaces w1
+        records = [e1, e2, e3, a, b, c, p, q, s, x1, y1, x2, y2, x3,
+                   t1, t2, u1, u2, z1, z2, v1, v2, w1, w2, w3]
+        snapshot = copy.deepcopy(records)
+        out = dedupe_cdrs(records)
+        expected = [e1, e2, e3, b, p, s, x2, y1, y2, t2, u1, u2, z1, v1, w3]
+        assert len(out) == len(expected), [(r["msisdn"], r["start"]) for r in out]
+        assert all(x is y for x, y in zip(out, expected)), [(r["msisdn"], r["start"]) for r in out]
+        assert records == snapshot, "input mutated"
+        assert dedupe_cdrs([]) == []
+
+        # Linear time: 200k unique records plus 100k duplicates 30 s later
+        big = [rec(f"0770{n:07d}", "2026-03-02T09:00:00Z", n % 50) for n in range(200_000)]
+        big += [rec(f"+44 770{n:07d}", "2026-03-02T09:00:30Z", 100) for n in range(0, 200_000, 2)]
+        t0 = _t.perf_counter()
+        res = dedupe_cdrs(big)
+        assert _t.perf_counter() - t0 < 4.0, "too slow"
+        assert len(res) == 200_000
+        assert res[0] is big[200_000] and res[1] is big[1]
+
+        # Linear per MSISDN too: one busy IVR number, 20k calls 61 s apart (all kept)
+        from datetime import datetime as _dt, timedelta as _td
+        _b0 = _dt(2026, 3, 3, 0, 0, 0)
+        busy = [rec("07700900999", (_b0 + _td(seconds=61 * i)).isoformat() + "Z", 1)
+                for i in range(20_000)]
+        t0 = _t.perf_counter()
+        res = dedupe_cdrs(busy)
+        assert _t.perf_counter() - t0 < 2.0, "too slow for a busy MSISDN"
+        assert len(res) == 20_000 and res[-1] is busy[-1]
+    reference: |
+      from datetime import datetime
+
+
+      def _norm(msisdn):
+          if not msisdn:
+              return ""
+          m = msisdn.replace(" ", "")
+          if m.startswith("+44"):
+              m = "0" + m[3:]
+          return m
+
+
+      def _start(record):
+          return datetime.fromisoformat(record["start"])
+
+
+      def dedupe_cdrs(records: list[dict]) -> list[dict]:
+          """Records are dicts with "msisdn", "start" and "duration" (seconds, may be None),
+          sorted by start ascending. A record is a duplicate of a record already kept when the
+          normalised MSISDN matches and the starts are at most 60 seconds apart; keep the one
+          with the longest duration.
+
+          Because input is sorted, once a newer record for an MSISDN is kept separately, every
+          older kept record for it is more than 60 s behind all later records and can never
+          match again. So only the most recent kept record per MSISDN matters. A replacement
+          takes the replaced record's position and becomes the new anchor. Ties keep the
+          earlier record; None counts as 0. Records without an MSISDN are always kept."""
+          result: list[dict] = []
+          kept: dict[str, tuple[int, datetime]] = {}  # msisdn -> (index in result, kept start)
+          for r in records:
+              msisdn = _norm(r.get("msisdn"))
+              if not msisdn:
+                  result.append(r)
+                  continue
+              start = _start(r)
+              slot = kept.get(msisdn)
+              if slot is not None and (start - slot[1]).total_seconds() <= 60:
+                  i = slot[0]
+                  if (r.get("duration") or 0) > (result[i].get("duration") or 0):
+                      result[i] = r
+                      kept[msisdn] = (i, start)
+              else:
+                  kept[msisdn] = (len(result), start)
+                  result.append(r)
+          return result

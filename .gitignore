@@ -2,3 +2,9 @@
 __pycache__/
 *.pyc
 .venv/
+
+# Real developer session transcripts (client data): never commit
+claude-sessions/
+
+# Difficulty probes run while generating tasks (throwaway)
+harness/results/probe-*/

@@ -1,0 +1,316 @@
+tasks:
+- id: fact-http-429-rate-limit
+  task_type: quick_facts
+  difficulty: easy
+  tags:
+  - domain:healthcare
+  source: synthetic
+  prompt: |
+    Our FHIR API gateway for a hospital group enforces a per-client quota of 600 requests
+    per minute. When a partner clinic's integration exceeds the quota, which HTTP status
+    code should the gateway return (and pair with a Retry-After header)?
+
+    End with one plain-text line (no markdown) in exactly this form:
+    ANSWER: <three-digit status code>
+  grader:
+    type: contains
+    must_include:
+    - - 'answer: 429'
+      - 'answer: `429`'
+      - 'answer: http 429'
+  reference: |
+    429 Too Many Requests indicates the user has sent too many requests in a given amount
+    of time ("rate limiting"); the response may include a Retry-After header. Source:
+    RFC 6585, section 4.
+    ANSWER: 429
+
+- id: fact-java-integer-cache-equality
+  task_type: quick_facts
+  difficulty: medium
+  tags:
+  - trap
+  - edge_case
+  - domain:telecom
+  source: synthetic
+  prompt: |
+    In our telecom network-inventory service (Java 21, default JVM flags) a reconciliation
+    job reads cell IDs from two sources into separate `Map<String, Integer>` maps (values
+    are autoboxed from `int` with `Integer.valueOf` / autoboxing) and compares them with:
+
+        if (fromOss.get(siteKey) == fromPlanning.get(siteKey)) { ... }
+
+    Unit tests (cell IDs 1 to 50) all pass, but in production many matching cells are
+    reported as mismatched. Assuming both values are equal and positive, what is the
+    largest cell ID for which this `==` comparison is still guaranteed to return true?
+
+    End with one plain-text line (no markdown) in exactly this form:
+    ANSWER: <integer>
+  grader:
+    type: contains
+    must_include:
+    - - 'answer: 127'
+      - 'answer: `127`'
+  reference: |
+    `==` on two `Integer` objects compares references. Autoboxing uses Integer.valueOf,
+    which is guaranteed (JLS 5.1.7, Integer.valueOf javadoc) to return cached instances
+    for values in the range -128 to 127; the upper bound can only be raised with
+    -XX:AutoBoxCacheMax / java.lang.Integer.IntegerCache.high, which are not set here.
+    Above 127 each boxing may create a distinct object, so `==` is false. Use
+    `Objects.equals(a, b)` or compare unboxed `int`s. Source: Java Language
+    Specification (SE 21) section 5.1.7 "Boxing Conversion"; java.lang.Integer.valueOf(int)
+    javadoc.
+    ANSWER: 127
+
+- id: fact-tls13-mtls-round-trips
+  task_type: quick_facts
+  difficulty: medium
+  tags:
+  - trap
+  - false_premise
+  - domain:insurance
+  source: synthetic
+  prompt: |
+    We're connecting an insurer's claims service to a partner repair-shop network over mutual
+    TLS (both sides present X.509 certificates), TLS 1.3 only. The architect's latency
+    budget says: "TCP handshake 1 RTT, then the TLS handshake costs 2 RTT, plus 1 more RTT
+    because the client certificate has to be requested and sent, so 3 TLS round trips
+    before the first HTTP request can go out."
+
+    For a full TLS 1.3 handshake (no session resumption, no PSK, no 0-RTT early data,
+    no HelloRetryRequest) with client-certificate authentication, how many round trips does
+    the TLS handshake itself take (count from ClientHello, excluding the TCP handshake)
+    before the client can send its first application data?
+
+    End with one plain-text line (no markdown) in exactly this form:
+    ANSWER: <integer> RTT
+  grader:
+    type: contains
+    must_include:
+    - - 'answer: 1 rtt'
+      - 'answer: `1` rtt'
+      - 'answer: `1 rtt`'
+      - 'answer: 1-rtt'
+      - 'answer: 1rtt'
+      - 'answer: 1 round trip'
+      - 'answer: one rtt'
+      - 'answer: one round trip'
+  reference: |
+    The architect's premise is wrong for TLS 1.3. The client sends ClientHello (with key
+    shares); the server replies in one flight with ServerHello, EncryptedExtensions,
+    CertificateRequest, Certificate, CertificateVerify and Finished. The client then sends
+    its Certificate, CertificateVerify and Finished and can send application data
+    immediately after its Finished, in the same flight. So the full handshake is 1 RTT,
+    and client authentication adds no extra round trip (the CertificateRequest rides in
+    the server's first flight). The 2-RTT figure is TLS 1.2. Source: RFC 8446 sections 2
+    ("Protocol Overview", Figure 1) and 4.3.2 (CertificateRequest).
+    ANSWER: 1 RTT
+
+
+- id: fact-kafka-producer-idempotence-ordering
+  task_type: quick_facts
+  difficulty: hard
+  tags:
+  - recency
+  - frontier
+  - domain:telecom
+  - pattern:session
+  source: session-pattern
+  prompt: |
+    A telecom operator's CDR (call detail record) pipeline has nine producer services
+    writing to Kafka. All use the Apache Kafka Java client 3.7.1, key records by
+    subscriber MSISDN, and need records for a given key to land in the partition exactly
+    once and in the order they were sent. Each service's producer config is shown below;
+    anything not listed is left at the client's default (nothing else is set).
+
+      A  rating-ingest:      max.in.flight.requests.per.connection=5
+      B  roaming-tap:        acks=1
+                             max.in.flight.requests.per.connection=5
+      C  sms-cdr:            enable.idempotence=false
+                             max.in.flight.requests.per.connection=1
+      D  voice-cdr:          acks=all
+                             max.in.flight.requests.per.connection=10
+      E  data-usage:         enable.idempotence=true
+                             acks=1
+      F  prepaid-balance:    acks=all
+                             retries=0
+      G  interconnect:       enable.idempotence=true
+                             acks=-1
+                             max.in.flight.requests.per.connection=5
+      H  billing-export:     transactional.id=billing-export-1
+                             max.in.flight.requests.per.connection=6
+      I  fraud-signals:      acks=all
+                             delivery.timeout.ms=20000
+
+    Assume brokers are healthy apart from occasional transient errors that make the
+    client retry a send (when it retries at all). Within a single producer instance's
+    lifetime:
+
+    Question 1: which producers fail to start (throw on construction)?
+    Question 2: which producers can write records to a partition in a different order
+    from the order they were sent, because a failed send was retried?
+    Question 3: which producers can write the same record to the partition more than
+    once, because a send was retried?
+
+    A producer that fails to start appears only in FAILS_TO_START. Use letters only, in
+    alphabetical order, separated by comma and space, inside square brackets; use [] if
+    none. End with exactly these three plain-text lines (no markdown):
+    FAILS_TO_START: [<letters>]
+    REORDER: [<letters>]
+    DUPLICATES: [<letters>]
+  grader:
+    type: contains
+    must_include:
+    - - 'fails_to_start: [e, h, i]'
+      - 'fails_to_start: [e,h,i]'
+    - - 'reorder: [b, d]'
+      - 'reorder: [b,d]'
+    - - 'duplicates: [b, c, d]'
+      - 'duplicates: [b,c,d]'
+  reference: |
+    Since Kafka 3.0 the Java producer defaults to enable.idempotence=true, acks=all,
+    retries=2147483647, max.in.flight.requests.per.connection=5, linger.ms=0 (3.x),
+    request.timeout.ms=30000 and delivery.timeout.ms=120000. If idempotence is NOT
+    explicitly set and another setting conflicts with it (acks not all, retries=0, or
+    max.in.flight > 5), the client silently disables idempotence (it only logs). If
+    idempotence IS explicitly true and a setting conflicts, the constructor throws a
+    ConfigException. A transactional.id requires idempotence, and is checked after the
+    silent downgrade. With idempotence off, retries can write duplicates; with
+    idempotence off, retries on and max.in.flight > 1, a retried batch can land after a
+    later one (reordering). With retries disabled there is neither.
+
+    A: all defaults, idempotent: ordered, no duplicates.
+    B: acks=1 conflicts, idempotence not set -> silently off; retries on, in-flight 5
+       -> reorder and duplicates.
+    C: idempotence off, in-flight 1 -> ordered, but retries can still duplicate.
+    D: in-flight 10 > 5 -> silently off; retries on -> reorder and duplicates.
+    E: idempotence explicitly true with acks=1 -> ConfigException (fails to start).
+    F: retries=0 -> idempotence silently off, but no retries, so no retry-induced
+       reordering or duplicates (failed records are lost instead).
+    G: acks=-1 is all; valid idempotent producer.
+    H: in-flight 6 silently disables idempotence, then the transactional.id check throws
+       ("Cannot set a transactional.id without also enabling idempotence").
+    I: delivery.timeout.ms (20000) explicitly set below linger.ms + request.timeout.ms
+       (0 + 30000) -> ConfigException ("delivery.timeout.ms should be equal to or larger
+       than linger.ms + request.timeout.ms").
+
+    Sources: Apache Kafka 3.7 documentation, Producer Configs: enable.idempotence ("If
+    conflicting configurations are set and idempotence is not explicitly enabled,
+    idempotence is disabled. If idempotence is explicitly enabled and conflicting
+    configurations are set, a ConfigException is thrown"; "When set to 'false', producer
+    retries due to broker failures, etc., may write duplicates"), transactional.id
+    ("enable.idempotence must be enabled if a TransactionalId is configured"),
+    delivery.timeout.ms ("should be greater than or equal to the sum of
+    request.timeout.ms and linger.ms"), and max.in.flight.requests.per.connection ("if
+    this configuration is set to be greater than 1 and enable.idempotence is set to
+    false, there is a risk of message reordering after a failed send due to retries (i.e.,
+    if retries are enabled); if retries are disabled or if enable.idempotence is set to
+    true, ordering will be preserved"). Also ProducerConfig.postProcessAndValidateIdempotenceConfigs
+    and KafkaProducer.configureDeliveryTimeout in the 3.7 client source.
+    FAILS_TO_START: [E, H, I]
+    REORDER: [B, D]
+    DUPLICATES: [B, C, D]
+
+- id: fact-postgres-lock-queue-migration
+  task_type: quick_facts
+  difficulty: medium
+  tags:
+  - trap
+  - concurrency
+  - domain:healthcare
+  source: synthetic
+  prompt: |
+    PostgreSQL 16, patient-scheduling database for a clinic network. Relevant schema
+    (no triggers, rules or policies other than what the foreign keys create):
+
+      CREATE TABLE patients (
+        id    bigint PRIMARY KEY,
+        phone text
+      );
+      CREATE TABLE appointments (
+        id          bigint PRIMARY KEY,
+        patient_id  bigint NOT NULL REFERENCES patients(id) ON DELETE RESTRICT,
+        starts_at   timestamptz NOT NULL
+      );
+      CREATE TABLE prescriptions (
+        id              bigint PRIMARY KEY,
+        appointment_id  bigint NOT NULL REFERENCES appointments(id),
+        drug            text NOT NULL
+      );
+      CREATE TABLE audit_log (id bigserial PRIMARY KEY, msg text);
+      CREATE VIEW todays_clinic AS
+        SELECT a.id, a.starts_at, p.phone
+        FROM appointments a JOIN patients p ON p.id = a.patient_id
+        WHERE a.starts_at::date = current_date;
+
+    Timeline (default settings: no lock_timeout, no statement_timeout):
+
+      10:00  T1 (analyst, psql): BEGIN; SELECT count(*) FROM appointments;
+             -- then leaves the session idle in transaction
+      10:05  T2 (deploy migration): ALTER TABLE appointments ADD COLUMN triage_note text;
+             -- now waiting
+
+    After 10:05, while T1 is still open and T2 is still waiting, each of the following is
+    issued in its own new session with autocommit, except S7, which is issued inside T1.
+    All referenced rows exist unless stated otherwise.
+
+      S1:  SELECT * FROM appointments WHERE id = 42;
+      S2:  SELECT * FROM patients WHERE id = 7;
+      S3:  INSERT INTO prescriptions VALUES (9001, 42, 'amoxicillin');
+      S4:  UPDATE patients SET phone = '+44 7700 900123' WHERE id = 7;
+      S5:  DELETE FROM patients WHERE id = 99;   -- patient 99 has no appointments
+      S6:  SELECT * FROM todays_clinic;
+      S7:  SELECT max(starts_at) FROM appointments;   -- inside T1
+      S8:  INSERT INTO audit_log (msg) VALUES ('login');
+      S9:  UPDATE prescriptions SET drug = 'amoxicillin 500mg' WHERE id = 5;
+      S10: EXPLAIN SELECT * FROM appointments WHERE id = 42;
+      S11: DELETE FROM prescriptions WHERE id = 6;
+      S12: UPDATE patients SET id = 100 WHERE id = 98;   -- patient 98 has no appointments
+
+    Which of S1 to S12 will be blocked (wait for a lock) until T1 ends?
+
+    List the statement labels in ascending numeric order, separated by comma and space,
+    inside square brackets; use [] if none. End with exactly this plain-text line (no
+    markdown):
+    BLOCKED: [<labels>]
+  grader:
+    type: contains
+    must_include:
+    - - 'blocked: [s1, s3, s5, s6, s10, s12]'
+      - 'blocked: [s1,s3,s5,s6,s10,s12]'
+      - 'blocked: [s1, s10, s12, s3, s5, s6]'
+  reference: |
+    ALTER TABLE ... ADD COLUMN needs an ACCESS EXCLUSIVE lock on appointments. T1 holds
+    ACCESS SHARE on appointments (until it ends), so T2 waits. PostgreSQL's lock manager
+    queues any new request that conflicts with a lock already *waiting* in the queue, not
+    just with granted locks, so every new request for any lock mode on appointments
+    queues behind T2 (ACCESS EXCLUSIVE conflicts with every mode). The question is
+    therefore which statements touch appointments, including indirectly.
+
+    S1: ACCESS SHARE on appointments -> blocked.
+    S2: only patients -> runs.
+    S3: the FK check on prescriptions.appointment_id runs
+        SELECT 1 FROM ONLY appointments ... FOR KEY SHARE (ROW SHARE on appointments)
+        -> blocked.
+    S4: non-key column of patients; the referenced-side FK check only runs when the
+        referenced key changes -> runs.
+    S5: deleting a referenced-table row fires the ON DELETE RESTRICT check, which queries
+        appointments even though no rows match -> blocked.
+    S6: the view expands to a query on appointments -> blocked.
+    S7: T1 already holds ACCESS SHARE on appointments; the request is satisfied from the
+        lock it holds -> runs.
+    S8: audit_log is unrelated -> runs.
+    S9: the referencing-side FK check only runs when the FK column changes; only drug
+        changes -> runs.
+    S10: EXPLAIN (even without ANALYZE) parses and plans the query, which takes ACCESS
+        SHARE on appointments -> blocked.
+    S11: deleting a referencing row needs no FK check, and nothing references
+        prescriptions -> runs.
+    S12: changing the referenced key fires the ON UPDATE NO ACTION check, which queries
+        appointments (FOR KEY SHARE) even though patient 98 has no appointments -> blocked.
+
+    Sources: PostgreSQL 16 documentation, 13.3.1 "Table-Level Locks" (conflict table),
+    13.3.2 "Row-Level Locks" (FOR KEY SHARE), ALTER TABLE reference (ADD COLUMN takes
+    ACCESS EXCLUSIVE); src/backend/storage/lmgr/lock.c (new requests checked against the
+    waitMask) and src/backend/utils/adt/ri_triggers.c (RI_FKey_pk_upd_check_required,
+    RI_FKey_fk_upd_check_required, ri_restrict).
+    BLOCKED: [S1, S3, S5, S6, S10, S12]

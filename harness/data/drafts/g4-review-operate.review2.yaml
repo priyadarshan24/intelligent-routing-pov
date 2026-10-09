@@ -1,0 +1,87 @@
+round: 2
+summary: >-
+  All round-1 fixes were applied, validate --check-references passes, and 29 check-answer
+  runs behaved as expected except in one place. incident-ledger-cert-expiry still fails C3:
+  three correct fixes ("update the TLS certificate on ledger-svc", "replace ledger-svc's
+  expired certificate", "install a current certificate") fail its fix-phrase group.
+  incident-quote-retry-storm-tz is now a credible hard/frontier task (buried JVM time zone,
+  two plausible decoy triggers) and needs only small fixes: a missing false_premise tag and
+  a rubric over the length limit. The other three tasks are accepted.
+tasks:
+  - id: review-product-search-ilike
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      Round-1 fix applied: 'query parameter', 'bind parameter', 'bound parameter',
+      'parameter binding' and 'bind it' were added, and plain 'parameter' was kept out. The
+      reference passes. Two wrong answers fail: escaping quotes while still interpolating
+      fails the binding group, and "looks fine, storeId is a parameter" fails both groups.
+      Two correct answers pass: one with a bound parameter and $2, and one using knex
+      whereILike with "parameter binding" and no $2. The easy label, the security tag and the
+      rubric (720 chars, explicit pass bar) are fine.
+    fixes: []
+  - id: incident-ledger-cert-expiry
+    verdict: revise
+    failed_checks: [C3]
+    evidence: >-
+      The fix group was widened as asked, and the reference passes. 'ANSWER: payments-api'
+      fails as it should. But three correct, natural three-sentence updates still fail the
+      fix-phrase group (score 0.5): "update the TLS certificate on ledger-svc", "replace
+      ledger-svc's expired certificate and redeploy" and "install a current certificate on
+      ledger-svc". An open-ended verb phrase can't be listed exhaustively. The group also adds
+      no real discrimination: the ANSWER line already checks the service, and the judge already
+      rejects "disable verification". Everything else is fine: the easy label with no trap,
+      the rubric at 613 chars, and the facts (notAfter 23:59:59Z, plain-HTTP healthcheck).
+    fixes:
+      - "Drop the second must_include group (the fix-verb phrases) and leave the fix check to the judge, which already requires 'the fix is renewing it'. Keep the ['answer: ledger-svc', 'answer: ledger'] group."
+      - "If a contains check on the fix is kept anyway, match the noun rather than the verb, e.g. ['certificate', 'cert '] combined with the ANSWER line. Better still, drop it."
+  - id: incident-quote-retry-storm-tz
+    verdict: revise
+    failed_checks: [C4, C5]
+    evidence: >-
+      All three round-1 fixes were applied. The 'catalog-svc ... not by quote-svc' sentence
+      is gone. rate-engine lines carry no offset, and the zone appears only in the buried JVM
+      args line (-Duser.timezone=Asia/Kolkata). Two decoy triggers were added: quote-svc rev
+      8811 at 15:01:52Z and a GC pause at 20:31:20 local = 15:01:20Z. The facts check out:
+      20:32:10 IST = 15:02:10Z; 20:32:00 healthy (p99 39ms) = 15:02:00Z, which rules out
+      8811; 20:37:55 = 15:07:55Z; 21:01:40 = 15:31:40Z. The reference passes. Every wrong
+      answer fails: 15:01 (rev 8811), 15:01 (GC), 20:32 (unconverted), 15:03 (first symptom)
+      and 15:09/yes (deploy). Correct variants with '15:02:10', '15:02 UTC', 'No' and
+      'no (red herring)' pass. The hard/frontier label is now credible. Remaining issues:
+      (1) The prompt relays the release manager's wrong claim ("the catalog-svc deploy at
+      15:09 caused this") and asks the model to check it. That is a false_premise trap, and
+      the tag is missing; the comparable devops-rollout-stuck-quota is tagged false_premise.
+      (2) The judge rubric is 1,317 chars, over the ~1,200 limit.
+    fixes:
+      - "Add 'false_premise' to tags: [trap, timezone, false_premise, frontier, domain:logistics, lang:java]."
+      - "Trim the rubric below ~1,200 chars. For example, shorten the action-items sentence to 'Actions: backoff+jitter/retry budget or circuit breaker, guard automated config changes, UTC logs.' and the rev 8811 sentence to 'Rev 8811 (15:01:52) is not it: rate-engine was healthy at 15:02:00.'"
+  - id: devops-sca-databind-transitive
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      Both round-1 fixes were applied. The TARGET_VERSION alternatives now include
+      'corvid-databind:2.9.7', 'com.corvid:corvid-databind:2.9.7', 'com.corvid:corvid-databind 2.9.7'
+      and 'v2.9.7'. The 'recency' tag was replaced with [trap, security, edge_case]. The
+      reference passes. Wrong answers fail: P1/3.1.2, P3/2.9.7 (ignores that it ships), P2
+      with lumen-kafka-serde 5.3.0 / 3.1.2, and P2 with 'latest' 3.1.2. Correct variants
+      pass: 'corvid-databind:2.9.7', '2.9.7 (corvid-databind)' and the full GAV. The
+      reasoning holds: runtimeClasspath means not P3; Id.NAME only, no default typing and
+      the serde library uses the app mapper unchanged mean not P1; 3.x needs Java 21 against
+      the service's Java 17. The medium/trap label fits, and the rubric is 1,012 chars with
+      an explicit bar.
+    fixes: []
+  - id: devops-rollout-stuck-quota
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      Round-1 fixes were applied: the arithmetic group now accepts thousands separators,
+      core units and headroom (600m); the rubric accepts either "no Pending pod" or kubectl
+      top headroom as evidence; and the tag is now stack:k8s. I re-verified the arithmetic:
+      2500 -> 3300 -> 2800 -> 3600 -> 3100 -> 3900 -> 3400, then the surge pod would bring it
+      to 4200 > 4000, consistent with DESIRED 4 / CURRENT 3. The reference passes. Correct
+      variants pass ('3,400m ... 4,200m', '3.4 cores ... 4.2', 'only 600m of headroom').
+      Wrong answers fail: readiness-probe, node-capacity, and a bare 'ANSWER: resource-quota'
+      with no arithmetic. None of the arithmetic phrases occur in the prompt, so echoing the
+      prompt doesn't pass. The hard/false_premise/numeric labels fit, and the rubric is
+      1,114 chars.
+    fixes: []

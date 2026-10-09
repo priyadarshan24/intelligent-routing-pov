@@ -129,7 +129,10 @@ class AnthropicProvider:
             request.update(additional_fields)
 
         started = time.perf_counter()
-        response = self._client.messages.create(**request)
+        # Streamed: the SDK refuses non-streaming requests with a large max_tokens
+        # (they could exceed 10 minutes). The final message is the same either way.
+        with self._client.messages.stream(**request) as stream:
+            response = stream.get_final_message()
         latency_ms = (time.perf_counter() - started) * 1000
 
         # Only text blocks are the answer; thinking is billed (in output tokens) but skipped.
@@ -145,6 +148,75 @@ class AnthropicProvider:
             stop_reason=response.stop_reason or "unknown",
             invoked_model_id=response.model,
         )
+
+
+class OpenAIProvider:
+    """OpenAI models via the Responses API (plain HTTP; used for the LLM judge).
+
+    The API key is read from the ``OPENAI_API_KEY`` environment variable only. Task prompts
+    and answers are sent to OpenAI. ``additional_fields`` is merged into the request (e.g.
+    ``{"reasoning": {"effort": "low"}}``); reasoning tokens are billed as output tokens.
+    """
+
+    URL = "https://api.openai.com/v1/responses"
+    RETRY_STATUSES = {429, 500, 502, 503, 504}
+
+    def __init__(self, fetch: Any = None, retries: int = 6):
+        import os
+        if not os.environ.get("OPENAI_API_KEY"):
+            raise ProviderConfigError("OPENAI_API_KEY is not set (needed for the OpenAI judge; "
+                                      "task prompts and answers are sent to OpenAI)")
+        self._key = os.environ["OPENAI_API_KEY"]
+        self._fetch = fetch or _urllib_post
+        self._retries = retries
+
+    def complete(self, model_id: str, prompt: str, *, system: str | None = None,
+                 max_tokens: int = 16000,
+                 additional_fields: dict[str, Any] | None = None) -> Completion:
+        body: dict[str, Any] = {"model": model_id, "input": prompt,
+                                "max_output_tokens": max_tokens}
+        if system:
+            body["instructions"] = system
+        body.update(additional_fields or {})
+        headers = {"Authorization": f"Bearer {self._key}", "Content-Type": "application/json"}
+        started = time.perf_counter()
+        for attempt in range(self._retries + 1):
+            status, raw = self._fetch(self.URL, headers, json.dumps(body).encode(), 600)
+            if status == 200:
+                break
+            if status not in self.RETRY_STATUSES or attempt == self._retries:
+                raise RuntimeError(f"OpenAI API error {status}: {raw[:300]!r}")
+            time.sleep(min(2 ** attempt, 30))
+        latency_ms = (time.perf_counter() - started) * 1000
+        data = json.loads(raw)
+        text = "".join(c.get("text", "") for item in data.get("output", [])
+                       if item.get("type") == "message"
+                       for c in item.get("content") or [] if c.get("type") == "output_text")
+        usage = data.get("usage") or {}
+        cached = (usage.get("input_tokens_details") or {}).get("cached_tokens", 0)
+        incomplete = (data.get("incomplete_details") or {}).get("reason")
+        return Completion(
+            text=text,
+            input_tokens=usage.get("input_tokens", 0) - cached,
+            output_tokens=usage.get("output_tokens", 0),
+            cache_read_tokens=cached,
+            latency_ms=latency_ms,
+            stop_reason="max_tokens" if incomplete == "max_output_tokens"
+            else (incomplete or data.get("status", "unknown")),
+            invoked_model_id=data.get("model", model_id),
+        )
+
+
+def _urllib_post(url: str, headers: dict[str, str], body: bytes,
+                 timeout_s: float) -> tuple[int, bytes]:
+    import urllib.error
+    import urllib.request
+    request = urllib.request.Request(url, data=body, headers=headers, method="POST")
+    try:
+        with urllib.request.urlopen(request, timeout=timeout_s) as response:
+            return response.status, response.read()
+    except urllib.error.HTTPError as exc:
+        return exc.code, exc.read()
 
 
 class FakeProvider:
@@ -186,7 +258,11 @@ class FakeProvider:
         reference, candidate = section("reference_answer"), section("candidate_response")
         good = reference in candidate if reference else not candidate.startswith(_BAD_ANSWER)
         score = 5 if good else 2
-        return json.dumps({"score": score, "reason": "fake judge"})
+        reply: dict[str, Any] = {"score": score, "reason": "fake judge"}
+        dims = re.findall(r"^- (\w+):", section("quality_rubric"), re.M)
+        if dims:
+            reply.update(quality={d: score for d in dims}, quality_reason="fake judge")
+        return json.dumps(reply)
 
 
 _BAD_ANSWER = "I am not sure how to do this."
@@ -195,6 +271,7 @@ _BAD_ANSWER = "I am not sure how to do this."
 def _render_reference(task: Task) -> str:
     if task.reference is None:
         return f"A complete answer to {task.id}."
-    fence = {"python_tests": "python", "test_quality": "python", "sql_result": "sql"}
+    fence = {"python_tests": "python", "test_quality": "python", "sql_result": "sql",
+             "sql_schema": "sql"}
     lang = fence.get(task.grader["type"])
     return f"```{lang}\n{task.reference}\n```" if lang else task.reference

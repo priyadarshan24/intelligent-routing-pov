@@ -9,7 +9,7 @@
 # (`routing-eval oracle`).
 #
 # Optional on any setup:
-#   max_tokens         — default 16000
+#   max_tokens         — default 32000
 #   additional_fields  — passed through as Converse `additionalModelRequestFields`
 #                        (e.g. effort settings for the Week 2 effort sweep; verify the
 #                        exact field shape against current Bedrock docs before using)
@@ -29,6 +29,10 @@ setups:
 
   # Same three baselines via the Anthropic API (needs ANTHROPIC_API_KEY).
   # Report with: routing-eval report --run-name <run> --baseline api-strong
+  api-cheapest:
+    type: single_model
+    model: api-claude-haiku-5-5
+
   api-cheap:
     type: single_model
     model: api-claude-haiku-4-5

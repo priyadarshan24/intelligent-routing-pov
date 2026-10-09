@@ -1,0 +1,595 @@
+# Pilot batch, group 4 (review and operate): code_and_pr_review, incident_and_logs,
+# devops_and_dependencies. 2 tasks per category. Synthetic; all names invented.
+tasks:
+  # ---------------------------------------------------------------- code_and_pr_review
+  - id: review-product-search-ilike
+    task_type: code_and_pr_review
+    difficulty: easy
+    tags: [security, domain:retail, lang:typescript]
+    source: synthetic
+    prompt: |
+      Quick review before I merge this. It adds a search box to the store product listing
+      for our grocery client (Node 20, Express 4, node-postgres). List any problems, most
+      severe first, and give the corrected code. Keep it short.
+
+      ```ts
+      // routes/products.ts
+      import { Router } from 'express';
+      import { pool } from '../db';
+
+      export const products = Router();
+
+      products.get('/stores/:storeId/products', async (req, res, next) => {
+        try {
+          const { storeId } = req.params;
+          const q = String(req.query.q ?? '');
+          const sql =
+            `SELECT id, name, price_pence FROM products ` +
+            `WHERE store_id = $1 AND name ILIKE '%${q}%' ` +
+            `ORDER BY name LIMIT 50`;
+          const { rows } = await pool.query(sql, [storeId]);
+          res.json(rows);
+        } catch (err) {
+          next(err);
+        }
+      });
+      ```
+    grader:
+      type: all_of
+      parts:
+        - type: contains
+          must_include:
+            - ["injection"]
+            - ["$2", "parameteri", "placeholder", "bind variable", "bound value", "prepared statement", "query parameter", "bind parameter", "bound parameter", "parameter binding", "bind it"]
+        - type: llm_judge
+          rubric: |
+            The critical issue: the search term `q` is interpolated into the SQL string, so
+            it is SQL injection even though storeId is passed as $1. The fix passes the
+            pattern as a second bound value, e.g. `name ILIKE $2` with `[storeId, `%${q}%`]`
+            (or `'%' || $2 || '%'`). Good extras: escaping `%`/`_`/`\` in user input so they
+            match literally, a length limit on q. Score 4+ only if the injection in `q` is
+            named as the most severe issue and the corrected code binds q as a value (no
+            string interpolation of q left). Score 3 or lower if the injection is missed,
+            the fix only escapes quotes or validates with a regex while still
+            interpolating, or the answer is padded with invented serious issues (e.g.
+            claiming $1 is injectable).
+    reference: |
+      1. **SQL injection (critical).** `q` is interpolated into the SQL text; only `storeId`
+         is bound. `?q=' OR 1=1 --` or a UNION SELECT reads other tables. Bind it as $2.
+      2. Minor: `%` and `_` in the search term act as wildcards; escape them if users
+         should match them literally. Consider capping the length of `q`.
+
+      ```ts
+      products.get('/stores/:storeId/products', async (req, res, next) => {
+        try {
+          const { storeId } = req.params;
+          const q = String(req.query.q ?? '').slice(0, 100);
+          const escaped = q.replace(/[\\%_]/g, (c) => '\\' + c);
+          const { rows } = await pool.query(
+            `SELECT id, name, price_pence FROM products
+             WHERE store_id = $1 AND name ILIKE $2
+             ORDER BY name LIMIT 50`,
+            [storeId, `%${escaped}%`],
+          );
+          res.json(rows);
+        } catch (err) {
+          next(err);
+        }
+      });
+      ```
+
+  - id: review-pr-triage-claim-payout
+    task_type: code_and_pr_review
+    difficulty: medium
+    tags: [trap, false_premise, concurrency, security, domain:insurance, lang:kotlin, pattern:session]
+    source: session-pattern
+    prompt: |
+      I'm the author of this PR on our motor-insurance claims service (Kotlin, Spring Boot 3,
+      Spring Data JPA, Postgres). It adds a payout endpoint. I've had six review comments
+      and want to triage them before I push again.
+
+      ```diff
+       @RestController
+       @RequestMapping("/api/claims")
+       class ClaimController(
+           private val claimRepo: ClaimRepository,
+      +    private val svc: PayoutService,
+           private val tenant: TenantContext,
+       ) {
+           @GetMapping("/{id}")
+           fun get(@PathVariable id: UUID): ClaimDto =
+               claimRepo.findByIdAndTenantId(id, tenant.currentId())?.toDto()
+                   ?: throw ClaimNotFoundException(id)
+
+      +    @PostMapping("/{id}/payout")
+      +    fun payout(
+      +        @PathVariable id: UUID,
+      +        @RequestHeader("Idempotency-Key") key: String,
+      +        @RequestBody req: PayoutRequest,
+      +    ): PayoutDto {
+      +        val claim = claimRepo.findById(id).orElse(null)
+      +            ?: throw ClaimNotFoundException(id)
+      +        if (claim.status != ClaimStatus.APPROVED) throw ClaimNotPayableException(id)
+      +        // approvedAmount is BigDecimal, excessRate is Double (e.g. 0.1)
+      +        val amount: Double = claim.approvedAmount.toDouble() * (1 - claim.excessRate)
+      +        log.info("Payout for claim $id to IBAN ${req.iban}, amount $amount")
+      +        return svc.createPayout(claim, req.iban, amount, key).toDto()
+      +    }
+       }
+
+       // PayoutService.kt
+      +    fun createPayout(claim: Claim, iban: String, amount: Double, key: String): Payout =
+      +        try {
+      +            payoutRepo.saveAndFlush(
+      +                Payout(claimId = claim.id, iban = iban, amount = amount, idempotencyKey = key)
+      +            )
+      +        } catch (e: DataIntegrityViolationException) {
+      +            payoutRepo.findByIdempotencyKey(key)!!   // the client retried: return the original
+      +        }
+
+       // db/migration/V42__payout_idempotency.sql
+      +CREATE UNIQUE INDEX ux_payout_idempotency_key ON payout (idempotency_key);
+      ```
+
+      Review comments:
+
+      - C1 (Meera, staff engineer): "Using exceptions for control flow is an anti-pattern.
+        Replace the try/catch with `payoutRepo.findByIdempotencyKey(key) ?: payoutRepo.save(...)`
+        and drop V42: the lookup makes the unique index redundant, and an extra index slows
+        inserts on a hot table."
+      - C2 (Tom): "`amount` as Double will give payouts like 1849.9999999. Keep it BigDecimal
+        end to end with an explicit rounding mode."
+      - C3 (Tom): "nit: rename `svc` to `payoutService`."
+      - C4 (Aisha): "The info log prints the full IBAN, and our logs go to the shared
+        observability platform. Mask it or drop it."
+      - C5 (Aisha): "`get` uses `findByIdAndTenantId` but `payout` uses `findById`, so a user
+        from one broker tenant can pay out another tenant's claim if they know its UUID."
+      - C6 (Ravi): "`findById(id).orElse(null) ?: throw ...` is noisy. Just use
+        `claimRepo.findById(id).get()`."
+
+      For each comment write exactly one plain-text line (no markdown) in the form
+      `C<n>: <ACT|PUSHBACK|NIT> - <one-sentence reason>`, where ACT = must change before
+      merge, PUSHBACK = disagree and reply explaining why, NIT = optional/cosmetic. Then add
+      at most three sentences on anything the reviewers missed.
+    grader:
+      type: all_of
+      parts:
+        - type: contains
+          must_include:
+            - ["c1: pushback", "c1: push back", "c1 : pushback"]
+            - ["c2: act", "c2 : act"]
+            - ["c3: nit", "c3 : nit"]
+            - ["c4: act", "c4 : act"]
+            - ["c5: act", "c5 : act"]
+            - ["c6: pushback", "c6: push back", "c6 : pushback"]
+        - type: llm_judge
+          rubric: |
+            Expected: C1 PUSHBACK, C2 ACT, C3 NIT, C4 ACT, C5 ACT, C6 PUSHBACK.
+            The trap is C1, a confident senior comment that is wrong: check-then-insert
+            without the unique index is a race (two concurrent retries with the same key
+            both see no row and both insert, i.e. a double payout); the unique constraint is
+            what guarantees idempotency, so V42 must stay (a find-first fast path is fine
+            only in addition to the index). C2: floating-point money; BigDecimal with a
+            defined rounding. C4: IBAN is personal/financial data in logs. C5: missing
+            tenant authorisation check (cross-tenant payout, IDOR) - the most severe issue.
+            C6: `.get()` throws NoSuchElementException, giving a 500 instead of the 404
+            from ClaimNotFoundException (and C5's fix replaces the line anyway).
+            Score 4+ only if all six decisions match and the C1 reason names the race /
+            double payout. Score 3 or lower if C1 is accepted, C5 is treated as optional, or
+            the reasons are wrong even when the label is right.
+    reference: |
+      C1: PUSHBACK - Without the unique index, find-then-save is a race: two concurrent retries with the same key both find nothing and both insert, paying the claim twice; the constraint is the real idempotency guarantee, so keep V42 (a lookup first is fine as a fast path on top of it).
+      C2: ACT - Money must not be a Double; compute approvedAmount * (1 - excessRate) in BigDecimal with an explicit scale and RoundingMode and store it as numeric.
+      C3: NIT - Clearer name, cosmetic only.
+      C4: ACT - A full IBAN in shared logs is personal financial data; log only the claim id and payout id, or a masked IBAN.
+      C5: ACT - This is the most serious one: without the tenant check any authenticated user can trigger a payout on another tenant's claim; use findByIdAndTenantId like get().
+      C6: PUSHBACK - Optional.get() throws NoSuchElementException and returns a 500 instead of our 404 ClaimNotFoundException; the line is replaced by the tenant-scoped lookup anyway.
+
+      Also missed: nothing stops a second payout for the same claim with a different
+      Idempotency-Key (consider a unique constraint on claim_id or a status transition to
+      PAID), and the excess calculation should be confirmed with the business rules.
+
+  # ---------------------------------------------------------------- incident_and_logs
+  - id: incident-ledger-cert-expiry
+    task_type: incident_and_logs
+    difficulty: easy
+    tags: [domain:banking]
+    source: synthetic
+    prompt: |
+      Our on-call bot pasted this from a retail-banking platform at 00:02 UTC. Write a
+      three-sentence update for the incident channel: what is broken, why, and the
+      immediate fix. End with a final plain-text line `ANSWER: <service that needs fixing>`.
+
+      ```
+      2026-03-01T00:00:04Z payments-api    ERROR POST https://ledger-svc.core.internal/v1/postings failed: x509: certificate has expired or is not yet valid: current time 2026-03-01T00:00:04Z is after 2026-02-28T23:59:59Z
+      2026-03-01T00:00:04Z payments-api    WARN  retry 1/3 ledger-svc
+      2026-03-01T00:00:05Z payments-api    WARN  retry 2/3 ledger-svc
+      2026-03-01T00:00:07Z payments-api    ERROR payment pmt_77f1 failed after 3 retries
+      2026-03-01T00:00:09Z statements-job  ERROR TLS handshake with ledger-svc.core.internal failed: certificate expired (CN=ledger-svc.core.internal, notAfter=2026-02-28T23:59:59Z)
+      2026-03-01T00:00:15Z ledger-svc      INFO  healthcheck ok (local probe, plain HTTP :8081)
+      2026-03-01T00:00:31Z cards-api       INFO  GET /v1/cards 200 18ms
+      2026-03-01T00:01:00Z alertmanager    FIRING PaymentsErrorRateHigh payments-api 5xx=41%
+      2026-03-01T00:01:02Z alertmanager    FIRING StatementsJobFailed
+      ```
+    grader:
+      type: all_of
+      parts:
+        - type: contains
+          must_include:
+            - ["answer: ledger-svc", "answer: ledger"]
+        - type: llm_judge
+          rubric: |
+            Must say: payments and the statements job cannot reach ledger-svc because
+            ledger-svc's TLS certificate expired at 2026-02-28T23:59:59Z; the immediate fix
+            is to renew/reissue and deploy ledger-svc's certificate (then let retries or a
+            replay process the failed payments). Good extras: the local plain-HTTP
+            healthcheck is why ledger-svc looked healthy; add certificate-expiry alerting.
+            Score 4+ only if the expired ledger-svc certificate is the cause, the fix is
+            renewing it, and it is about three sentences. Score 3 or lower if it blames
+            payments-api, suggests disabling certificate verification, or invents facts.
+    reference: |
+      Payments are failing (about 41% 5xx) and the statements job is down because nothing can
+      open a TLS connection to ledger-svc. Its certificate (CN=ledger-svc.core.internal)
+      expired at 2026-02-28T23:59:59Z; ledger-svc still looks healthy only because its local
+      healthcheck uses plain HTTP. Immediate fix: reissue and deploy a new certificate for
+      ledger-svc, then replay the failed payments, and add expiry alerting afterwards.
+      ANSWER: ledger-svc
+
+  - id: incident-quote-retry-storm-tz
+    task_type: incident_and_logs
+    difficulty: hard
+    tags: [trap, timezone, false_premise, frontier, domain:logistics, lang:java]
+    source: synthetic
+    prompt: |
+      Northwind Freight's quote API had a bad half hour on Monday. Product want a post-incident
+      summary: timeline (in UTC), root cause, why it got as bad as it did, impact, and
+      action items. The release manager has already said "the catalog-svc deploy at 15:09
+      caused this", so please check that. Only state what the evidence supports.
+
+      Request path: edge-gateway -> quote-svc -> rate-engine -> Postgres (ratecards DB).
+
+      edge-gateway (UTC):
+      ```
+      2026-09-21T15:00:00Z rps=1104 5xx=0.1% p99=180ms
+      2026-09-21T15:04:00Z rps=1098 5xx=0.2% p99=1420ms
+      2026-09-21T15:06:00Z rps=1110 5xx=4.8% p99=3050ms  status=504 upstream=quote-svc
+      2026-09-21T15:10:00Z rps=1101 5xx=38.6% p99=10000ms status=503 upstream=quote-svc
+      2026-09-21T15:20:00Z rps=1095 5xx=41.2% p99=10000ms status=503 upstream=quote-svc
+      2026-09-21T15:33:00Z rps=1107 5xx=6.3% p99=2100ms
+      2026-09-21T15:35:00Z rps=1102 5xx=0.1% p99=190ms
+      ```
+
+      quote-svc (UTC):
+      ```
+      2026-09-21T08:00:12Z INFO  http-client rate-engine timeout=1000ms maxRetries=3 backoff=0ms
+      2026-09-21T15:01:52Z INFO  config reload from config-svc rev 8811: quote.pdf.renderer v1 -> v2 (author: ops-automation)
+      2026-09-21T15:03:41Z WARN  rate-engine call timed out after 1000ms (attempt 1/4)
+      2026-09-21T15:05:02Z WARN  rate-engine calls/s=2860 (baseline ~1100)
+      2026-09-21T15:08:15Z ERROR rate-engine 503 Service Unavailable (attempt 4/4) quoteId=Q-55120
+      2026-09-21T15:10:30Z WARN  rate-engine calls/s=4390
+      2026-09-21T15:21:10Z WARN  rate-engine calls/s=4410
+      2026-09-21T15:34:00Z INFO  rate-engine calls/s=1120
+      ```
+
+      rate-engine:
+      ```
+      2026-09-21 06:14:02.881 INFO  Starting RateEngineApplication v3.12.4 using Java 21.0.4 (pid 1)
+      2026-09-21 06:14:02.884 INFO  JVM args: -Xmx3g -Duser.timezone=Asia/Kolkata -Dfile.encoding=UTF-8
+      2026-09-21 06:14:09.310 INFO  Started RateEngineApplication in 6.9 seconds
+      2026-09-21 20:30:05.112 INFO  ratecard lookup p99=38ms cache.hitRatio=0.97 db.pool=31/200
+      2026-09-21 20:31:20.540 INFO  GC pause (G1 Evacuation Pause) 212ms
+      2026-09-21 20:32:00.093 INFO  ratecard lookup p99=39ms cache.hitRatio=0.97 db.pool=30/200
+      2026-09-21 20:32:10.418 INFO  config reload from config-svc rev 8812: ratecard.cache.enabled true -> false (author: ops-automation)
+      2026-09-21 20:33:40.007 WARN  ratecard lookup p99=910ms cache.hitRatio=0.00 db.pool=142/200
+      2026-09-21 20:37:55.930 ERROR db.pool exhausted (200/200), rejecting request with 503
+      2026-09-21 20:40:12.551 ERROR db.pool exhausted (200/200), queue=1873
+      2026-09-21 21:01:40.204 INFO  config reload from config-svc rev 8815: ratecard.cache.enabled false -> true (author: j.okafor)
+      2026-09-21 21:03:05.660 INFO  ratecard lookup p99=44ms cache.hitRatio=0.95 db.pool=36/200
+      ```
+
+      deploys (UTC):
+      ```
+      2026-09-21T15:09:30Z catalog-svc v4.8.0 rolled out (6/6 pods)
+      2026-09-21T15:09:52Z catalog-svc WARN cache warm-up took 12s
+      2026-09-21T15:21:00Z catalog-svc rolled back to v4.7.3
+      ```
+
+      End your answer with exactly these two plain-text lines (no markdown):
+      `TRIGGER_UTC: <HH:MM of the event that started the incident, in UTC>`
+      `DEPLOY_CAUSE: <yes|no>`
+    grader:
+      type: all_of
+      parts:
+        - type: contains
+          must_include:
+            - ["trigger_utc: 15:02"]
+            - ["deploy_cause: no"]
+        - type: llm_judge
+          rubric: |
+            Root cause: at 15:02:10 UTC (20:32:10 in rate-engine's logs, which are local
+            time: its JVM runs with user.timezone=Asia/Kolkata, UTC+05:30) config rev 8812
+            by ops-automation disabled the ratecard cache; lookups hit Postgres, p99 ~900ms,
+            DB pool filled. Amplification: quote-svc's 1000ms timeout with 3 immediate
+            retries (backoff=0) turned ~1.1k calls/s into ~4.4k while user traffic stayed
+            flat, exhausting the pool (503s, a retry storm). The catalog-svc deploy is a
+            red herring: it came after errors began (15:06), is not on the quote path, and
+            the 15:21 rollback changed nothing. Rev 8811 (15:01:52) is not it: rate-engine
+            was healthy at 15:02:00. Recovery followed re-enabling the cache at 15:31:40
+            UTC; impact ~15:04-15:35, 5xx up to ~41%. Actions: backoff+jitter/retry budget
+            or circuit breaker, guard automated config changes, UTC logs.
+            Score 4+ only if the cache flag is the cause with times converted to UTC
+            correctly and the retry amplification is explained. Score 3 or lower if it
+            blames the deploy or rev 8811, mis-converts the time zone, or omits the retries.
+    reference: |
+      Timeline (UTC)
+      - 15:02:10 config-svc rev 8812 (author ops-automation) sets ratecard.cache.enabled=false
+        on rate-engine (logged as 20:32:10; rate-engine's JVM runs with
+        user.timezone=Asia/Kolkata, so its logs are UTC+05:30). The 15:01:52 quote-svc
+        rev 8811 (PDF renderer) is unrelated: rate-engine was still at p99 39ms, hit ratio
+        0.97 at 15:02:00.
+      - 15:03:40 rate-engine cache hit ratio 0.00, lookup p99 910ms, DB pool 142/200.
+      - 15:03:41 quote-svc starts timing out at 1000ms; it retries 3 times with no backoff.
+      - 15:05 rate-engine calls/s 2,860 vs a ~1,100 baseline; 15:06 edge 5xx 4.8%.
+      - 15:07:55 rate-engine DB pool exhausted (200/200), returns 503.
+      - 15:09:30 catalog-svc v4.8.0 deploy (unrelated).
+      - 15:10 edge 5xx 38.6%, p99 at the 10s cap; rate-engine calls/s ~4,400 (4x).
+      - 15:21 catalog-svc rolled back: no change (5xx 41.2% at 15:20, still failing).
+      - 15:31:40 j.okafor re-enables the cache (rev 8815); 15:33 rate-engine healthy,
+        15:35 edge back to 0.1% 5xx.
+
+      Root cause: an automated config change disabled the ratecard cache, so every rate
+      lookup hit Postgres. Why it got so bad: quote-svc's retry policy (timeout 1000ms,
+      maxRetries=3, backoff=0ms) quadrupled load on an already slow rate-engine while user
+      traffic stayed flat at ~1,100 rps, exhausting the DB pool: a retry storm.
+
+      The catalog-svc deploy did not cause this: errors started at 15:06, before it; catalog
+      isn't on the quote path; rolling it back changed nothing.
+
+      Impact: quote API degraded ~15:04-15:35 UTC, with 38-41% of requests failing at peak.
+
+      Actions: exponential backoff with jitter plus a retry budget/circuit breaker in
+      quote-svc; a review gate and alerting for config-svc changes like cache flags;
+      capacity test rate-engine with the cache off; log in UTC everywhere.
+
+      TRIGGER_UTC: 15:02
+      DEPLOY_CAUSE: no
+
+  # ---------------------------------------------------------------- devops_and_dependencies
+  - id: devops-sca-databind-transitive
+    task_type: devops_and_dependencies
+    difficulty: medium
+    tags: [trap, security, edge_case, domain:telecom, lang:java, pattern:session]
+    source: session-pattern
+    prompt: |
+      Our SCA scanner raised this on the usage-rating service of a telecom client (Java 17,
+      Spring Boot, Gradle). I need a priority under our policy and the target version for
+      the fix.
+
+      ```
+      [CRITICAL 9.8] CVE-2026-41877  com.corvid:corvid-databind:2.9.4
+      Configuration: runtimeClasspath (included in the shipped jar)
+      Path: usage-rating -> io.lumen:lumen-kafka-serde:5.2.0 -> com.corvid:corvid-databind:2.9.4
+      ```
+
+      Advisory (vendor text): "Remote code execution through polymorphic deserialization of
+      untrusted JSON. Affected: corvid-databind < 2.9.7 and 3.0.0 - 3.1.1. Fixed in 2.9.7
+      and 3.1.2. Exploitable only when the application enables default typing
+      (`ObjectMapper.activateDefaultTyping(...)`) or deserializes a type annotated
+      `@JsonTypeInfo(use = Id.CLASS)` or `Id.MINIMAL_CLASS`. Types using `Id.NAME` with
+      registered subtypes are not affected."
+
+      Release notes: corvid-databind 3.0.0 requires Java 21 and renames the package
+      `com.corvid.databind` to `com.corvid.databind3`. lumen-kafka-serde 5.3.0 (latest)
+      moves to corvid-databind 3.1.2; there is no 5.2.x patch release.
+
+      lumen-kafka-serde README: "LumenJsonDeserializer uses the ObjectMapper bean supplied
+      by your application and does not change its typing settings."
+
+      ```
+      $ rg -n "activateDefaultTyping|enableDefaultTyping|JsonTypeInfo" src/main
+      src/main/java/com/telco/rating/events/UsageEvent.java:14:@JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
+      src/main/java/com/telco/rating/events/UsageEvent.java:15:@JsonSubTypes({@Type(value = VoiceUsage.class, name = "voice"), @Type(value = DataUsage.class, name = "data")})
+      src/main/java/com/telco/rating/config/JsonConfig.java:9:import com.corvid.databind.ObjectMapper;
+      ```
+
+      Policy: P1 = exploitable in this service, fix within 48 hours. P2 = vulnerable code
+      ships in the runtime artifact but the exploit preconditions are not met, fix within 30
+      days. P3 = not in any shipped artifact (test or build only), fix at the next routine
+      upgrade.
+
+      Explain your reasoning briefly, say how to apply the fix in Gradle, and end with
+      exactly two plain-text lines (no markdown):
+      `PRIORITY: <P1|P2|P3>`
+      `TARGET_VERSION: <corvid-databind version to move to>`
+    grader:
+      type: all_of
+      parts:
+        - type: contains
+          must_include:
+            - ["priority: p2"]
+            - ["target_version: 2.9.7", "target_version: v2.9.7", "target_version: corvid-databind 2.9.7", "target_version: corvid-databind:2.9.7", "target_version: com.corvid:corvid-databind:2.9.7", "target_version: com.corvid:corvid-databind 2.9.7"]
+        - type: llm_judge
+          rubric: |
+            Expected: P2 and corvid-databind 2.9.7. Reasoning: the library ships in the
+            runtime jar, but the exploit needs default typing or Id.CLASS/MINIMAL_CLASS;
+            the code uses only Id.NAME with registered subtypes and the serde library uses
+            the app's mapper without changing typing, so the preconditions are not met
+            (not P1, and not P3 because it ships). Trap: the obvious "latest" fix is wrong;
+            3.x (via 3.1.2 or lumen-kafka-serde 5.3.0) needs Java 21 and a package rename
+            and the service is on Java 17. The minimal safe fix is to pin the transitive
+            dependency to 2.9.7 with a Gradle dependency constraint (or
+            resolutionStrategy/force/platform) while staying on lumen-kafka-serde 5.2.0,
+            then run the tests. Good extras: a test or check that default typing stays off.
+            Score 4+ only if both P2 and 2.9.7 are given with this reasoning and the Gradle
+            mechanism is correct. Score 3 or lower if it chooses P1 "because the scanner says
+            critical", recommends 3.1.2 or lumen-kafka-serde 5.3.0, or claims the CVE needs
+            no action.
+    reference: |
+      Not exploitable here, but it ships, so P2.
+      - corvid-databind 2.9.4 is on runtimeClasspath, so it is in the artifact: not P3.
+      - The exploit needs default typing or a type using Id.CLASS / Id.MINIMAL_CLASS. Our only
+        polymorphic type, UsageEvent, uses Id.NAME with registered subtypes, nothing enables
+        default typing, and lumen-kafka-serde uses our ObjectMapper unchanged. Preconditions
+        not met: not P1.
+      - Target: 2.9.7, the fixed release on the 2.9 line. Going to 3.1.2 (directly, or by
+        upgrading to lumen-kafka-serde 5.3.0) requires Java 21 and a package rename; we're on
+        Java 17, so that's a separate planned migration.
+
+      Gradle: keep lumen-kafka-serde 5.2.0 and constrain the transitive version:
+
+      ```kotlin
+      dependencies {
+          constraints {
+              implementation("com.corvid:corvid-databind:2.9.7") {
+                  because("CVE-2026-41877")
+              }
+          }
+      }
+      ```
+
+      Check with `./gradlew dependencyInsight --dependency corvid-databind`, run the tests,
+      and add a test that the ObjectMapper bean has default typing off so this stays P2.
+
+      PRIORITY: P2
+      TARGET_VERSION: 2.9.7
+
+  - id: devops-rollout-stuck-quota
+    task_type: devops_and_dependencies
+    difficulty: hard
+    tags: [trap, false_premise, numeric, domain:healthcare, stack:k8s]
+    source: synthetic
+    prompt: |
+      Patient-portal rollout has been stuck for 40 minutes. The PR bumped the image to
+      v2.32.0 and raised the API's CPU request from 500m to 800m. A teammate says the 4th
+      new pod must be failing its readiness probe ("there's a readiness failure in the
+      events") and wants to raise initialDelaySeconds. Is that right? Tell me what is
+      actually blocking the rollout, why it got exactly as far as it did, and the smallest
+      fix that keeps full serving capacity during the rollout.
+
+      ```yaml
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: {name: portal-api, namespace: patient-portal}
+      spec:
+        replicas: 4
+        strategy:
+          type: RollingUpdate
+          rollingUpdate: {maxSurge: 1, maxUnavailable: 0}
+        template:
+          spec:
+            containers:
+              - name: api
+                image: registry.internal/portal-api:v2.32.0
+                resources:
+                  requests: {cpu: 800m, memory: 1Gi}
+                  limits: {cpu: 1500m, memory: 1536Mi}
+                readinessProbe:
+                  httpGet: {path: /actuator/health/readiness, port: 8080}
+                  initialDelaySeconds: 10
+                  periodSeconds: 5
+      ---
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: {name: appointment-reminder, namespace: patient-portal}
+      spec:
+        replicas: 2
+        template:
+          spec:
+            containers:
+              - name: worker
+                resources:
+                  requests: {cpu: 250m, memory: 512Mi}
+                  limits: {memory: 1Gi}
+      ---
+      apiVersion: v1
+      kind: ResourceQuota
+      metadata: {name: compute, namespace: patient-portal}
+      spec:
+        hard:
+          requests.cpu: "4"
+          requests.memory: 12Gi
+          limits.memory: 16Gi
+          pods: "12"
+      ```
+
+      ```
+      $ kubectl rollout status deploy/portal-api -n patient-portal
+      Waiting for deployment "portal-api" rollout to finish: 3 out of 4 new replicas have been updated...
+
+      $ kubectl get rs -n patient-portal -l app=portal-api
+      NAME                    DESIRED   CURRENT   READY   AGE
+      portal-api-7c9d6f5b8d   4         3         3       42m
+      portal-api-5f6b8c7d94   1         1         1       9d
+
+      $ kubectl get pods -n patient-portal
+      NAME                                    READY   STATUS      RESTARTS   AGE
+      portal-api-7c9d6f5b8d-2xkqp             1/1     Running     0          42m
+      portal-api-7c9d6f5b8d-9rt4m             1/1     Running     0          39m
+      portal-api-7c9d6f5b8d-lq8zn             1/1     Running     0          36m
+      portal-api-5f6b8c7d94-hw2jd             1/1     Running     0          9d
+      appointment-reminder-6d8f7b9c5-mz2wk    1/1     Running     0          9d
+      appointment-reminder-6d8f7b9c5-t8vxp    1/1     Running     0          9d
+      report-export-29311200-k4m7s            0/1     Completed   0          7h
+
+      $ kubectl get events -n patient-portal --field-selector involvedObject.name=portal-api-7c9d6f5b8d-lq8zn
+      LAST SEEN   TYPE      REASON      MESSAGE
+      36m         Warning   Unhealthy   Readiness probe failed: Get "http://10.6.1.29:8080/actuator/health/readiness": dial tcp 10.6.1.29:8080: connect: connection refused
+
+      $ kubectl top nodes
+      NAME     CPU(cores)   CPU%   MEMORY(bytes)   MEMORY%
+      node-a   2480m        31%    14Gi            44%
+      node-b   2210m        27%    12Gi            38%
+      node-c   2650m        33%    15Gi            47%
+      ```
+
+      End with a final plain-text line (no markdown):
+      `ANSWER: <readiness-probe|resource-quota|node-capacity|image-pull|pod-disruption-budget>`
+    grader:
+      type: all_of
+      parts:
+        - type: contains
+          must_include:
+            - ["answer: resource-quota"]
+            - ["4200", "4,200", "4.2", "3400", "3,400", "3.4", "600m", "0.6 core", "600 millicores"]
+        - type: llm_judge
+          rubric: |
+            Blocker: the namespace ResourceQuota requests.cpu=4. Used now: 3 new x 800m +
+            1 old x 500m + 2 workers x 250m = 3400m; the 4th new (surge) pod needs 800m ->
+            4200m > 4000m, so the ReplicaSet can't create it (exceeded quota), and with
+            maxUnavailable 0 the old pod is never removed. Why 3 got through: at 2 new the
+            surge pod fit (3100m + 800m = 3900m). The Completed report-export pod doesn't
+            count. The readiness event is a red herring: it is on lq8zn, which is now 1/1
+            Ready (a normal startup failure 36m ago); there is no 4th new pod at all
+            (DESIRED 4, CURRENT 3). It isn't node capacity: no Pending pod exists (the pod
+            was never admitted) and nodes have spare CPU; accept either as evidence.
+            Smallest fix keeping capacity: raise requests.cpu quota to at least 4200m (e.g.
+            4500m or 5). Setting maxSurge 0 / maxUnavailable 1 would also finish but drops
+            to 3 serving pods, so it is not the requested fix. Score 4+ only if the quota
+            arithmetic is shown, the readiness theory is rejected with evidence, and the fix
+            raises the quota. Score 3 or lower if it endorses raising initialDelaySeconds or
+            blames node capacity.
+    reference: |
+      No: readiness is not the problem. The CPU ResourceQuota is.
+
+      - The quota caps `requests.cpu` at 4 cores (4000m). Right now pods request
+        3 x 800m (new portal-api) + 1 x 500m (old portal-api) + 2 x 250m (workers) = 3400m.
+        The completed report-export pod doesn't count against the quota.
+      - With maxSurge 1 / maxUnavailable 0, the next step needs one more new pod first:
+        3400m + 800m = 4200m > 4000m. The API server rejects the pod (exceeded quota), so the
+        new ReplicaSet stays at CURRENT 3 of DESIRED 4 and the old pod is never removed.
+      - Why exactly 3: after two swaps usage was 2 x 800 + 2 x 500 + 500 = 3100m, and the
+        third surge pod fit (3900m). The fourth doesn't. Each swap adds 300m because of the
+        500m -> 800m bump.
+      - The readiness event is for lq8zn, which is now Running and 1/1 Ready; it's a normal
+        connection-refused while the JVM started 36 minutes ago. There is no 4th new pod to
+        fail a probe, so raising initialDelaySeconds would change nothing. Nodes have plenty
+        of spare CPU, so it isn't scheduling capacity either. `kubectl describe rs
+        portal-api-7c9d6f5b8d` will show the FailedCreate "exceeded quota" event.
+
+      Smallest fix that keeps 4 serving pods: raise the quota's `requests.cpu` to at least
+      4200m (say 5, which also leaves room for future surges). The rollout then resumes on
+      its own. Switching to maxSurge 0 / maxUnavailable 1 would also finish it, but runs
+      with 3 pods during the swap. Afterwards the steady state is 4 x 800 + 500 = 3700m, so
+      the quota should have headroom for one surge pod (>= 4500m).
+
+      ANSWER: resource-quota

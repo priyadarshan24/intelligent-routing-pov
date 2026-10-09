@@ -1,0 +1,57 @@
+round: 2
+summary: >-
+  Both revised tasks applied every round-1 fix. validate --check-references passes, and
+  check-answer behaves as intended on the PSP task: wrong dates fail and correct variants
+  pass. Both are accepted. The gift-card task is now a fair routine "easy", and the PSP
+  reference no longer schedules a production change inside the freeze. Its hard label is
+  credible from the probe (Haiku 5.5 used the full 16k budget without writing the answer
+  line) and from re-checking the reasoning by hand.
+tasks:
+  - id: story-gift-card-balance-check
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      Round-1 fix option 1 applied. The pass bar now needs (1)-(4), testable criteria and a
+      wrong-number/PIN failure case. The non-disclosing message and the anti-guessing control
+      are now "Reasonable extras (credit, not required)". All required points come from the
+      e-commerce manager's request: the "not found" case is the natural failure path of a
+      lookup, not a hidden trap. That matches the pilot easy task story-meter-reading-submit.
+      Rubric is 1,003 chars with an explicit 4+/3- bar (C4 ok). The reference covers all
+      required points plus the extras. Judge-only, so check-answer reports nothing objective
+      to check. C10: same story/AC template as the pilot meter-reading task, but a different
+      domain and different content. That is expected for a routine story, not a near-duplicate.
+    fixes: []
+  - id: story-psp-migration-runoff
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      All four round-1 fixes applied. (1) The delivery order and S5's acceptance criterion
+      now have the SAP NovaPay loader in production by 12 Nov 2026 (before the freeze), with
+      the first file on 5 Jan. That matches rubric (3). (2) Backtick variants were added to the
+      contains group. (3) The notice wording now reads "by about 1-2 Mar 2027"; 1 Apr minus 30
+      days = 2 Mar, checked. (4) The rubric is trimmed to 1,124 chars and the old point (5)
+      is dropped.
+      C1: dates re-checked in Python. 8 Feb + 180 days = 2027-08-07. 8 Feb + 120 days =
+      2027-06-08. 11 Jan + 180 days = 2027-07-10. 11 Jan + 120 days = 2027-05-11. The
+      reference is consistent: run-off Apr-Aug, S7 bank transfer or store credit after the
+      180-day cap, and the cut-over at 00:00 on 5 Jan is after the freeze, which ends on 4 Jan
+      inclusive.
+      C2: check-answer FAILS on 2027-06-08 (disputes only), 2027-07-10 (checkout only),
+      2027-08-31 (run-off month end), 2027-03-31 (lapse as planned) and 2028-02-08 (Plus
+      365 days without the 180-day cap).
+      C3: check-answer PASSES on a lowercase line with the date in backticks, on the correct
+      line after prose that also mentions "7 Aug 2027", and on a line wrapped in **bold**.
+      C5: hard is credible. A correct answer needs three interacting hidden constraints: the
+      renewal retries stay on OldPay until the 18 Feb token slot, the Plus remark is buried
+      in a side comment, and the 365-day returns are capped by OldPay's 180-day refund limit.
+      It also needs whole-month run-off and the freeze. Haiku 5.5 used all 16k output tokens,
+      stopped after 353 visible characters, and never wrote the answer line. That is weaker
+      evidence than a finished wrong answer. Still, the constraints make a Haiku failure
+      plausible, and the difficulty comes from real work (C8), not trick wording. The tags
+      trap / long_context / conflicting_requirements / numeric fit.
+      C10: same backlog shape as the pilot story-audit-findings-backlog, but the reasoning
+      (date run-off across providers) is different. Not a duplicate.
+      Non-blocking nits: a missing space ('OLDPAY_NEEDED_UNTIL:2027-08-07') fails, but that
+      departs from the stated format. In the reference, the "Delivery order" line breaks are
+      untidy around item 2.
+    fixes: []

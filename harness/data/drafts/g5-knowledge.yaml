@@ -1,0 +1,440 @@
+# Pilot batch, group 5 (knowledge): rag_qa, code_explanation, quick_facts. 2 tasks each.
+# All names, products and documents are invented.
+
+tasks:
+
+  # ---------------------------------------------------------------- rag_qa
+  - id: rag-meter-ingest-escalation
+    task_type: rag_qa
+    difficulty: easy
+    tags: [domain:energy, runbook]
+    source: synthetic
+    prompt: |
+      You are helping an engineer on a smart-metering platform for an energy retailer
+      ("Brightwell Energy"). Answer using only the runbook extract below.
+
+      --- Runbook: meter-ingest service (v2.3, owner: Ingest Squad) ---
+
+      1. Purpose
+      meter-ingest receives half-hourly readings from smart-meter head-end systems over
+      SFTP drops and a Kafka bridge, validates them and writes them to the readings store.
+
+      2. Severity definitions
+      - P1: no readings ingested for any region for 30+ minutes, or billing run blocked.
+      - P2: one region delayed by more than 2 hours, or validation rejects above 5%.
+      - P3: a single head-end failing, or a dashboard/alert defect.
+
+      3. Escalation
+      | Severity | Business hours (Mon-Fri 08:00-18:00 UK) | Out of hours                     | Acknowledge within |
+      |----------|------------------------------------------|----------------------------------|--------------------|
+      | P1       | page rota `ingest-oncall`, open bridge   | page rota `ingest-oncall` and `platform-oncall` | 15 minutes |
+      | P2       | post in #meter-ingest-support            | page rota `ingest-oncall`        | 30 minutes         |
+      | P3       | ticket in the INGEST board               | ticket; handled next business day | next business day |
+
+      4. Common fixes
+      - Stuck SFTP poller: restart the `sftp-poller` deployment; it resumes from the last
+        committed file marker.
+      - Kafka bridge lag: check consumer group `meter-bridge`; scale to at most 6 replicas
+        (the topic has 6 partitions).
+
+      --- end of extract ---
+
+      Question: It is 23:10 on a Tuesday and validation rejects for the North West region
+      have been at 8% for the last hour. Which rota should be paged, and within how many
+      minutes must the page be acknowledged?
+
+      Explain briefly, then end with one plain-text line (no markdown) in exactly this form:
+      ANSWER: <rota id>, <minutes>
+    grader:
+      type: contains
+      must_include:
+        - ["answer: ingest-oncall, 30", "answer: ingest-oncall,30", "answer: ingest-oncall , 30", "answer: `ingest-oncall`, 30", "answer: `ingest-oncall`,30"]
+    reference: |
+      Rejects above 5% make this a P2 (section 2). 23:10 is out of hours, so the P2
+      out-of-hours route applies: page the `ingest-oncall` rota, to be acknowledged within
+      30 minutes (section 3).
+      ANSWER: ingest-oncall, 30
+
+  - id: rag-windscreen-claim-payout
+    task_type: rag_qa
+    difficulty: hard
+    tags: [trap, long_context, conflicting_requirements, numeric, domain:insurance]
+    source: synthetic
+    prompt: |
+      You support the claims team at "Harbourline Motor", a UK car insurer. Answer using only
+      the documents below and cite the clauses you rely on.
+
+      ===== DOC 1: Harbourline Motor Policy Wording, version 4.0 (effective 2025-01-01) =====
+
+      Section 1 - General conditions
+      1.1 This wording applies to policies that incept or renew on or after its effective
+          date, until replaced by a later wording or endorsement that applies to the policy.
+      1.2 You must tell us about any incident that may lead to a claim within 30 days.
+      1.3 Amounts are in pounds sterling and include VAT unless stated otherwise.
+      1.4 Where a section sets a maximum amount we will pay, the limit is applied to the
+          invoice first and any excess is then deducted from the limited amount.
+      1.5 We may appoint a loss adjuster for any claim above £5,000.
+      1.6 We will not pay for wear and tear, mechanical or electrical breakdown, or loss of
+          value after a repair.
+
+      Section 2 - Your vehicle and drivers
+      2.1 Only drivers named on the certificate may drive the vehicle.
+      2.2 A temporary additional driver may be added for up to 28 days.
+      2.3 You must keep the vehicle roadworthy and hold a valid MOT where required.
+
+      Section 3 - Accidental damage
+      3.1 We will repair or replace your vehicle if it is damaged accidentally.
+      3.2 A compulsory excess of £250 applies to every accidental damage claim, plus any
+          voluntary excess shown in your schedule.
+      3.3 Young-driver excess: an extra £200 applies if the driver at the time was under 25.
+      3.4 Claims under Section 7 (Glass) are not subject to the excesses in 3.2 or 3.3 and do
+          not affect your no-claims discount.
+
+      Section 4 - Fire and theft
+      4.1 We will pay for loss of or damage to your vehicle caused by fire, theft or
+          attempted theft.
+      4.2 Keys left in or on the unattended vehicle: we will not pay for theft.
+      4.3 A theft excess of £300 applies.
+
+      Section 5 - Personal belongings
+      5.1 We will pay up to £300 for personal belongings in the vehicle damaged or stolen
+          following an insured incident.
+
+      Section 6 - Courtesy car
+      6.1 A small courtesy car is provided while an approved repairer repairs your vehicle
+          under Section 3. No courtesy car is provided for Section 7 claims.
+
+      Section 7 - Glass
+      7.1 We will pay to repair or replace broken glass in the windscreen, sunroof or windows.
+      7.2 Repairs (chips) carry no excess.
+      7.3 Replacements carried out by our approved glass network carry an excess of £120.
+      7.4 If you use a glass repairer that is not in our approved network, the most we will
+          pay for a replacement is £350, and the replacement excess is £200 instead of £120.
+      7.5 Recalibration of advanced driver-assistance cameras after a windscreen
+          replacement is included in the replacement cost.
+
+      Section 8 - Cancellation
+      8.1 You may cancel within 14 days of inception or renewal for a full refund if no
+          claim has been made.
+
+      ===== DOC 2: Harbourline Home Insurance - Buildings and Contents (2025 edition) =====
+
+      Accidental breakage of glass
+      - We will pay for breakage of fixed glass in windows, doors and conservatories.
+      - Excess: £50 per claim.
+      - We will pay up to £1,000 for glass in furniture and mirrors.
+
+      ===== DOC 3: Endorsement E-26-03 to Motor Policy Wording v4.0 (effective 2026-03-01) =====
+
+      Purpose: updates glass cover following our new glass network contract.
+      A. This endorsement applies to motor policies that incept or renew on or after
+         2026-03-01. Mid-term adjustments (for example a change of vehicle or address) are
+         not a renewal and do not bring a policy under this endorsement.
+      B. Clause 7.3 is replaced: approved-network replacements carry an excess of £95.
+      C. Clause 7.4 is replaced: if you use a glass repairer that is not in our approved
+         network, the most we will pay for a replacement is £400, and the replacement
+         excess is £150.
+      D. All other terms of the wording remain unchanged.
+
+      ===== DOC 4: Claim note CLM-HM-55120 (handler: R. Okafor) =====
+
+      Policyholder: Ms D. Mensah. Policy HM-778213, last renewed 2026-02-14 on wording v4.0
+      (12-month term). Mid-term adjustment on 2026-03-10: vehicle changed from a 2017 hatchback
+      to a 2022 estate. Driver at time of incident: Ms Mensah, age 23.
+      Incident 2026-04-02: stone strike, windscreen cracked across driver's line of sight.
+      Reported 2026-04-03. Windscreen replaced on 2026-04-05 by "QuickScreen Glass Ltd", an
+      independent garage that is not in our approved glass network. Invoice £420 including
+      VAT and camera recalibration. No other damage.
+
+      ===== end of documents =====
+
+      Question: How much should Harbourline pay Ms Mensah for this windscreen claim?
+
+      Show your reasoning with clause references, then end with one plain-text line (no
+      markdown) in exactly this form, a whole number of pounds:
+      ANSWER: £<amount>
+    grader:
+      type: contains
+      must_include:
+        - ["answer: £150", "answer: 150", "answer: gbp 150", "answer: £ 150"]
+    reference: |
+      The policy last renewed on 2026-02-14, before Endorsement E-26-03's effective date of
+      2026-03-01, and the 2026-03-10 vehicle change is a mid-term adjustment, which the
+      endorsement says does not count as a renewal (E-26-03 clause A). So wording v4.0 still
+      governs the glass cover and the endorsement's £400 / £150 figures do not apply.
+
+      It is a Section 7 glass replacement at a non-approved repairer: the most Harbourline
+      pays is £350 and the replacement excess is £200 (clause 7.4). Clause 1.4 applies the
+      limit first, then deducts the excess: min(£420, £350) = £350, then £350 - £200 = £150.
+      The compulsory and young-driver excesses do not apply to glass claims (clause 3.4), and
+      the home-insurance £50 glass excess (Doc 2) is a different product. Recalibration is
+      part of the replacement cost (7.5), so it does not change the figure.
+      ANSWER: £150
+
+  # ---------------------------------------------------------------- code_explanation
+  - id: explain-async-foreach-daily-total
+    task_type: code_explanation
+    difficulty: medium
+    tags: [trap, false_premise, domain:retail, pattern:session]
+    source: session-pattern
+    prompt: |
+      You are on a retail client's store-systems team. Since last sprint's refactor, the
+      finance dashboard shows the end-of-day card total for every store as £0.00, although
+      tills and the payments provider both show real takings. The developer on support has
+      written in the incident channel: "Payments API has been timing out intermittently, so
+      the capture lookups fail and we post zero. Will add retries."
+
+      The product owner (not a developer) has asked you to explain what is actually
+      happening and whether retries will fix it. Here is the refactored code (Node.js 22):
+
+      ```js
+      // closeDay.js
+      async function closeDay(storeId, { repo, payments, ledger }) {
+        const orders = await repo.openOrders(storeId);
+        let total = 0;
+
+        orders.forEach(async (order) => {
+          const captured = await payments.capturedAmount(order.id); // pence
+          total += captured;
+        });
+
+        await ledger.postDailyTotal(storeId, total / 100);
+        await repo.markClosed(storeId);
+        return total / 100;
+      }
+
+      module.exports = { closeDay };
+      ```
+
+      Write a short explanation for the product owner: what the code does today, why the
+      posted total comes out as it does, whether adding retries would help, and what the fix
+      is (in plain terms; one or two lines of code are fine).
+
+      Then end with one plain-text line (no markdown): for a store with three open orders
+      whose captured amounts are £10.00, £20.00 and £5.00, and a payments API that always
+      responds instantly and successfully, what value (in pounds) does closeDay post to the
+      ledger? Use exactly this form:
+      ANSWER: <number>
+    grader:
+      type: all_of
+      parts:
+        - type: contains
+          must_include:
+            - ["answer: 0", "answer: £0"]
+        - type: llm_judge
+          rubric: |
+            Key insight: Array.prototype.forEach does not wait for async callbacks. Each
+            callback runs until its first `await` and returns a promise that forEach ignores,
+            so `ledger.postDailyTotal(storeId, total / 100)` is evaluated while `total` is
+            still 0. The additions happen later, after the total has already been posted (and
+            the store marked closed). This is deterministic, not intermittent, and has
+            nothing to do with API timeouts, so retries will not help; even an instant API
+            gives 0. Fix: await all lookups before posting, e.g. `const amounts = await
+            Promise.all(orders.map(o => payments.capturedAmount(o.id)))` then sum, or a
+            `for...of` loop with `await`.
+            Score 4+ only if the answer states that forEach doesn't await the callbacks so
+            the total is posted before any amount is added, says retries won't fix it, gives
+            a correct fix, and is in plain language a product owner can follow. Score 3 or
+            lower if it accepts the timeout explanation, says the result is a partial or
+            random total, recommends retries, or gives a fix that still uses
+            forEach(async ...).
+    reference: |
+      What happens today: the code fetches the store's open orders, then asks the payments
+      provider for each order's captured amount. But `forEach` starts each lookup and moves
+      straight on without waiting for any of them. So the very next line posts the running
+      total to the ledger while it is still 0, and marks the store closed. The lookups do
+      finish a moment later and add their amounts, but by then the zero has already been
+      posted, and nobody reads the updated number.
+
+      This is a timing bug in our code, not the payments API. It happens every time, even
+      when the API answers instantly, which is why every store shows £0.00. Retries would
+      not change anything, because the post never waits for the lookups in the first place.
+
+      Fix: wait for all the lookups to finish before posting, e.g.
+      `const amounts = await Promise.all(orders.map(o => payments.capturedAmount(o.id)));`
+      `const total = amounts.reduce((a, b) => a + b, 0);`
+      (or a plain `for (const order of orders) { total += await ... }` loop).
+      ANSWER: 0
+
+  - id: explain-go-loopvar-toolchain
+    task_type: code_explanation
+    difficulty: hard
+    tags: [trap, frontier, recency, concurrency, false_premise, domain:banking]
+    source: synthetic
+    prompt: |
+      A new joiner on a banking client's ledger team asked you to explain a PR. The PR
+      deletes one line (`acct := acct`) from the function below, with the description:
+      "Cleanup: our CI and Dockerfile build with Go 1.24, and since Go 1.22 loop variables
+      are per-iteration, so this copy is dead code." The PR touches nothing else.
+
+      go.mod:
+      ```
+      module example.com/ledger/balances
+
+      go 1.21
+
+      toolchain go1.24.2
+
+      require golang.org/x/sync v0.10.0
+      ```
+
+      balances/refresh.go (before the PR):
+      ```go
+      package balances
+
+      import (
+          "context"
+          "log"
+          "sync"
+      )
+
+      type Account struct{ ID string }
+      type Balance struct{ MinorUnits int64; Currency string }
+
+      type LedgerClient interface {
+          Balance(ctx context.Context, accountID string) (Balance, error)
+      }
+
+      // RefreshBalances fetches all balances concurrently.
+      func RefreshBalances(ctx context.Context, accounts []Account, client LedgerClient) map[string]Balance {
+          var (
+              mu  sync.Mutex
+              wg  sync.WaitGroup
+              out = make(map[string]Balance, len(accounts))
+          )
+          for _, acct := range accounts {
+              acct := acct // copy for the goroutine
+              go func() {
+                  wg.Add(1)
+                  defer wg.Done()
+                  bal, err := client.Balance(ctx, acct.ID)
+                  if err != nil {
+                      log.Printf("balance %s: %v", acct.ID, err)
+                      return
+                  }
+                  mu.Lock()
+                  out[acct.ID] = bal
+                  mu.Unlock()
+              }()
+          }
+          wg.Wait()
+          return out
+      }
+      ```
+
+      Explain to the new joiner: (1) what RefreshBalances does today and whether it is
+      correct; (2) whether the PR's reasoning is right and what deleting the line would
+      change.
+
+      End with two plain-text lines (no markdown) in exactly this form:
+      SAFE_TO_DELETE: <yes|no>
+      MISPLACED_STATEMENT: <the exact Go statement in the pre-PR code that is in the wrong place, or NONE>
+    grader:
+      type: all_of
+      parts:
+        - type: contains
+          must_include:
+            - ["safe_to_delete: no"]
+            - ["misplaced_statement: wg.add(1)", "misplaced_statement: `wg.add(1)`"]
+        - type: llm_judge
+          rubric: |
+            Two key insights. (a) Per-iteration loop variables are controlled by the
+            language version in go.mod's `go` line, not by the toolchain that builds it.
+            This module declares `go 1.21`, so it still gets the old semantics even when
+            built with Go 1.24: one `acct` variable is shared by all iterations. Deleting
+            `acct := acct` would let goroutines read the variable after it has moved on, so
+            many calls would use the wrong (typically the last) account ID and balances would
+            be missing or stored under the wrong key. Not safe unless go.mod is raised to 1.22+.
+            (b) Existing bug: `wg.Add(1)` is called inside the goroutine, so `wg.Wait()` can
+            run before any Add and return immediately. The function can return an empty or
+            partial map, and goroutines may then write to the map while the caller reads it
+            (a data race). Fix: call wg.Add(1) (or wg.Add(len(accounts))) before `go`.
+            The mutex use is correct.
+            Score 4+ only if the answer explains both (a), naming go.mod's go version as the
+            deciding factor, and (b). Score 3 or lower if it agrees the line is dead code
+            because of the Go 1.24 toolchain, misses the WaitGroup bug, or claims the
+            mutex/map access is a bug.
+    reference: |
+      What it does today: for each account it starts a goroutine that fetches the balance
+      and stores it in `out` under a mutex, then waits and returns the map. But there is
+      already a bug: `wg.Add(1)` is inside the goroutine. The loop can finish and reach
+      `wg.Wait()` before any goroutine has run its Add, so the counter is still 0 and Wait
+      returns straight away. The function can return an empty or partial map, and the
+      goroutines that are still running then write to a map the caller is already reading,
+      which is a data race. Move `wg.Add(1)` before the `go` statement (or call
+      `wg.Add(len(accounts))` before the loop). The mutex use itself is fine.
+
+      The PR's reasoning is wrong. Since Go 1.22, per-iteration loop variables depend on
+      the language version declared in go.mod (`go 1.21` here), not on the toolchain doing
+      the build. Building with Go 1.24 keeps 1.21 semantics for this module, so `acct` is
+      one variable shared by every iteration. Without the `acct := acct` copy, goroutines
+      would read `acct` after the loop has moved on, typically all seeing the last account:
+      balances would be fetched for the wrong account and stored under the wrong key, with
+      most accounts missing. The line can only go once go.mod says `go 1.22` or later (and
+      then the loop-variable change applies to the whole module).
+      SAFE_TO_DELETE: no
+      MISPLACED_STATEMENT: wg.Add(1)
+
+  # ---------------------------------------------------------------- quick_facts
+  - id: fact-k8s-daemonset
+    task_type: quick_facts
+    difficulty: easy
+    tags: [domain:platform]
+    source: synthetic
+    prompt: |
+      We need to run a log-shipping agent as exactly one pod on every node of our Kubernetes
+      cluster, including nodes added later by the autoscaler. Which built-in Kubernetes
+      workload resource kind is designed for this?
+
+      End with one plain-text line (no markdown) in exactly this form:
+      ANSWER: <resource kind>
+    grader:
+      type: contains
+      must_include:
+        - ["answer: daemonset", "answer: daemon set", "answer: a daemonset", "answer: apps/v1 daemonset", "answer: `daemonset`"]
+    reference: |
+      A DaemonSet ensures that all (or selected) nodes run a copy of a pod; as nodes are
+      added to the cluster, pods are added to them. Source: Kubernetes documentation,
+      "Workloads > DaemonSet" (kubernetes.io/docs/concepts/workloads/controllers/daemonset/).
+      ANSWER: DaemonSet
+
+  - id: fact-kafka-segment-ms-retention
+    task_type: quick_facts
+    difficulty: medium
+    tags: [trap, edge_case, domain:energy, pattern:session]
+    source: session-pattern
+    prompt: |
+      A Kafka topic `meter-readings-dlq` (Apache Kafka 3.8) has bursty volume: most days
+      it receives a few KB, but replays after an outage can push 500 MB into it in an hour. Its topic-level config is:
+
+        cleanup.policy=delete
+        retention.ms=86400000
+
+      Everything else is left at broker/topic defaults. The data-protection lead requires
+      that messages older than about a day are no longer readable, but a consumer that seeks
+      to the beginning still reads messages that are 6 days old. The brokers are healthy and
+      the retention check runs normally.
+
+      Which single topic-level configuration should the team lower to bring the actual
+      deletion close to one day?
+
+      End with one plain-text line (no markdown) in exactly this form:
+      ANSWER: <config name>
+    grader:
+      type: contains
+      must_include:
+        - ["answer: segment.ms", "answer: `segment.ms`"]
+    reference: |
+      Kafka's time-based retention deletes whole log segments, and never the active
+      segment. A segment only becomes eligible once it has been rolled and its newest
+      record is older than retention.ms. On quiet days (a few KB) the 1 GB default
+      segment.bytes is nowhere near reached, so segments roll only when segment.ms (default
+      604800000 ms = 7 days) elapses; until then the 6-day-old messages sit in the active
+      segment. Lowering segment.bytes would not bound this: with bursty volume a small
+      segment would roll many times during a replay but still not at all on quiet days.
+      Only a time-based roll bounds the delay, so lower segment.ms (e.g. to a few hours) and
+      retention.ms takes effect within about a day. Source: Apache Kafka documentation, Topic Configs: `segment.ms` ("the
+      period of time after which Kafka will force the log to roll even if the segment file
+      isn't full to ensure that retention can delete or compact old data") and
+      `retention.ms`.
+      ANSWER: segment.ms

@@ -1,0 +1,69 @@
+round: 2
+summary: >-
+  Both round-1 fixes were applied and validate --check-references passes for all 6 tasks, but
+  both revised tasks still let one plausible wrong answer through. In the shipping refactor, an
+  inclusive EU table written as 1.999/9.999 passes. In the CDR dedupe, grouping by MSISDN and
+  keeping the inner scan passes the performance test even though it is quadratic for one busy
+  number, so the hard label only holds once that test is added. Each needs one or two more
+  asserts and no redesign.
+tasks:
+  - id: refactor-shipping-rate-table
+    verdict: revise
+    failed_checks: [C2]
+    evidence: >-
+      Round-1 fixes are in. The four new cases were added, and the RATES.pop("ROW") check (with
+      restore in finally) was added. The reference matches the original on 20k random weights
+      plus nextafter() values around 0/2/10/30, NaN and negatives, for 6 zones and both express
+      values: 0 mismatches. These now fail: EU written inclusive at 1.99/9.99 (fails on
+      ('EU', 1.995)), the unchanged if/elif chain with a dummy RATES (fails the RATES-read
+      check), and zone.upper() normalisation (fails on 'uk'). Three correct alternatives pass:
+      operator.lt/le bands with per-zone express lambdas wrapped in prose; bisect over limit
+      lists; and RATES.get plus an express-rule dict. Still passing although wrong: EU written
+      inclusive at 1.999/9.999 (and also at 1.99999/9.99999). Every EU test weight is at least
+      0.005 kg away from the true limit, so a 1.9995 kg parcel would be billed 1495 instead of
+      895. Writing "under 2 kg" as "<= 1.999" is a realistic slip. Medium/trap/edge_case still
+      fits. Minor C3 note, not blocking: an answer that derives a lookup structure from RATES at
+      import time and checks the zone against that would fail the pop check. I consider that
+      acceptable, because the prompt says the function must look prices up in RATES.
+    fixes:
+      - >-
+        add `import math` and these cases, which defeat any finite-epsilon encoding of the
+        exclusive limits: ("EU", math.nextafter(2, 0)): 895, ("EU", math.nextafter(10, 0)):
+        1495, ("UK", math.nextafter(2, 3)): 695, ("ROW", math.nextafter(10, 11)) must raise
+        ValueError (put the last one in the ValueError args list). I checked that the reference
+        returns these values.
+
+  - id: refactor-cdr-dedupe-linear
+    verdict: revise
+    failed_checks: [C2, C5]
+    evidence: >-
+      Option B from round 1 was applied. The rule is now a 60 s window measured against the
+      kept record, using parsed timestamps, with the chain, interleaved and boundary cases
+      asserted. The prompt states the sort guarantee. The original quadratic code passes all
+      behaviour asserts. The reference matches the original on 20k random small inputs (record
+      identity and order; ties, None, 60/60.5/61 s gaps, mixed number formats): 0 mismatches.
+      It runs the perf input in about 0.1 s, and a strptime variant takes about 0.65 s, so the
+      4 s bound is fair. These fail: the anchor kept at the first record (c is 100 s from a),
+      the anchor moved to every duplicate seen (s gets dropped), and the old start[:16] minute
+      key (z1/z2 and t1/t2). Two correct answers pass: a direct translation that stores an
+      index per MSISDN and compares against result[i]'s start, and an epoch-float version with
+      different names and prose. Still passing although wrong: group by MSISDN with a
+      defaultdict(list) of kept indices, then run the original inner loop over that list. It
+      matches the original on every fuzz input and passes the perf test, because the perf
+      input has at most two records per number. But it is quadratic per MSISDN: on 20k calls
+      from one busy number, 61 s apart, it did not finish in 20 s, while the reference took
+      0.01 s. The prompt asks for linear time on a 2M-CDR feed, where call-centre and IVR
+      numbers are typical. This is also the answer a model writes when it does not use the
+      sort guarantee. So today the hard label (C5) is earned only by the anchor-movement trap,
+      and a "safe" answer gets full credit without the key reasoning step. With the test
+      below, passing requires seeing that only the latest kept record per MSISDN can match,
+      and then hard is credible.
+    fixes:
+      - >-
+        add a busy-number performance assert after the existing one. Code: from datetime import
+        datetime as _dt, timedelta as _td; _b0 = _dt(2026, 3, 3, 0, 0, 0); busy =
+        [rec("07700900999", (_b0 + _td(seconds=61 * i)).isoformat() + "Z", 1) for i in
+        range(20_000)]; t0 = _t.perf_counter(); res = dedupe_cdrs(busy); assert
+        _t.perf_counter() - t0 < 2.0, "too slow for a busy MSISDN"; assert len(res) == 20_000
+        and res[-1] is busy[-1]. The reference takes about 0.01 s, and the per-MSISDN list scan
+        takes more than 20 s, so the 15 s subprocess timeout would also stop it.

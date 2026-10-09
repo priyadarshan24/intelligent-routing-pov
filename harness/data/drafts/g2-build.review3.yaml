@@ -1,0 +1,49 @@
+round: 3
+summary: >-
+  Both round-2 fixes were applied exactly as specified, and validate --check-references passes
+  for all 6 tasks. Every plausible wrong answer I wrote now fails, and correct answers written in
+  a different style (with prose around the code) pass. Both references matched the original
+  code with 0 mismatches on fresh fuzzing. Both tasks are accepted, and the group's difficulty
+  mix (2 easy, 2 medium with a trap, 2 hard with one frontier) still holds.
+tasks:
+  - id: refactor-shipping-rate-table
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      Round-2 fix applied: `import math` is in, the nextafter cases ("EU", nextafter(2,0)) -> 895,
+      ("EU", nextafter(10,0)) -> 1495 and ("UK", nextafter(2,3)) -> 695 were added, and
+      ("ROW", nextafter(10,11)) was added to the ValueError list. The reference matches the
+      original on about 30k inputs: 6 zones (including "uk" and ""), NaN, negative weights,
+      nextafter on both sides of 0/2/10/30, +/-0.001, 5k random weights, and both express
+      values. There were 0 mismatches, counting the exception type. These wrong answers fail:
+      EU inclusive at 1.999/9.999 (fails on nextafter(2,0): 1495 instead of 895); EU written
+      as `<= 2 - 1e-9` (fails the same case); all bands inclusive (fails on ("EU", 2)); and a
+      raw RATES[zone] that raises KeyError for an unknown zone (fails on "US"). These correct
+      answers pass: operator.lt/le bands plus per-zone express lambdas inside a dict, with
+      prose around the code; and bisect_left/bisect_right over limit lists with an
+      inclusive flag. Medium with trap and edge_case tags fits: EU's exclusive lower limits
+      are the one quirk a quick table-driven rewrite flattens. The prompt does not hint at
+      it (C7 ok).
+    fixes: []
+
+  - id: refactor-cdr-dedupe-linear
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      Round-2 fix applied: the busy-MSISDN test (20k calls 61 s apart, under 2.0 s, len and
+      identity of the last record checked) was added after the bulk perf test. The reference
+      matches the original on 20k fresh random sorted inputs (+44/space variants, empty and
+      None MSISDNs, gaps of 0.25/59.5/60/60.5/61/90/120 s, ties, None and 0 durations; record
+      identity and order compared): 0 mismatches. These fail: per-MSISDN index lists with the
+      original inner scan (timeout after 15s, so the round-2 gap is closed); the same with
+      the scan reversed but no early break (also quadratic on the busy number, timeout);
+      the original code (timeout); an anchor that moves to every duplicate seen (s dropped);
+      an anchor that stays at the first record (c and x3 kept); ties replacing with `>=`
+      (z2/v2 kept); and no +44 normalisation. These correct answers pass: an epoch-float
+      version with a latest-kept dict, different names and prose around it; and a reversed
+      per-MSISDN scan that breaks once the gap exceeds 60 s. Hard is credible. A passing
+      answer has to use the sort guarantee to see that only the latest kept record per MSISDN
+      can match, and has to move the anchor only on replacement. Both points are tested and
+      neither is stated in the prompt (C7 ok). The `trap` and `edge_case` tags fit. The
+      group's frontier task is codegen-clinic-free-slots.
+    fixes: []

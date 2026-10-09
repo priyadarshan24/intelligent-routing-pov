@@ -1,0 +1,80 @@
+round: 1
+summary: >-
+  Five solid test_quality tasks (1 easy, 2 medium, 2 hard): validate and --check-references pass,
+  every reference kills all mutants (so there are no equivalent mutants), and for each task a
+  plausible "obvious" test set fails while a correct but differently written test set passes.
+  The two rebuilt hard tasks are hard for legitimate reasons. You have to kill every mutant, and
+  the surviving mutants sit where rules combine (rounding then waiver, a date boundary inside the
+  two-child limit, which work allowance takes precedence, an award exactly at the minimum). My own
+  plausible wrong answers reproduce the Haiku probe failures. Minor batch notes: both hard tasks
+  share a "Decimal half-up rounding then threshold" shape, and payments/public_sector each appear
+  twice; neither blocks.
+tasks:
+  - id: testgen-mask-card-pan
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      Reference kills 4/4. Wrong answer (only 16-digit examples plus clearly short/long/alpha
+      inputs, no 12- or 19-digit boundary) kills 2/4 and fails. A correct alternative
+      (helper-based, 12x'1', 19x'9', 11/20 digits, trailing 'a', extra prose around the block)
+      kills 4/4 and passes. The boundaries are stated explicitly in the docstring, so the easy label
+      fits. Different trap and domain from the pilot testgen-courier-shipping-fee (tier boundaries),
+      so not a near-duplicate.
+    fixes: []
+  - id: testgen-refund-tender-allocation
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      Reference kills 5/5. Wrong answer (proportional split, largest-remainder case, full refund,
+      sum invariant, invalid inputs, but no tie on remainders) kills 4/5: the reversed tie-break
+      mutant survives, so it fails as intended. A correct alternative with a different style
+      (bad() helper, allocate_refund(1,[5,5])==[1,0], allocate_refund(1,[1,2])==[0,1], several
+      asserts on one line) kills 5/5. The zero-total mutant raises ZeroDivisionError rather than
+      ValueError, so it is killed fairly. The trap (tie-break order and largest remainder rather
+      than first index) is real and not leaked. The medium label and the trap/edge_case/numeric
+      tags fit.
+    fixes: []
+  - id: testgen-foi-response-due-date
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      Reference kills 5/5. Wrong answer (normal case, 16:59/17:00, Friday 17:00, Saturday, a
+      holiday inside the 20 days, but no receipt on or rolling onto a bank holiday) kills 4/5: the
+      mutant that ignores holidays when finding the effective receipt day survives, so it fails as
+      intended. A correct alternative (Nov/Dec 2026 dates, `import datetime as dt`, receipt on a
+      Christmas Day holiday followed by a holiday Monday) kills 5/5. Wording nit, not blocking:
+      the bug-report framing ("exactly 17:00 on a Friday", "bank-holiday handling were rewritten")
+      points at the cutoff and roll-over mutants. That is a realistic regression-test brief, and
+      the holiday-on-receipt-day case still caught my natural wrong answer, so the medium trap
+      stands.
+    fixes: []
+  - id: testgen-overdraft-statement-interest
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      Reference kills 6/6, and I checked its arithmetic by hand (0.0005 and 0.001 per pound per day;
+      2.125 rounds to 2.13; 0.995 rounds to 1.00). Wrong answer (a thorough-looking set: inclusive
+      start and end, first-day transaction, end-of-day clearing, marginal tiers, exactly at the tier
+      limit, cap, buffer, unsorted/same-day/out-of-period transactions, waiver at 0.50 and at exactly
+      1.00) kills 5/6: the mutant that checks the waiver on the unrounded total survives. This
+      reproduces the Haiku probe miss. A correct alternative (June dates, different amounts, a
+      single-day 0.995 case, prose before the block) kills 6/6. The difficulty is legitimate
+      completeness under precision: rounding and the waiver interact, and boundary tests "at
+      exactly 1.00" don't catch it. Each mutant is a realistic single-edit bug. Probe 2 shows Haiku
+      failing, so the hard label is credible. The frontier tag is plausible but unmeasured.
+    fixes: []
+  - id: testgen-support-allowance-award
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      Reference kills 6/6, and the values check out (e.g. couple+child+rent 1120.00;
+      400-0.55*709.09=10.0005 rounds to 10.00; 6000.01 gives one tariff step). Wrong answer covering
+      every docstring rule (single/couple, all-old/all-new/mixed children, housing cap,
+      lower/higher allowance with a child or LCW, tariff exact and part step, upper capital,
+      half-up, below-min, negatives) kills 3/6: born-on-limit-date, housing-precedence and
+      min-payment `<=` survive. This matches probe 2. A correct alternative (couple with [old, old,
+      limit date], rent with no child/LCW and earnings, 709.10 gives 9.995, which rounds to 10.00
+      and is paid, Decimal(-1) negatives) kills 6/6. The mutants are realistic single-edit bugs
+      where rules combine. No obscure trivia: every boundary is stated in the docstring. The rules
+      are fictional (no real scheme named). The hard label is credible.
+    fixes: []

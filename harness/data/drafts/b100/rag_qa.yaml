@@ -1,0 +1,336 @@
+tasks:
+- id: rag-parking-permit-appeal-window
+  task_type: rag_qa
+  difficulty: easy
+  tags: [routine, domain:public_sector]
+  source: synthetic
+  prompt: |
+    You help the contact-centre team at "Ashworth Borough Council" answer resident
+    questions. Answer using only the policy extract below.
+
+    --- Residents' Parking Permits: Service Policy (v1.4, owner: Parking Services) ---
+
+    1. Eligibility
+    1.1 Residents whose main home is inside a controlled parking zone (CPZ) may apply
+        for up to two resident permits per household.
+    1.2 The vehicle must be registered to the applicant at the permit address, or be a
+        company car with a letter from the employer.
+
+    2. Fees
+    2.1 First permit: GBP 85 per year. Second permit: GBP 140 per year.
+    2.2 Fully electric vehicles: 50% discount on either permit.
+
+    3. Decisions
+    3.1 We aim to decide applications within 10 working days of receiving all evidence.
+    3.2 If we refuse an application, the refusal letter states the reason.
+
+    4. Reviews and appeals
+    4.1 A resident may ask for a review of a refused application within 28 calendar
+        days of the date on the refusal letter.
+    4.2 Review requests must be made through the online "Challenge a permit decision"
+        form. We do not accept review requests by phone.
+    4.3 A different officer carries out the review and replies within 15 working days.
+
+    5. Visitor permits
+    5.1 Each household may buy up to 60 one-day visitor permits per year.
+
+    --- end of extract ---
+
+    Question: A resident's permit application was refused. How many days do they have
+    to ask for a review, and can they do it over the phone?
+
+    Answer briefly, citing the clause, then end with one plain-text line (no markdown)
+    in exactly this form:
+    ANSWER: <number of days>, <yes or no>
+  grader:
+    type: contains
+    must_include:
+    - - "answer: 28, no"
+      - "answer: 28,no"
+      - "answer: 28 days, no"
+      - "answer: 28 calendar days, no"
+  reference: |
+    Clause 4.1 gives 28 calendar days from the date on the refusal letter to ask for a
+    review, and clause 4.2 says requests must use the online "Challenge a permit
+    decision" form; phone requests are not accepted.
+    ANSWER: 28, no
+
+- id: rag-edi-gateway-file-deletion-day
+  task_type: rag_qa
+  difficulty: medium
+  tags: [trap, numeric, pattern:session, domain:logistics]
+  source: session-pattern
+  prompt: |
+    You support the integration team at "Northwind Freight", which receives shipment
+    status files (EDI 214) from carriers through the "Relay" EDI gateway. Answer using
+    only the admin-guide extract below.
+
+    --- Relay EDI Gateway Admin Guide 5.2: Storage and housekeeping ---
+
+    7.1 Inbox
+    Files arrive in the inbox. A file is "processed" once it has been parsed and its
+    messages have been delivered to the downstream queue. Day 0 is the calendar day on
+    which a file is received.
+
+    7.2 Quarantine
+    Files that fail validation are moved to quarantine and are never processed or
+    archived. `inbox.retention.days` (default 30) controls how long quarantined files
+    are kept: they are deleted on day `inbox.retention.days`.
+
+    7.3 Archiving
+    A daily housekeeping job moves processed files from the inbox to the archive. A
+    file is moved on day `archive.after.days` (default 7). The archive date is the day
+    the file was moved.
+
+    7.4 Purge
+    The same daily job deletes archived files. An archived file is deleted when the
+    number of days since its archive date reaches `purge.after.days` (default 30).
+    Purge never looks at the receipt date.
+
+    7.5 Disk alerts
+    The gateway raises a warning when the archive volume passes 80% full.
+
+    --- end of extract ---
+
+    Our customer contract says carrier status files must be deleted 30 days after we
+    receive them. The ops engineer set:
+
+        inbox.retention.days = 30
+        archive.after.days   = 14
+        purge.after.days     = 30
+
+    Question: A carrier status file is received and processed successfully on day 0.
+    On which day after receipt is it actually deleted with this configuration?
+
+    Explain briefly with section references, then end with one plain-text line (no
+    markdown) in exactly this form, a whole number:
+    ANSWER: day <n>
+  grader:
+    type: contains
+    must_include:
+    - - "answer: day 44"
+      - "answer: 44"
+  reference: |
+    The file is processed, so quarantine and `inbox.retention.days` (7.2) don't apply.
+    It is archived on day `archive.after.days` = 14 (7.3), and purge counts from the
+    archive date, not the receipt date (7.4), so it is deleted 30 days after day 14:
+    day 44. This misses the 30-day contract requirement by 14 days; to meet it,
+    `archive.after.days + purge.after.days` must be at most 30 (e.g. 14 + 16).
+    ANSWER: day 44
+
+- id: rag-social-care-audit-trail-retention
+  task_type: rag_qa
+  difficulty: medium
+  tags: [trap, false_premise, ambiguity, domain:public_sector]
+  source: synthetic
+  prompt: |
+    You are helping the delivery team building a case-management system for the adult
+    social care department of "Westmarch County Council". Answer using only the
+    documents below.
+
+    ===== DOC 1: Westmarch County Council - Adult Social Care Records Retention
+    Schedule, version 3.1 (approved by the Information Governance Board, 2025-06-12) =====
+
+    Scope: records created or held by Westmarch Adult Social Care in any system.
+
+    | Ref  | Record class                                        | Retention                         |
+    |------|-----------------------------------------------------|-----------------------------------|
+    | R-01 | Assessment and care plan records                    | 8 years after case closure        |
+    | R-02 | Safeguarding enquiry records                        | 25 years after case closure       |
+    | R-03 | Financial assessment records                        | 6 years after end of financial year |
+    | R-04 | Complaints                                          | 6 years after complaint closed    |
+    | R-05 | Application logs (technical and error logs used for | 90 days                           |
+    |      | troubleshooting; excludes audit trails)             |                                   |
+    | R-06 | CCTV recordings at council day centres              | 31 days unless needed for an incident |
+
+    Notes:
+    N1. Retention starts on the trigger event in the table. Records are reviewed for
+        destruction annually.
+    N2. Record classes not listed here must be referred to the Information Governance
+        Board before any retention period is configured.
+
+    ===== DOC 2: Eastvale Health NHS Foundation Trust - Information Lifecycle Policy
+    (extract shared for the joint discharge-to-assess pilot, 2024) =====
+
+    4.6 Audit trails recording which staff accessed a patient record must be kept for
+        8 years from the date of the access event.
+    4.7 This policy applies to Eastvale Health systems and staff only.
+
+    ===== DOC 3: Westmarch case-management system - product backlog item CM-212 =====
+
+    Title: Record caseworker access to citizen records
+    As an information governance officer, I want every view or edit of a citizen
+    record to be written to an access audit trail (user, record id, timestamp, action)
+    so that we can investigate inappropriate access.
+    Note from product owner: "Retention: our IG lead says the schedule covers this,
+    please pick the right row."
+
+    ===== end of documents =====
+
+    Question: For backlog item CM-212, what retention period should we configure for
+    the caseworker access audit trail?
+
+    Explain your reasoning with references. End with one plain-text line (no markdown)
+    in exactly one of these forms:
+    ANSWER: <retention period>
+    ANSWER: NOT STATED
+  grader:
+    type: contains
+    must_include:
+    - - "answer: not stated"
+      - "answer: not-stated"
+  reference: |
+    None of the documents gives a retention period that applies to Westmarch's access
+    audit trail. R-05 (90 days) explicitly excludes audit trails, and the other R-rows
+    are record classes for case content, not access logs. Eastvale Health's 8-year rule
+    (DOC 2, 4.6) applies only to Eastvale's own systems (4.7), so it can't be borrowed.
+    The product owner's premise that the schedule covers this is wrong: under note N2,
+    an unlisted record class must be referred to the Information Governance Board
+    before any retention period is configured. CM-212 should be blocked on that
+    decision (or a retention value made configurable with no purge until it's set).
+    ANSWER: NOT STATED
+
+- id: rag-container-detention-invoice-audit
+  task_type: rag_qa
+  difficulty: medium
+  tags: [trap, numeric, conflicting_requirements, edge_case, false_premise, domain:logistics]
+  source: synthetic
+  prompt: |
+    You support the finance-ops team at "Kestrel Forwarding", a freight forwarder. We
+    are checking a container line's detention invoice before paying it. Answer using
+    only the documents below.
+
+    ===== DOC 1: Meridian Ocean Line - Import Detention Tariff MOL-DT-25, Port of
+    Eastholme (effective 2025-01-01) =====
+
+    D1. Detention is charged while a container is outside the terminal. Detention days
+        run from the day the full container gates out of the terminal (day 1) up to and
+        including the day the empty container is returned to the depot.
+    D2. Free time (the first detention days, which are not charged): dry containers
+        5 days; reefer containers 3 days. Days are calendar days.
+    D3. Each detention day after free time is a chargeable day. Rates per container:
+        | Type       | Chargeable days 1-5 | Chargeable day 6 onwards |
+        |------------|---------------------|--------------------------|
+        | 20ft dry   | GBP 40 / day        | GBP 75 / day             |
+        | 40ft dry   | GBP 60 / day        | GBP 110 / day            |
+        | 40ft reefer| GBP 90 / day        | GBP 150 / day            |
+    D4. Amounts exclude VAT.
+
+    ===== DOC 2: Meridian Ocean Line - Import Demurrage Tariff MOL-DM-25, Port of
+    Eastholme (effective 2025-01-01) =====
+
+    M1. Demurrage is charged while a full container stays inside the terminal after
+        discharge. Free time: 4 days. Rate: GBP 95 per container per day, all types.
+
+    ===== DOC 3: Service Contract SC-MOL-KF-2026 between Meridian Ocean Line and
+    Kestrel Forwarding =====
+
+    1. Where this contract differs from Meridian's tariffs, this contract applies.
+    2. This contract applies to containers discharged at Eastholme on or after
+       2026-03-01.
+    3. Detention free time: dry containers 10 days; reefer containers 5 days.
+    4. If the last day of free time falls on a Saturday, Sunday or an England public
+       holiday, free time is extended to the end of the next day that is none of
+       those.
+    5. Detention for a dry container is capped at GBP 1,200 per container. Reefer
+       detention is not capped.
+    6. Detention rates are as in tariff MOL-DT-25.
+
+    England public holidays 2026: 1 Jan, 3 Apr, 6 Apr, 4 May, 25 May, 31 Aug,
+    25 Dec, 28 Dec.
+
+    ===== DOC 4: Meridian Customer Advisory CA-2026-17 (issued 2026-05-15) =====
+
+    The Eastholme empty depot cannot accept empty returns on 18, 19 and 20 May 2026
+    (yard works). Detention will not be charged for those three dates: they are not
+    chargeable days for any container. They still count as detention days for free
+    time, and free time is not extended because of the closure.
+
+    ===== DOC 5: Amendment AM-1 to Service Contract SC-MOL-KF-2026 (signed 2026-05-11) =====
+
+    A1. This amendment applies to containers covered by SC-MOL-KF-2026 that gated out
+        of the terminal on or after 2026-05-01.
+    A2. Clause 5 is amended: the dry-container detention cap is GBP 1,500 per
+        container.
+    A3. Clause 4 is amended: free time is extended only if its last day falls on a
+        Sunday or an England public holiday. A Saturday no longer extends free time.
+    A4. All other terms of SC-MOL-KF-2026 are unchanged.
+
+    ===== DOC 6: Meridian invoice MOL-INV-88412 (dated 2026-06-19) and Kestrel
+    movement log =====
+
+    | Container   | Type        | Discharged | Gated out  | Empty returned | Invoiced  |
+    |-------------|-------------|------------|------------|----------------|-----------|
+    | MOLU4410275 | 40ft dry    | 2026-02-26 | 2026-03-02 | 2026-03-14     | GBP 630   |
+    | MOLU5523018 | 20ft dry    | 2026-05-07 | 2026-05-09 | 2026-05-28     | GBP 575   |
+    | MOLR7781402 | 40ft reefer | 2026-05-19 | 2026-05-21 | 2026-06-08     | GBP 1,800 |
+    | MOLU6630951 | 40ft dry    | 2026-03-30 | 2026-04-02 | 2026-05-22     | GBP 1,500 |
+    | MOLU3307726 | 40ft dry    | 2026-05-01 | 2026-05-02 | 2026-06-15     | GBP 1,500 |
+    | MOLU8854190 | 20ft dry    | 2026-04-28 | 2026-05-14 | 2026-05-30     | GBP 350   |
+    Invoice total: GBP 6,355 (excluding VAT). No demurrage was invoiced.
+    Invoice note from Meridian: "Charges reflect CA-2026-17 and amendment AM-1."
+
+    ===== end of documents =====
+
+    Calendar help (gate-out days): 2026-03-02 is a Monday; 2026-04-02 a Thursday;
+    2026-05-02 a Saturday; 2026-05-09 a Saturday; 2026-05-14 a Thursday; 2026-05-21 a
+    Thursday.
+
+    Question: Meridian's AR team says the invoice is already correct. What is the
+    correct total detention, excluding VAT, that Kestrel owes Meridian for these six
+    containers?
+
+    Work through each container with document and clause references, then end with
+    one plain-text line (no markdown) in exactly this form, a whole number of pounds:
+    ANSWER: GBP <amount>
+  grader:
+    type: contains
+    must_include:
+    - - "answer: gbp 5755"
+      - "answer: gbp 5,755"
+      - "answer: £5755"
+      - "answer: £5,755"
+      - "answer: 5755"
+      - "answer: 5,755"
+      - "answer: gbp 5 755"
+  reference: |
+    MOLU4410275 (40ft dry): discharged 2026-02-26, before the contract's 2026-03-01
+    start (DOC 3 cl. 2), so tariff MOL-DT-25 applies: 5 days free, no holiday
+    extension, no cap. Detention days 2 Mar to 14 Mar inclusive = 13; free 2-6 Mar;
+    8 chargeable days = 5 x 60 + 3 x 110 = GBP 630.
+
+    MOLU5523018 (20ft dry): contract applies. Detention days 9 to 28 May = 20. Free
+    time 10 days = 9-18 May; 18 May is a Monday and not a public holiday, so no
+    extension. The closure (DOC 4) takes 18 May out of free time only (it still counts
+    and doesn't extend free time), and makes 19 and 20 May non-chargeable. Chargeable
+    days: 21-28 May = 8 = 5 x 40 + 3 x 75 = GBP 425.
+
+    MOLR7781402 (40ft reefer): contract applies. Free time 5 days = 21-25 May; 25 May
+    is a public holiday, so free time extends to Tue 26 May (cl. 4). Gate-out is after
+    the closure, so DOC 4 doesn't apply. Chargeable days 27 May to 8 Jun = 13 =
+    5 x 90 + 8 x 150 = GBP 1,650. Reefers are not capped (cl. 5).
+
+    MOLU6630951 (40ft dry): contract applies; gated out 2 Apr, before AM-1's
+    2026-05-01 gate-out threshold (DOC 5 A1), so the original clauses 4 and 5 apply.
+    Free time 2-11 Apr; 11 Apr is a Saturday so it extends to Mon 13 Apr. Chargeable
+    days 14 Apr to 22 May minus the 18-20 May closure = 39 - 3 = 36 days =
+    5 x 60 + 31 x 110 = GBP 3,710, capped at GBP 1,200 (cl. 5, not AM-1's 1,500).
+
+    MOLU3307726 (40ft dry): contract applies and AM-1 applies (gated out 2 May). Free
+    time 2-11 May; 11 May is a Monday, no extension. Chargeable days 12 May to 15 Jun
+    = 35, minus the closure = 32 = 5 x 60 + 27 x 110 = GBP 3,270, capped at GBP 1,500
+    (AM-1 A2).
+
+    MOLU8854190 (20ft dry): discharged 28 Apr, so the contract applies; gated out
+    14 May, so AM-1 applies too. Free time 14-23 May; 23 May is a Saturday, which no
+    longer extends free time (A3). The closure (18-20 May) falls inside free time and
+    doesn't extend it. Chargeable days 24-30 May = 7 = 5 x 40 + 2 x 75 = GBP 350.
+    (Under the original clause 4 it would wrongly extend past Sun 24 and the 25 May
+    holiday to 26 May.)
+
+    Total: 630 + 425 + 1,650 + 1,200 + 1,500 + 350 = GBP 5,755. The invoice of
+    GBP 6,355 overcharges by GBP 600: GBP 150 on MOLU5523018 (closure days charged),
+    GBP 150 on MOLR7781402 (holiday extension missed) and GBP 300 on MOLU6630951
+    (AM-1 cap wrongly applied to a container gated out before 1 May). Demurrage
+    (DOC 2) is not relevant.
+    ANSWER: GBP 5755

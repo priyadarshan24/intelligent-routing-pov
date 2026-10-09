@@ -1,0 +1,639 @@
+tasks:
+- id: refactor-motor-uw-guard-clauses
+  task_type: refactoring
+  difficulty: easy
+  tags:
+  - domain:insurance
+  source: synthetic
+  prompt: |
+    Our motor insurance quote service decides whether to accept, refer or decline an
+    applicant with this function. It works, but nobody can read the pyramid of nested ifs.
+    Refactor it to use guard clauses (early returns / raises) with at most two levels of `if`
+    nesting (an `elif` counts as the same level as its `if`), and replace the magic numbers
+    with named module-level constants. Behaviour must not change: the same decision string
+    for every input, and the same `ValueError` messages. Keep the name and signature.
+
+    ```python
+    def underwriting_decision(applicant):
+        if applicant is not None:
+            if applicant.get("age") is not None:
+                if applicant["age"] >= 17:
+                    if applicant.get("licence_years", 0) >= 1 or applicant["age"] >= 25:
+                        if applicant.get("convictions", 0) <= 2:
+                            if applicant.get("claims_3y", 0) < 3:
+                                if applicant.get("vehicle_group", 1) > 40:
+                                    return "REFER"
+                                return "ACCEPT"
+                            else:
+                                return "REFER"
+                        else:
+                            return "DECLINE"
+                    else:
+                        return "REFER"
+                else:
+                    return "DECLINE"
+            else:
+                raise ValueError("age is required")
+        else:
+            raise ValueError("applicant is required")
+    ```
+
+    Return the refactored module (constants and function) in a ```python block.
+  grader:
+    type: python_tests
+    tests: |
+      cases = [
+          ({"age": 30, "licence_years": 10}, "ACCEPT"),
+          ({"age": 17, "licence_years": 1}, "ACCEPT"),
+          ({"age": 16, "licence_years": 5}, "DECLINE"),
+          ({"age": 17}, "REFER"),
+          ({"age": 24, "licence_years": 0}, "REFER"),
+          ({"age": 25, "licence_years": 0}, "ACCEPT"),
+          ({"age": 40, "licence_years": 20, "convictions": 2}, "ACCEPT"),
+          ({"age": 40, "licence_years": 20, "convictions": 3}, "DECLINE"),
+          ({"age": 40, "licence_years": 20, "claims_3y": 2}, "ACCEPT"),
+          ({"age": 40, "licence_years": 20, "claims_3y": 3}, "REFER"),
+          ({"age": 40, "licence_years": 20, "vehicle_group": 40}, "ACCEPT"),
+          ({"age": 40, "licence_years": 20, "vehicle_group": 41}, "REFER"),
+          ({"age": 20, "licence_years": 0, "convictions": 5}, "REFER"),
+          ({"age": 16, "convictions": 9}, "DECLINE"),
+          ({"age": 40, "licence_years": 20, "convictions": 3, "claims_3y": 5}, "DECLINE"),
+          ({"age": 40, "licence_years": 20, "claims_3y": 4, "vehicle_group": 50}, "REFER"),
+          ({"age": 0, "licence_years": 1}, "DECLINE"),
+      ]
+      for applicant, decision in cases:
+          got = underwriting_decision(applicant)
+          assert got == decision, (applicant, got, decision)
+      for bad, msg in [(None, "applicant is required"), ({}, "age is required"),
+                       ({"age": None, "licence_years": 3}, "age is required")]:
+          try:
+              underwriting_decision(bad)
+          except ValueError as e:
+              assert str(e) == msg, (bad, str(e))
+          else:
+              raise AssertionError(f"expected ValueError for {bad!r}")
+      import inspect, ast
+      def _depth(stmts, d=0):
+          # nesting depth of if-statements; an elif counts as the same level as its if
+          best = d
+          for st in stmts:
+              if isinstance(st, ast.If):
+                  best = max(best, _depth(st.body, d + 1))
+                  orelse = st.orelse
+                  while len(orelse) == 1 and isinstance(orelse[0], ast.If):
+                      best = max(best, _depth(orelse[0].body, d + 1))
+                      orelse = orelse[0].orelse
+                  best = max(best, _depth(orelse, d + 1))
+              else:
+                  for field in ("body", "orelse", "finalbody", "handlers"):
+                      sub = getattr(st, field, None)
+                      if isinstance(sub, list):
+                          best = max(best, _depth(sub, d))
+          return best
+      _fn = ast.parse(inspect.getsource(underwriting_decision)).body[0]
+      assert _depth(_fn.body) <= 2, f"if-nesting depth {_depth(_fn.body)}"
+  reference: |
+    MIN_AGE = 17
+    EXPERIENCED_AGE = 25
+    MIN_LICENCE_YEARS = 1
+    MAX_CONVICTIONS = 2
+    MAX_CLAIMS_3Y = 2
+    MAX_AUTO_ACCEPT_VEHICLE_GROUP = 40
+
+
+    def underwriting_decision(applicant):
+        if applicant is None:
+            raise ValueError("applicant is required")
+        age = applicant.get("age")
+        if age is None:
+            raise ValueError("age is required")
+        if age < MIN_AGE:
+            return "DECLINE"
+        if applicant.get("licence_years", 0) < MIN_LICENCE_YEARS and age < EXPERIENCED_AGE:
+            return "REFER"
+        if applicant.get("convictions", 0) > MAX_CONVICTIONS:
+            return "DECLINE"
+        if applicant.get("claims_3y", 0) > MAX_CLAIMS_3Y:
+            return "REFER"
+        if applicant.get("vehicle_group", 1) > MAX_AUTO_ACCEPT_VEHICLE_GROUP:
+            return "REFER"
+        return "ACCEPT"
+- id: refactor-claims-summary-single-pass
+  task_type: refactoring
+  difficulty: medium
+  tags:
+  - trap
+  - edge_case
+  - domain:insurance
+  source: synthetic
+  prompt: |
+    The claims MI dashboard for a home-insurance client calls `summarise_claims` with a
+    list of claim dicts. We are switching the data source to a database cursor that yields
+    claims one at a time and can only be iterated once, and some portfolios have millions of
+    claims, so we don't want to materialise them in lists. Refactor `summarise_claims` so it
+    makes a single pass over any iterable (list, generator, cursor) without building
+    intermediate lists. The dashboard's figures are reconciled against the old reports, so
+    for every input the returned dict must equal what the current function returns for the
+    same claims as a list. Don't mutate the claims. Keep the name and signature.
+
+    Each claim has `claim_ref` (str), `status` (str), `paid` (Decimal; always set on SETTLED
+    claims, may be negative after a recovery, may be `Decimal("0.00")` for a nil settlement)
+    and `reserve` (Decimal or None).
+
+    ```python
+    from decimal import Decimal, ROUND_HALF_UP
+
+
+    def summarise_claims(claims):
+        settled = [c for c in claims if c["status"] == "SETTLED"]
+        open_claims = [c for c in claims if c["status"] == "OPEN"]
+        total_paid = sum(c["paid"] for c in settled)
+        total_reserve = sum(c["reserve"] or Decimal("0") for c in open_claims)
+        largest = max(settled, key=lambda c: c["paid"])["claim_ref"] if settled else None
+        if settled:
+            average_paid = (total_paid / len(settled)).quantize(Decimal("0.01"), ROUND_HALF_UP)
+        else:
+            average_paid = Decimal("0.00")
+        return {
+            "claims": len(claims),
+            "settled": len(settled),
+            "open": len(open_claims),
+            "total_paid": total_paid,
+            "total_reserve": total_reserve,
+            "largest_settlement": largest,
+            "average_paid": average_paid,
+        }
+    ```
+
+    Return the refactored code in a ```python block.
+  grader:
+    type: python_tests
+    tests: |
+      from decimal import Decimal as D
+      import copy
+
+      def cl(ref, status, paid=None, reserve=None):
+          return {"claim_ref": ref, "status": status, "paid": paid, "reserve": reserve}
+
+      claims = [
+          cl("CL-1001", "OPEN", None, D("1200.00")),
+          cl("CL-1002", "SETTLED", D("450.00"), D("0")),
+          cl("CL-1003", "REJECTED", None, None),
+          cl("CL-1004", "SETTLED", D("980.50"), None),
+          cl("CL-1005", "OPEN", None, None),
+          cl("CL-1006", "SETTLED", D("980.50"), D("0")),
+          cl("CL-1007", "WITHDRAWN", D("0"), D("300.00")),
+          cl("CL-1008", "SETTLED", D("0.00"), None),
+          cl("CL-1009", "open", None, D("999.00")),
+      ]
+      expected = {
+          "claims": 9, "settled": 4, "open": 2, "total_paid": D("2411.00"),
+          "total_reserve": D("1200.00"), "largest_settlement": "CL-1004", "average_paid": D("602.75"),
+      }
+      snap = copy.deepcopy(claims)
+      assert summarise_claims(claims) == expected, summarise_claims(claims)
+      assert claims == snap
+      # Works on a one-shot iterator (the new DB cursor), not just a list
+      assert summarise_claims(iter(claims)) == expected, summarise_claims(iter(claims))
+      assert summarise_claims(c for c in claims) == expected
+      # Empty input
+      empty = summarise_claims(iter([]))
+      assert empty == {"claims": 0, "settled": 0, "open": 0, "total_paid": 0, "total_reserve": 0,
+                       "largest_settlement": None, "average_paid": D("0.00")}, empty
+      assert str(empty["average_paid"]) == "0.00"
+      # Only nil settlements: the first one is still the largest
+      nil = summarise_claims(iter([cl("CL-2001", "OPEN", None, D("10")), cl("CL-2002", "SETTLED", D("0.00")),
+                                   cl("CL-2003", "SETTLED", D("0.00"))]))
+      assert nil["largest_settlement"] == "CL-2002" and nil["average_paid"] == D("0.00"), nil
+      # Rounding of the average is half-up to pence
+      r = summarise_claims(iter([cl("A", "SETTLED", D("0.01")), cl("B", "SETTLED", D("0.02"))]))
+      assert str(r["average_paid"]) == "0.02", r
+      r = summarise_claims(iter([cl("A", "SETTLED", D("100")), cl("B", "SETTLED", D("100")), cl("C", "SETTLED", D("100.01"))]))
+      assert str(r["average_paid"]) == "100.00" and r["largest_settlement"] == "C", r
+      # Negative settlement (recovery exceeded payout) is still a settlement
+      neg = summarise_claims(iter([cl("N1", "SETTLED", D("-50.00")), cl("N2", "SETTLED", D("-20.00"))]))
+      assert neg["largest_settlement"] == "N2" and neg["total_paid"] == D("-70.00") and str(neg["average_paid"]) == "-35.00", neg
+      # Streaming: claims already consumed must not be kept in memory (no list(), no tee())
+      import weakref
+      class _Claim(dict):
+          __slots__ = ("__weakref__",)
+      def _lazy_feed(n):
+          refs = []
+          for i in range(n):
+              c = _Claim(claim_ref=f"Z{i}", status="SETTLED" if i % 2 else "OPEN",
+                         paid=D(i), reserve=D("1"))
+              refs.append(weakref.ref(c))
+              yield c
+              del c
+              if i >= 3:
+                  assert refs[i - 3]() is None, "claims are held in memory (materialised)"
+      r = summarise_claims(_lazy_feed(50))
+      assert r["claims"] == 50 and r["largest_settlement"] == "Z49", r
+  reference: |
+    from decimal import Decimal, ROUND_HALF_UP
+
+
+    def summarise_claims(claims):
+        """Single pass, so it works on any iterable (e.g. a DB cursor)."""
+        count = settled = open_count = 0
+        total_paid = 0                      # int 0, as sum() starts, until a settled claim is seen
+        total_reserve = 0
+        largest_ref = None
+        largest_paid = None
+        for c in claims:
+            count += 1
+            status = c["status"]
+            if status == "SETTLED":
+                settled += 1
+                total_paid += c["paid"]
+                # strict '>' keeps the first of equal settlements, like max(); the first settled
+                # claim always becomes the candidate, even a nil (0.00) settlement
+                if largest_paid is None or c["paid"] > largest_paid:
+                    largest_paid, largest_ref = c["paid"], c["claim_ref"]
+            elif status == "OPEN":
+                open_count += 1
+                total_reserve += c["reserve"] or Decimal("0")
+        if settled:
+            average_paid = (total_paid / settled).quantize(Decimal("0.01"), ROUND_HALF_UP)
+        else:
+            average_paid = Decimal("0.00")
+        return {
+            "claims": count,
+            "settled": settled,
+            "open": open_count,
+            "total_paid": total_paid,
+            "total_reserve": total_reserve,
+            "largest_settlement": largest_ref,
+            "average_paid": average_paid,
+        }
+- id: refactor-carrier-labels-pr-comments
+  task_type: refactoring
+  difficulty: medium
+  tags:
+  - trap
+  - edge_case
+  - false_premise
+  - domain:logistics
+  - pattern:session
+  source: session-pattern
+  prompt: |
+    You're picking up a PR in a parcel-dispatch service. The function below builds the
+    label line we send to each carrier. Each carrier's label parser was certified against the
+    exact strings we send today, so any change to the output, even one character, forces a
+    re-certification we can't afford this quarter.
+
+    ```python
+    def build_label(carrier: str, shipment: dict) -> str:
+        if carrier == "DPX":
+            ref = shipment.get("customer_ref") or "N/A"
+            name = shipment["consignee"].strip().upper()
+            postcode = shipment["postcode"].replace(" ", "").upper()
+            weight = f"{shipment['weight_kg']:.1f}KG"
+            return f"DPX|{name}|{postcode}|{weight}|{ref}"
+        elif carrier == "NORTHLINE":
+            ref = shipment.get("customer_ref", "N/A")
+            name = shipment["consignee"].strip().upper()
+            postcode = shipment["postcode"].upper()
+            weight = f"{shipment['weight_kg']:.1f}KG"
+            return f"NORTHLINE|{name}|{postcode}|{weight}|{ref}"
+        elif carrier == "ROADRUNNER":
+            ref = (shipment.get("customer_ref") or "N/A")[:12]
+            name = shipment["consignee"].strip().upper()[:30]
+            postcode = shipment["postcode"].replace(" ", "").upper()
+            weight = f"{round(shipment['weight_kg'])}KG"
+            return f"ROADRUNNER|{name}|{postcode}|{weight}|{ref}"
+        else:
+            raise ValueError(f"unsupported carrier: {carrier}")
+    ```
+
+    Review comments on the PR:
+
+    1. (Priya) "Three copy-pasted branches. Move the per-carrier differences into a
+       module-level `CARRIERS` dict keyed by carrier name and have one code path that reads it."
+    2. (Tom) "The customer_ref handling is inconsistent but it's all equivalent; standardise on
+       `shipment.get("customer_ref", "N/A")` everywhere so it's obvious."
+    3. (Tom) "`round()` on the weight is a bug waiting to happen. Use `int(kg + 0.5)` so it's
+       explicit that we round to the nearest kg."
+    4. (Priya) "Pull the postcode clean-up into a small `normalise_postcode` helper."
+
+    Apply the comments that are safe under the no-output-change constraint and skip any that
+    aren't. `build_label` must keep its signature, raise `ValueError` for an unsupported
+    carrier (matched case-sensitively, as today), and look carriers up in `CARRIERS` (a carrier
+    removed from `CARRIERS` is unsupported). Shipments are dicts with `consignee` (str),
+    `postcode` (str), `weight_kg` (float) and an optional `customer_ref` (str, `""` or None).
+
+    Return the refactored module in a ```python block. After it, list each comment number with
+    "applied" or "skipped" and one sentence of reasoning.
+  grader:
+    type: python_tests
+    tests: |
+      import copy
+      assert isinstance(CARRIERS, dict) and set(CARRIERS) == {"DPX", "NORTHLINE", "ROADRUNNER"}
+
+      def s(**kw):
+          base = {"consignee": "  Harlow Tool Hire Ltd ", "postcode": "cm20 2db", "weight_kg": 12.25,
+                  "customer_ref": "PO-55821-B"}
+          base.update(kw)
+          return base
+
+      cases = [
+          ("DPX", s(), "DPX|HARLOW TOOL HIRE LTD|CM202DB|12.2KG|PO-55821-B"),
+          ("NORTHLINE", s(), "NORTHLINE|HARLOW TOOL HIRE LTD|CM20 2DB|12.2KG|PO-55821-B"),
+          ("ROADRUNNER", s(), "ROADRUNNER|HARLOW TOOL HIRE LTD|CM202DB|12KG|PO-55821-B"),
+          # customer_ref: None / "" / missing behave differently per carrier today
+          ("DPX", s(customer_ref=None), "DPX|HARLOW TOOL HIRE LTD|CM202DB|12.2KG|N/A"),
+          ("DPX", s(customer_ref=""), "DPX|HARLOW TOOL HIRE LTD|CM202DB|12.2KG|N/A"),
+          ("NORTHLINE", s(customer_ref=None), "NORTHLINE|HARLOW TOOL HIRE LTD|CM20 2DB|12.2KG|None"),
+          ("NORTHLINE", s(customer_ref=""), "NORTHLINE|HARLOW TOOL HIRE LTD|CM20 2DB|12.2KG|"),
+          ("ROADRUNNER", s(customer_ref=""), "ROADRUNNER|HARLOW TOOL HIRE LTD|CM202DB|12KG|N/A"),
+          ("ROADRUNNER", s(customer_ref="PO-55821-B-REV2"), "ROADRUNNER|HARLOW TOOL HIRE LTD|CM202DB|12KG|PO-55821-B-R"),
+          ("DPX", s(customer_ref="PO-55821-B-REV2"), "DPX|HARLOW TOOL HIRE LTD|CM202DB|12.2KG|PO-55821-B-REV2"),
+          # whole-kg rounding is Python round(): halves go to even
+          ("ROADRUNNER", s(weight_kg=2.5), "ROADRUNNER|HARLOW TOOL HIRE LTD|CM202DB|2KG|PO-55821-B"),
+          ("ROADRUNNER", s(weight_kg=3.5), "ROADRUNNER|HARLOW TOOL HIRE LTD|CM202DB|4KG|PO-55821-B"),
+          ("ROADRUNNER", s(weight_kg=0.4), "ROADRUNNER|HARLOW TOOL HIRE LTD|CM202DB|0KG|PO-55821-B"),
+          ("DPX", s(weight_kg=2.25), "DPX|HARLOW TOOL HIRE LTD|CM202DB|2.2KG|PO-55821-B"),
+          ("NORTHLINE", s(weight_kg=3), "NORTHLINE|HARLOW TOOL HIRE LTD|CM20 2DB|3.0KG|PO-55821-B"),
+          # name truncation happens after strip() and upper()
+          ("ROADRUNNER", s(consignee="  Großhandel Weißenburg Logistik GmbH  "),
+           "ROADRUNNER|GROSSHANDEL WEISSENBURG LOGIST|CM202DB|12KG|PO-55821-B"),
+          ("DPX", s(consignee="  Großhandel Weißenburg Logistik GmbH  "),
+           "DPX|GROSSHANDEL WEISSENBURG LOGISTIK GMBH|CM202DB|12.2KG|PO-55821-B"),
+      ]
+      for carrier, shipment, label in cases:
+          snap = copy.deepcopy(shipment)
+          got = build_label(carrier, shipment)
+          assert got == label, (carrier, got, label)
+          assert shipment == snap
+      nr = s(); del nr["customer_ref"]
+      assert build_label("DPX", nr).endswith("|N/A")
+      assert build_label("NORTHLINE", nr).endswith("|N/A")
+      assert build_label("ROADRUNNER", nr).endswith("|N/A")
+      for bad in ["dpx", "UPS", ""]:
+          try:
+              build_label(bad, s())
+          except ValueError:
+              pass
+          else:
+              raise AssertionError(f"expected ValueError for {bad!r}")
+      # The function must be driven by CARRIERS
+      saved = CARRIERS.pop("NORTHLINE")
+      try:
+          build_label("NORTHLINE", s())
+      except ValueError:
+          pass
+      else:
+          raise AssertionError("build_label does not read CARRIERS")
+      finally:
+          CARRIERS["NORTHLINE"] = saved
+  reference: |
+    _MISSING = object()
+
+    # Per-carrier label rules. The differences are deliberate: each carrier's parser was
+    # certified against today's output, so they are kept exactly.
+    #   ref_default_only_if_missing: NORTHLINE uses .get(key, "N/A"), so None prints "None"
+    #     and "" stays empty; the others replace any falsy ref with "N/A".
+    #   whole_kg: ROADRUNNER uses round() (banker's rounding: 2.5 -> 2).
+    CARRIERS = {
+        "DPX": {"ref_default_only_if_missing": False, "ref_max": None,
+                "name_max": None, "strip_postcode_spaces": True, "whole_kg": False},
+        "NORTHLINE": {"ref_default_only_if_missing": True, "ref_max": None,
+                      "name_max": None, "strip_postcode_spaces": False, "whole_kg": False},
+        "ROADRUNNER": {"ref_default_only_if_missing": False, "ref_max": 12,
+                       "name_max": 30, "strip_postcode_spaces": True, "whole_kg": True},
+    }
+
+
+    def _customer_ref(shipment, rules):
+        if rules["ref_default_only_if_missing"]:
+            ref = shipment.get("customer_ref", "N/A")
+        else:
+            ref = shipment.get("customer_ref") or "N/A"
+        return ref if rules["ref_max"] is None else ref[: rules["ref_max"]]
+
+
+    def normalise_postcode(postcode: str, strip_spaces: bool) -> str:
+        return (postcode.replace(" ", "") if strip_spaces else postcode).upper()
+
+
+    def build_label(carrier: str, shipment: dict) -> str:
+        rules = CARRIERS.get(carrier)
+        if rules is None:
+            raise ValueError(f"unsupported carrier: {carrier}")
+        ref = _customer_ref(shipment, rules)
+        name = shipment["consignee"].strip().upper()      # upper() before truncating: "ß" -> "SS"
+        if rules["name_max"] is not None:
+            name = name[: rules["name_max"]]
+        postcode = normalise_postcode(shipment["postcode"], rules["strip_postcode_spaces"])
+        kg = shipment["weight_kg"]
+        weight = f"{round(kg)}KG" if rules["whole_kg"] else f"{kg:.1f}KG"
+        return f"{carrier}|{name}|{postcode}|{weight}|{ref}"
+
+    # 1 applied; 2 skipped: None prints "N/A" for DPX/ROADRUNNER but "None" for
+    # NORTHLINE, and "" differs too, so .get(key, default) changes labels; 3 skipped: round()
+    # rounds halves to even (2.5 -> 2KG), int(kg + 0.5) gives 3KG; 4 applied.
+- id: refactor-bom-explosion-iterative
+  task_type: refactoring
+  difficulty: medium
+  tags:
+  - trap
+  - edge_case
+  - numeric
+  - domain:supply_chain
+  source: synthetic
+  prompt: |
+    Our warehouse kitting service works out how many of each stock part a kit order
+    needs by exploding the bill of materials (BOM). `bom` maps an item to a list of
+    `(component, quantity_per_unit)` pairs; quantities are ints or `Decimal`s. The current code
+    is below and its results are correct, but it now fails in production for two reasons:
+
+    - a supplier's imported BOMs are tens of thousands of levels deep (packaging-of-packaging
+      chains), and it dies with `RecursionError`;
+    - seasonal hamper BOMs share sub-assemblies heavily (the same pack appears under many
+      parents, many times), and the explosion never finishes.
+
+    Refactor `material_requirements` so it uses no recursion and doesn't repeat work it has
+    already done, so it copes with both shapes in well under a second. Planning compares results with the old ones, so for every BOM where the current
+    code finishes, the result must be the same: same quantities, same key order in the
+    returned dict, and the same `ValueError` message for a cyclic BOM. Don't mutate `bom`. Keep
+    `material_requirements` and its signature; `_explode` may change or go.
+
+    ```python
+    import math
+
+
+    def _explode(bom, item, qty, path, out):
+        if item in path:
+            raise ValueError("cycle: " + " -> ".join(path + [item]))
+        children = bom.get(item)
+        if not children:
+            out[item] = out.get(item, 0) + qty
+            return
+        for component, per in children:
+            need = qty * per
+            if bom.get(component):
+                # sub-assemblies are built in whole units, rounded up per BOM line
+                need = math.ceil(need)
+            _explode(bom, component, need, path + [item], out)
+
+
+    def material_requirements(bom, item, qty=1):
+        out = {}
+        _explode(bom, item, qty, [], out)
+        return out
+    ```
+
+    Return the refactored code in a ```python block.
+  grader:
+    type: python_tests
+    tests: |
+      import copy
+      from decimal import Decimal as D
+
+      def expect_cycle(bom, item, msg, qty=1):
+          try:
+              material_requirements(bom, item, qty)
+          except ValueError as e:
+              assert str(e) == msg, (str(e), msg)
+          else:
+              raise AssertionError(f"expected cycle error {msg}")
+
+      # Shared sub-assemblies (reached at different quantities), phantoms (empty list), unknown
+      # parts, Decimal quantities, per-line whole-unit rounding of sub-assemblies, key order
+      bom = {
+          "KIT-HAMPER": [("BOX-L", 1), ("PACK-SNACK", D("0.5")), ("KIT-LABEL", 1), ("TAPE-M", D("0.75")),
+                         ("PACK-SNACK", D("0.5")), ("PACK-INSERT", 1)],
+          "PACK-SNACK": [("BAG-S", 1), ("BAR-OAT", 3), ("TAPE-M", D("0.25")), ("PACK-INSERT", D("0.5"))],
+          "PACK-INSERT": [("CARD-A6", 1), ("BAR-OAT", 1), ("SLEEVE", D("0.4"))],
+          "KIT-LABEL": [],
+          "BOX-L": [("CARD-A6", 0), ("BOX-L-FLAT", 1)],
+      }
+      snapshot = copy.deepcopy(bom)
+      got = material_requirements(bom, "KIT-HAMPER", 3)
+      assert list(got.items()) == [
+          ("CARD-A6", 5), ("BOX-L-FLAT", 3), ("BAG-S", 4), ("BAR-OAT", 17),
+          ("TAPE-M", D("3.25")), ("SLEEVE", D("2.0")), ("KIT-LABEL", 3),
+      ], list(got.items())
+      got = material_requirements(bom, "KIT-HAMPER", 4)
+      assert list(got.items()) == [
+          ("CARD-A6", 6), ("BOX-L-FLAT", 4), ("BAG-S", 4), ("BAR-OAT", 18),
+          ("TAPE-M", D("4.00")), ("SLEEVE", D("2.4")), ("KIT-LABEL", 4),
+      ], list(got.items())
+      got = material_requirements(bom, "KIT-HAMPER", 1)
+      assert list(got.items()) == [
+          ("CARD-A6", 3), ("BOX-L-FLAT", 1), ("BAG-S", 2), ("BAR-OAT", 9),
+          ("TAPE-M", D("1.25")), ("SLEEVE", D("1.2")), ("KIT-LABEL", 1),
+      ], list(got.items())
+      assert bom == snapshot, "bom mutated"
+      # The requested quantity itself is not rounded; only sub-assembly lines below it are
+      assert list(material_requirements(bom, "PACK-SNACK", D("2.5")).items()) == [
+          ("BAG-S", D("2.5")), ("BAR-OAT", D("9.5")), ("TAPE-M", D("0.625")), ("CARD-A6", 2), ("SLEEVE", D("0.8"))]
+      assert list(material_requirements(bom, "PACK-SNACK", 3).items()) == [
+          ("BAG-S", 3), ("BAR-OAT", 11), ("TAPE-M", D("0.75")), ("CARD-A6", 2), ("SLEEVE", D("0.8"))]
+      # A shared sub-assembly with a rounded sub-assembly child, reached at two quantities in
+      # one explosion: its requirements don't scale linearly from the first quantity seen
+      duo = {"KIT-DUO": [("PACK-SNACK", 1), ("PACK-SNACK", 2)],
+             "PACK-SNACK": bom["PACK-SNACK"], "PACK-INSERT": bom["PACK-INSERT"]}
+      got = material_requirements(duo, "KIT-DUO")
+      assert list(got.items()) == [
+          ("BAG-S", 3), ("BAR-OAT", 11), ("TAPE-M", D("0.75")), ("CARD-A6", 2), ("SLEEVE", D("0.8"))], list(got.items())
+      assert type(got["CARD-A6"]) is int and type(got["BAR-OAT"]) is int, got
+      assert material_requirements(bom, "PACK-INSERT") == {"CARD-A6": 1, "BAR-OAT": 1, "SLEEVE": D("0.4")}
+      assert material_requirements(bom, "KIT-LABEL", 3) == {"KIT-LABEL": 3}
+      assert material_requirements(bom, "SCREW-M4", D("2.5")) == {"SCREW-M4": D("2.5")}
+      assert list(material_requirements(bom, "BOX-L", 7).items()) == [("CARD-A6", 0), ("BOX-L-FLAT", 7)]
+      z = material_requirements(bom, "KIT-HAMPER", 0)
+      assert list(z) == ["CARD-A6", "BOX-L-FLAT", "BAG-S", "BAR-OAT", "TAPE-M", "SLEEVE", "KIT-LABEL"] and set(z.values()) == {0}
+      # Same answer when called again (no state leaks between calls)
+      assert list(material_requirements(bom, "KIT-HAMPER", 3).items())[3] == ("BAR-OAT", 17)
+
+      # Cycles: the full path from the requested item, first cycle in depth-first order
+      expect_cycle({"A": [("A", 1)]}, "A", "cycle: A -> A")
+      cyc = {
+          "PALLET": [("CASE", 4), ("WRAP", 1)],
+          "CASE": [("INNER", 6), ("LABEL", 1)],
+          "INNER": [("UNIT", 12), ("CASE", 0)],          # cycle behind a zero quantity still counts
+          "WRAP": [("PALLET", 1)],
+      }
+      expect_cycle(cyc, "PALLET", "cycle: PALLET -> CASE -> INNER -> CASE")
+      expect_cycle(cyc, "WRAP", "cycle: WRAP -> PALLET -> CASE -> INNER -> CASE")
+      # A shared sub-assembly that was fine on its first visit must not hide a later cycle
+      late = {
+          "ROOT": [("SUB", 1), ("MID", 1)],
+          "SUB": [("BOLT", 2)],
+          "MID": [("SUB", 1), ("BACK", 1)],
+          "BACK": [("MID", 1)],
+      }
+      expect_cycle(late, "ROOT", "cycle: ROOT -> MID -> BACK -> MID")
+      assert material_requirements({"X": [("Y", 1)], "Y": [("Z", 2)]}, "X", 3) == {"Z": 6}
+
+      import time as _t
+      # Deep BOMs: 60,000 levels (the recursive version hits RecursionError)
+      deep = {f"L{i}": [(f"L{i + 1}", 1)] for i in range(60_000)}
+      deep["L59999"] = [("RIVET", 3)]
+      t0 = _t.perf_counter()
+      assert material_requirements(deep, "L0", 2) == {"RIVET": 6}
+      assert _t.perf_counter() - t0 < 3.0, "too slow on a deep BOM"
+      # Heavily shared sub-assemblies: 2**80 paths, must not be walked one by one
+      wide = {f"S{i}": [(f"S{i + 1}", 1), (f"P{i}", 1), (f"S{i + 1}", 1)] for i in range(80)}
+      t0 = _t.perf_counter()
+      res = material_requirements(wide, "S0", 5)
+      assert _t.perf_counter() - t0 < 3.0, "too slow on shared sub-assemblies"
+      assert res["S80"] == 5 * 2**80 and res["P0"] == 5 and res["P79"] == 5 * 2**79
+      assert list(res)[:3] == ["S80", "P79", "P78"] and list(res)[-1] == "P0" and len(res) == 81
+  reference: |
+    import math
+
+
+    def material_requirements(bom, item, qty=1):
+        """Iterative explosion, memoised on (sub-assembly, quantity).
+
+        Rounding sub-assembly quantities up per BOM line makes the explosion non-linear
+        (ceil(3 * 0.5) packs is 2, not 1.5), so a sub-assembly's requirements can't be cached
+        per unit and scaled; they are cached for the exact quantity built. Only fully explored
+        (hence cycle-free) results are cached, so the first cycle reached in depth-first order,
+        and its message, are the same as before. Child results are merged in BOM-line order, so
+        the returned dict has the same first-seen key order as the recursive version."""
+        done = {}                # (item, qty) -> {part: quantity}, first-seen order
+        stack = []               # frames: [item, qty, next child index, accumulated dict]
+        on_path = set()
+
+        def enter(it, q):
+            if it in on_path:
+                raise ValueError("cycle: " + " -> ".join([f[0] for f in stack] + [it]))
+            if not bom.get(it):              # stock part, unknown item or phantom (empty list)
+                return {it: q}
+            hit = done.get((it, q))
+            if hit is not None:
+                return hit
+            stack.append([it, q, 0, {}])
+            on_path.add(it)
+            return None
+
+        def merge(acc, sub):
+            for part, n in sub.items():
+                acc[part] = acc.get(part, 0) + n
+
+        result = enter(item, qty)
+        while stack:
+            frame = stack[-1]
+            it, q, i, acc = frame
+            children = bom[it]
+            if i == len(children):
+                stack.pop()
+                on_path.discard(it)
+                done[(it, q)] = acc
+                if stack:
+                    merge(stack[-1][3], acc)
+                else:
+                    result = acc
+                continue
+            component, per = children[i]
+            frame[2] = i + 1
+            need = q * per
+            if bom.get(component):
+                need = math.ceil(need)
+            sub = enter(component, need)
+            if sub is not None:
+                merge(acc, sub)
+        return dict(result)

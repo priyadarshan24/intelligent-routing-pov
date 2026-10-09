@@ -1,0 +1,697 @@
+tasks:
+- id: schema-product-category-links
+  task_type: data_api_design
+  difficulty: easy
+  tags:
+  - domain:retail
+  source: synthetic
+  prompt: |
+    Brightmoor Home, an online homeware retailer, wants products to appear in several
+    catalogue categories (a lamp can sit in both "Lighting" and "Gifts under £50"). Design
+    the SQLite schema.
+
+    Use exactly these tables and columns (add constraints, keys and defaults as needed):
+
+    - `products(id, sku, name, price_pence)`
+    - `categories(id, slug, name)`
+    - `product_categories(product_id, category_id, position)`
+
+    Requirements:
+
+    1. `products.id` and `categories.id` are integer primary keys.
+    2. Every product has a `sku` and a `name`. SKUs are unique.
+    3. `price_pence` is a required whole number of pence, zero or more.
+    4. Every category has a `slug` and a `name`. Slugs are unique.
+    5. A product can be in many categories and a category holds many products, but the same
+       product is linked to the same category at most once. Each link points at an
+       existing product and an existing category.
+    6. `position` (the product's sort order inside the category) is a required integer,
+       zero or more, defaulting to 0.
+    7. Deleting a product removes its category links. A category that still has products
+       linked to it cannot be deleted.
+
+    SQLite DDL only, no INSERTs; foreign keys are enforced. Return only the DDL in a
+    ```sql block.
+  grader:
+    type: sql_schema
+    accept:
+    - INSERT INTO products (id, sku, name, price_pence) VALUES (1, 'LMP-100', 'Arc floor lamp', 4900);
+    - INSERT INTO products (id, sku, name, price_pence) VALUES (2, 'CUS-220', 'Linen cushion', 0);
+    - INSERT INTO products (id, sku, name, price_pence) VALUES (3, 'RUG-310', 'Wool rug', 12900);
+    - INSERT INTO categories (id, slug, name) VALUES (1, 'lighting', 'Lighting');
+    - INSERT INTO categories (id, slug, name) VALUES (2, 'gifts-under-50', 'Gifts under £50');
+    - INSERT INTO categories (id, slug, name) VALUES (3, 'clearance', 'Clearance');
+    - INSERT INTO product_categories (product_id, category_id, position) VALUES (1, 1, 0);
+    - INSERT INTO product_categories (product_id, category_id, position) VALUES (1, 2, 3);
+    - INSERT INTO product_categories (product_id, category_id, position) VALUES (2, 2, 1);
+    - INSERT INTO product_categories (product_id, category_id) VALUES (3, 1);
+    reject:
+    - INSERT INTO products (id, sku, name, price_pence) VALUES (9, 'LMP-100', 'Desk lamp', 2500);
+    - INSERT INTO products (id, sku, name, price_pence) VALUES (9, NULL, 'Desk lamp', 2500);
+    - INSERT INTO products (id, sku, name, price_pence) VALUES (9, 'LMP-200', NULL, 2500);
+    - INSERT INTO products (id, sku, name, price_pence) VALUES (9, 'LMP-200', 'Desk lamp', -1);
+    - INSERT INTO products (id, sku, name, price_pence) VALUES (9, 'LMP-200', 'Desk lamp', NULL);
+    - INSERT INTO categories (id, slug, name) VALUES (9, 'lighting', 'Lighting again');
+    - INSERT INTO categories (id, slug, name) VALUES (9, NULL, 'Outdoor');
+    - INSERT INTO categories (id, slug, name) VALUES (9, 'outdoor', NULL);
+    - INSERT INTO product_categories (product_id, category_id, position) VALUES (1, 1, 5);
+    - INSERT INTO product_categories (product_id, category_id, position) VALUES (99, 1, 0);
+    - INSERT INTO product_categories (product_id, category_id, position) VALUES (2, 99, 0);
+    - INSERT INTO product_categories (product_id, category_id, position) VALUES (2, 3, -1);
+    - INSERT INTO product_categories (product_id, category_id, position) VALUES (2, 3, NULL);
+    - DELETE FROM categories WHERE id = 2;
+    checks:
+    - query: SELECT position FROM product_categories WHERE product_id = 3 AND category_id = 1;
+      rows:
+      - - 0
+    - setup: DELETE FROM products WHERE id = 1;
+      query: SELECT COUNT(*) FROM product_categories;
+      rows:
+      - - 2
+    - setup: DELETE FROM categories WHERE id = 3;
+      query: SELECT COUNT(*) FROM categories;
+      rows:
+      - - 2
+  reference: |
+    CREATE TABLE products (
+      id          INTEGER PRIMARY KEY,
+      sku         TEXT NOT NULL UNIQUE,
+      name        TEXT NOT NULL,
+      price_pence INTEGER NOT NULL CHECK (price_pence >= 0)
+    );
+
+    CREATE TABLE categories (
+      id   INTEGER PRIMARY KEY,
+      slug TEXT NOT NULL UNIQUE,
+      name TEXT NOT NULL
+    );
+
+    CREATE TABLE product_categories (
+      product_id  INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+      category_id INTEGER NOT NULL REFERENCES categories(id) ON DELETE RESTRICT,
+      position    INTEGER NOT NULL DEFAULT 0 CHECK (position >= 0),
+      PRIMARY KEY (product_id, category_id)
+    );
+- id: schema-payments-api-status-codes
+  task_type: data_api_design
+  difficulty: medium
+  tags:
+  - trap
+  - edge_case
+  - api_contract
+  - domain:banking
+  source: synthetic
+  prompt: |
+    You're reviewing the contract tests for Fenwick Bank's new Payments API. The team's API
+    style guide (excerpt) says:
+
+    > **Success.** `200` for a successful read or update that returns a body. `201` (with a
+    > `Location` header) when a resource is created synchronously. `202` when the request
+    > is accepted but processed asynchronously; payment initiation is always asynchronous
+    > and returns the payment with `status: "pending"`. `204` for a successful delete.
+    >
+    > **Client errors.** `400` when the body can't be parsed (malformed JSON). `401` when
+    > the access token is missing, invalid or expired. `403` when the token is valid but
+    > lacks the scope the operation needs. `404` when the resource doesn't exist **or
+    > belongs to another customer** (never reveal that someone else's resource exists).
+    > `409` when an `Idempotency-Key` is reused with a different request body. `422` when
+    > the body parses but fails business validation. `429` when the client exceeds its
+    > rate limit.
+    >
+    > **Idempotent replay.** A request that reuses an `Idempotency-Key` with an identical
+    > body is not processed again: the API replays the original response (same status
+    > code and body).
+    >
+    > **Precedence.** When more than one rule applies, checks run in this order and the
+    > first failing check decides the response: authentication, rate limit, scope, body
+    > parsing, idempotency key, resource lookup, business validation.
+
+    Scopes: `payments:write` for `POST /payments`, `payees:write` for `POST /payees`,
+    `standing-orders:write` for `DELETE /standing-orders/{id}`, `accounts:read` and
+    `payments:read` for reads.
+
+    Give the status code the API must return in each scenario:
+
+    - S1: `POST /payees` with a valid new payee; the payee is stored immediately.
+    - S2: `POST /payments` with a valid payment instruction.
+    - S3: `GET /payments/{id}` where the payment exists but belongs to a different customer.
+    - S4: `DELETE /standing-orders/{id}` for the caller's own standing order, deleted
+      successfully.
+    - S5: `POST /payments` with well-formed JSON but `"amount": "-25.00"`.
+    - S6: `POST /payments` whose bearer token expired ten minutes ago and whose body is cut
+      off mid-object (`{"amount": "10.`).
+    - S7: A network-timeout retry of S2: same `Idempotency-Key`, byte-for-byte identical
+      body. The original request was accepted.
+    - S8: A `POST /payments` that reuses an earlier request's `Idempotency-Key` but changes
+      the amount to `"-5.00"`.
+    - S9: `DELETE /standing-orders/{id}` for a standing order that belongs to another
+      customer, with a valid token whose only scopes are `accounts:read` and
+      `payments:read`.
+    - S10: A client that has exceeded its rate limit sends `POST /payees` with a valid,
+      fully scoped token and a body that isn't valid JSON.
+
+    Answer with exactly ten lines in the form `S1: <code>` (one per scenario, in order, no
+    markdown, no extra text on those lines).
+  grader:
+    type: contains
+    must_include:
+    - - 's1: 201'
+      - 's1:201'
+      - 's1: `201`'
+      - 's1: http 201'
+    - - 's2: 202'
+      - 's2:202'
+      - 's2: `202`'
+      - 's2: http 202'
+    - - 's3: 404'
+      - 's3:404'
+      - 's3: `404`'
+      - 's3: http 404'
+    - - 's4: 204'
+      - 's4:204'
+      - 's4: `204`'
+      - 's4: http 204'
+    - - 's5: 422'
+      - 's5:422'
+      - 's5: `422`'
+      - 's5: http 422'
+    - - 's6: 401'
+      - 's6:401'
+      - 's6: `401`'
+      - 's6: http 401'
+    - - 's7: 202'
+      - 's7:202'
+      - 's7: `202`'
+      - 's7: http 202'
+    - - 's8: 409'
+      - 's8:409'
+      - 's8: `409`'
+      - 's8: http 409'
+    - - 's9: 403'
+      - 's9:403'
+      - 's9: `403`'
+      - 's9: http 403'
+    - - 's10: 429'
+      - 's10:429'
+      - 's10: `429`'
+      - 's10: http 429'
+  reference: |
+    S1: 201
+    S2: 202
+    S3: 404
+    S4: 204
+    S5: 422
+    S6: 401
+    S7: 202
+    S8: 409
+    S9: 403
+    S10: 429
+- id: schema-merchant-sku-soft-delete
+  task_type: data_api_design
+  difficulty: medium
+  tags:
+  - trap
+  - edge_case
+  - domain:retail
+  - pattern:session
+  source: session-pattern
+  prompt: |
+    You're on the catalogue team of Larkspur Market, an online marketplace where
+    independent merchants list products. Products are never hard-deleted: deleting one
+    sets `deleted_at` (an ISO-8601 timestamp) so old orders can still show it.
+
+    Current schema:
+
+    ```sql
+    CREATE TABLE merchants (
+      id   INTEGER PRIMARY KEY,
+      name TEXT NOT NULL
+    );
+
+    CREATE TABLE products (
+      id          INTEGER PRIMARY KEY,
+      merchant_id INTEGER NOT NULL REFERENCES merchants(id),
+      sku         TEXT NOT NULL UNIQUE,
+      title       TEXT NOT NULL,
+      price_pence INTEGER NOT NULL CHECK (price_pence >= 0),
+      deleted_at  TEXT
+    );
+    ```
+
+    Bug report from merchant support:
+
+    > Hollow Oak Candles deleted their product `HOC-001` last month. Today they tried to
+    > list a new product with SKU `HOC-001` and got
+    > `UNIQUE constraint failed: products.sku`. They need to reuse their SKUs.
+
+    Catalogue rules from the product spec:
+
+    - A SKU identifies a live (not deleted) product within one merchant's catalogue: two
+      live products of the same merchant can never share a SKU.
+    - Different merchants may use the same SKU.
+    - Once a product is deleted, the merchant may reuse its SKU, and the same SKU may
+      appear on any number of deleted products.
+    - Every other existing rule (required columns, merchant must exist, price zero or more)
+      stays.
+
+    Fix the schema so it enforces the catalogue rules. Keep the table and column names
+    exactly as they are; you may add indexes. SQLite DDL only, no INSERTs; foreign keys are
+    enforced. Return the complete corrected DDL for both tables in one ```sql block.
+  grader:
+    type: sql_schema
+    accept:
+    - INSERT INTO merchants (id, name) VALUES (1, 'Hollow Oak Candles');
+    - INSERT INTO merchants (id, name) VALUES (2, 'Saltmarsh Soap Co');
+    - INSERT INTO products (id, merchant_id, sku, title, price_pence, deleted_at) VALUES (1, 1, 'HOC-001',
+      'Cedar candle', 1800, '2026-08-14T09:12:00Z');
+    - INSERT INTO products (id, merchant_id, sku, title, price_pence, deleted_at) VALUES (2, 1, 'HOC-001',
+      'Cedar candle (large)', 2400, NULL);
+    - INSERT INTO products (id, merchant_id, sku, title, price_pence, deleted_at) VALUES (3, 2, 'HOC-001',
+      'Hand-cut oat soap', 650, NULL);
+    - INSERT INTO products (id, merchant_id, sku, title, price_pence, deleted_at) VALUES (4, 1, 'HOC-002',
+      'Fig candle', 1800, '2026-05-01T10:00:00Z');
+    - INSERT INTO products (id, merchant_id, sku, title, price_pence, deleted_at) VALUES (5, 1, 'HOC-002',
+      'Fig candle v2', 1900, '2026-07-01T10:00:00Z');
+    - INSERT INTO products (id, merchant_id, sku, title, price_pence) VALUES (6, 1, 'HOC-003', 'Wick trimmer',
+      0);
+    - UPDATE products SET deleted_at = '2026-10-01T08:00:00Z' WHERE id = 6;
+    - INSERT INTO products (id, merchant_id, sku, title, price_pence) VALUES (7, 1, 'HOC-003', 'Wick trimmer
+      (brass)', 1200);
+    - INSERT INTO products (id, merchant_id, sku, title, price_pence, deleted_at) VALUES (8, 1, 'HOC-002', 'Fig candle gift set', 2500, '2026-07-01T10:00:00Z');
+    reject:
+    - INSERT INTO products (id, merchant_id, sku, title, price_pence) VALUES (20, 1, 'HOC-001', 'Duplicate
+      cedar', 1800);
+    - INSERT INTO products (id, merchant_id, sku, title, price_pence) VALUES (20, 2, 'HOC-001', 'Duplicate
+      soap', 650);
+    - UPDATE products SET deleted_at = NULL WHERE id = 1;
+    - UPDATE products SET sku = 'HOC-003' WHERE id = 2;
+    - INSERT INTO products (id, merchant_id, sku, title, price_pence) VALUES (20, 99, 'ZZZ-1', 'Orphan', 100);
+    - INSERT INTO products (id, merchant_id, sku, title, price_pence) VALUES (20, NULL, 'ZZZ-1', 'Orphan',
+      100);
+    - INSERT INTO products (id, merchant_id, sku, title, price_pence) VALUES (20, 1, NULL, 'No SKU', 100);
+    - INSERT INTO products (id, merchant_id, sku, title, price_pence) VALUES (20, 1, 'HOC-009', NULL, 100);
+    - INSERT INTO products (id, merchant_id, sku, title, price_pence) VALUES (20, 1, 'HOC-009', 'Bad price',
+      -1);
+    - INSERT INTO merchants (id, name) VALUES (3, NULL);
+    checks:
+    - query: SELECT COUNT(*) FROM products WHERE merchant_id = 1 AND sku = 'HOC-001';
+      rows:
+      - - 2
+  reference: |
+    CREATE TABLE merchants (
+      id   INTEGER PRIMARY KEY,
+      name TEXT NOT NULL
+    );
+
+    CREATE TABLE products (
+      id          INTEGER PRIMARY KEY,
+      merchant_id INTEGER NOT NULL REFERENCES merchants(id),
+      sku         TEXT NOT NULL,
+      title       TEXT NOT NULL,
+      price_pence INTEGER NOT NULL CHECK (price_pence >= 0),
+      deleted_at  TEXT
+    );
+
+    -- A plain UNIQUE (merchant_id, sku, deleted_at) would NOT work: NULLs are distinct in
+    -- a UNIQUE constraint, so two live rows (deleted_at NULL) would both be allowed.
+    -- A partial unique index covers live rows only, per merchant.
+    CREATE UNIQUE INDEX products_live_sku_per_merchant
+      ON products (merchant_id, sku)
+      WHERE deleted_at IS NULL;
+- id: schema-ledger-posting-integrity
+  task_type: data_api_design
+  difficulty: hard
+  tags:
+  - trap
+  - edge_case
+  - numeric
+  - domain:banking
+  source: synthetic
+  prompt: |
+    Corrigan Bank's payments team is building a double-entry ledger in SQLite (it runs
+    embedded in a reconciliation service). Every money movement is a journal entry made of
+    postings; positive amounts are debits, negative amounts are credits. Design the schema.
+
+    Use exactly these tables and columns (add constraints, keys, defaults, indexes and
+    triggers as needed):
+
+    - `accounts(id, code, currency, kind)`
+    - `journal_entries(id, reference, status, posted_at, reverses_id)`
+    - `postings(id, entry_id, account_id, amount_minor, currency)`
+
+    All timestamps are ISO-8601 UTC strings of the form `YYYY-MM-DDTHH:MM:SSZ`.
+
+    Requirements:
+
+    1. `id` columns are integer primary keys.
+    2. Every account has a `code`, unique across the ledger, a `currency` (exactly three
+       uppercase letters A–Z, e.g. `GBP`) and a `kind`: `customer` or `internal`.
+    3. Every journal entry has a `reference`, unique across the ledger.
+    4. `status` is `draft` or `posted` and defaults to `draft`. An entry is always created
+       as a draft; inserting an entry that is already `posted` is not allowed.
+       `posted_at` is NULL while the entry is a draft and required once it is posted.
+    5. Every posting belongs to an existing entry and an existing account. `amount_minor`
+       is a whole number of minor units (pence, cents) and never zero. `currency` is
+       required and must always equal the currency of the posting's account.
+    6. A draft can be edited freely (its postings added, changed, moved or removed). It may
+       move from `draft` to `posted` only if it has at least two postings and, for every
+       currency in the entry, its postings sum to exactly zero. (One entry may hold several
+       currencies, e.g. an FX conversion.)
+    7. A posted entry is final: it cannot be changed in any way (including back to
+       `draft`) or deleted, and none of its postings can be inserted, changed or deleted;
+       no posting may be moved into or out of a posted entry.
+    8. Deleting a draft entry deletes its postings. An account that has postings cannot be
+       deleted, and its currency and kind cannot be changed.
+    9. Customer accounts can't be overdrawn. A customer account's balance is the sum of
+       `amount_minor` over its postings in posted entries (drafts don't count); it must
+       never be positive. Posting an entry that would leave any customer account with a
+       positive balance is rejected.
+    10. Corrections are made by reversal. `reverses_id` is NULL for an ordinary entry; when
+        set (on insert or later, while the entry is a draft) it must name an existing
+        posted entry that is not itself a reversal. A given entry can be reversed at most
+        once, counting draft reversals.
+    11. A reversal may be posted only if its postings mirror the reversed entry's line for
+        line: for every posting of the original there is exactly one posting in the
+        reversal with the same account and the negated amount, and the reversal has no
+        other postings. Its `posted_at` can't be earlier than the original's.
+
+    SQLite DDL only (tables, indexes, triggers), no INSERTs; foreign keys are enforced.
+    Return only the DDL in a ```sql block.
+  grader:
+    type: sql_schema
+    accept:
+    - INSERT INTO accounts (id, code, currency, kind) VALUES (1, 'CASH-GBP', 'GBP', 'internal');
+    - INSERT INTO accounts (id, code, currency, kind) VALUES (2, 'REV-GBP', 'GBP', 'internal');
+    - INSERT INTO accounts (id, code, currency, kind) VALUES (3, 'CASH-EUR', 'EUR', 'internal');
+    - INSERT INTO accounts (id, code, currency, kind) VALUES (4, 'FX-EUR', 'EUR', 'internal');
+    - INSERT INTO accounts (id, code, currency, kind) VALUES (5, 'SUSPENSE-GBP', 'GBP', 'internal');
+    - INSERT INTO accounts (id, code, currency, kind) VALUES (6, 'CUST-ANN-GBP', 'GBP', 'customer');
+    - INSERT INTO accounts (id, code, currency, kind) VALUES (7, 'CUST-BOB-GBP', 'GBP', 'customer');
+    - INSERT INTO journal_entries (id, reference) VALUES (1, 'JE-0001');
+    - INSERT INTO journal_entries (id, reference, status, posted_at) VALUES (2, 'JE-0002', 'draft', NULL);
+    - INSERT INTO journal_entries (id, reference) VALUES (3, 'JE-0003');
+    - INSERT INTO journal_entries (id, reference) VALUES (4, 'JE-0004');
+    - INSERT INTO journal_entries (id, reference) VALUES (5, 'JE-0005');
+    - INSERT INTO postings (id, entry_id, account_id, amount_minor, currency) VALUES (1, 1, 1, 2500, 'GBP');
+    - INSERT INTO postings (id, entry_id, account_id, amount_minor, currency) VALUES (2, 1, 2, -2500, 'GBP');
+    - UPDATE journal_entries SET status = 'posted', posted_at = '2026-03-01T10:00:00Z' WHERE id = 1;
+    - INSERT INTO postings (id, entry_id, account_id, amount_minor, currency) VALUES (3, 2, 1, 1000, 'GBP');
+    - INSERT INTO postings (id, entry_id, account_id, amount_minor, currency) VALUES (4, 2, 2, -600, 'GBP');
+    - INSERT INTO postings (id, entry_id, account_id, amount_minor, currency) VALUES (5, 2, 5, -300, 'GBP');
+    - UPDATE postings SET amount_minor = -400 WHERE id = 5;
+    - INSERT INTO postings (id, entry_id, account_id, amount_minor, currency) VALUES (6, 3, 1, 500, 'GBP');
+    - INSERT INTO postings (id, entry_id, account_id, amount_minor, currency) VALUES (7, 3, 2, -500, 'GBP');
+    - INSERT INTO postings (id, entry_id, account_id, amount_minor, currency) VALUES (8, 3, 3, 700, 'EUR');
+    - INSERT INTO postings (id, entry_id, account_id, amount_minor, currency) VALUES (9, 3, 4, -700, 'EUR');
+    - UPDATE journal_entries SET status = 'posted', posted_at = '2026-03-02T09:30:00Z' WHERE id = 3;
+    - INSERT INTO postings (id, entry_id, account_id, amount_minor, currency) VALUES (10, 5, 1, 900, 'GBP');
+    - INSERT INTO postings (id, entry_id, account_id, amount_minor, currency) VALUES (11, 5, 3, -900, 'EUR');
+    - INSERT INTO postings (id, entry_id, account_id, amount_minor, currency) VALUES (12, 4, 5, 100, 'GBP');
+    - UPDATE postings SET entry_id = 2, amount_minor = 50 WHERE id = 12;
+    - DELETE FROM postings WHERE id = 12;
+    - INSERT INTO journal_entries (id, reference) VALUES (6, 'JE-0006');
+    - INSERT INTO postings (id, entry_id, account_id, amount_minor, currency) VALUES (13, 6, 1, 3000, 'GBP');
+    - INSERT INTO postings (id, entry_id, account_id, amount_minor, currency) VALUES (14, 6, 6, -3000, 'GBP');
+    - UPDATE journal_entries SET status = 'posted', posted_at = '2026-03-06T09:00:00Z' WHERE id = 6;
+    - INSERT INTO journal_entries (id, reference) VALUES (7, 'JE-0007');
+    - INSERT INTO postings (id, entry_id, account_id, amount_minor, currency) VALUES (15, 7, 6, 800, 'GBP');
+    - INSERT INTO postings (id, entry_id, account_id, amount_minor, currency) VALUES (16, 7, 6, 400, 'GBP');
+    - INSERT INTO postings (id, entry_id, account_id, amount_minor, currency) VALUES (17, 7, 1, -1200, 'GBP');
+    - UPDATE journal_entries SET status = 'posted', posted_at = '2026-03-07T09:00:00Z' WHERE id = 7;
+    - INSERT INTO journal_entries (id, reference, reverses_id) VALUES (8, 'JE-0008', 7);
+    - INSERT INTO postings (id, entry_id, account_id, amount_minor, currency) VALUES (18, 8, 6, -400, 'GBP');
+    - INSERT INTO postings (id, entry_id, account_id, amount_minor, currency) VALUES (19, 8, 1, 1200, 'GBP');
+    - INSERT INTO postings (id, entry_id, account_id, amount_minor, currency) VALUES (20, 8, 6, -800, 'GBP');
+    - UPDATE journal_entries SET status = 'posted', posted_at = '2026-03-08T09:00:00Z' WHERE id = 8;
+    - INSERT INTO journal_entries (id, reference) VALUES (9, 'JE-0009');
+    - INSERT INTO postings (id, entry_id, account_id, amount_minor, currency) VALUES (21, 9, 7, 500, 'GBP');
+    - INSERT INTO postings (id, entry_id, account_id, amount_minor, currency) VALUES (22, 9, 1, -500, 'GBP');
+    - INSERT INTO journal_entries (id, reference) VALUES (10, 'JE-0010');
+    - INSERT INTO postings (id, entry_id, account_id, amount_minor, currency) VALUES (23, 10, 6, 2000, 'GBP');
+    - INSERT INTO postings (id, entry_id, account_id, amount_minor, currency) VALUES (24, 10, 6, 1000, 'GBP');
+    - INSERT INTO postings (id, entry_id, account_id, amount_minor, currency) VALUES (25, 10, 1, -3000, 'GBP');
+    - INSERT INTO journal_entries (id, reference) VALUES (11, 'JE-0011');
+    - INSERT INTO postings (id, entry_id, account_id, amount_minor, currency) VALUES (26, 11, 6, 2500, 'GBP');
+    - INSERT INTO postings (id, entry_id, account_id, amount_minor, currency) VALUES (27, 11, 6, 501, 'GBP');
+    - INSERT INTO postings (id, entry_id, account_id, amount_minor, currency) VALUES (28, 11, 1, -3001, 'GBP');
+    - INSERT INTO journal_entries (id, reference) VALUES (12, 'JE-0012');
+    - UPDATE journal_entries SET reverses_id = 6 WHERE id = 12;
+    - INSERT INTO postings (id, entry_id, account_id, amount_minor, currency) VALUES (29, 12, 1, -1000, 'GBP');
+    - INSERT INTO postings (id, entry_id, account_id, amount_minor, currency) VALUES (30, 12, 1, -2000, 'GBP');
+    - INSERT INTO postings (id, entry_id, account_id, amount_minor, currency) VALUES (31, 12, 6, 3000, 'GBP');
+    - INSERT INTO journal_entries (id, reference, reverses_id) VALUES (13, 'JE-0013', 1);
+    - INSERT INTO postings (id, entry_id, account_id, amount_minor, currency) VALUES (32, 13, 1, -2500, 'GBP');
+    - INSERT INTO postings (id, entry_id, account_id, amount_minor, currency) VALUES (33, 13, 2, 2500, 'GBP');
+    - INSERT INTO journal_entries (id, reference, reverses_id) VALUES (14, 'JE-0014', 3);
+    - INSERT INTO postings (id, entry_id, account_id, amount_minor, currency) VALUES (34, 14, 1, -500, 'GBP');
+    - INSERT INTO postings (id, entry_id, account_id, amount_minor, currency) VALUES (35, 14, 2, 500, 'GBP');
+    - INSERT INTO journal_entries (id, reference) VALUES (15, 'JE-0015');
+    - INSERT INTO postings (id, entry_id, account_id, amount_minor, currency) VALUES (38, 15, 1, 100, 'GBP');
+    - INSERT INTO postings (id, entry_id, account_id, amount_minor, currency) VALUES (39, 15, 1, 100, 'GBP');
+    - INSERT INTO postings (id, entry_id, account_id, amount_minor, currency) VALUES (40, 15, 2, 100, 'GBP');
+    - INSERT INTO postings (id, entry_id, account_id, amount_minor, currency) VALUES (41, 15, 5, -300, 'GBP');
+    - UPDATE journal_entries SET status = 'posted', posted_at = '2026-03-03T09:00:00Z' WHERE id = 15;
+    - INSERT INTO journal_entries (id, reference, reverses_id) VALUES (16, 'JE-0016', 15);
+    - INSERT INTO postings (id, entry_id, account_id, amount_minor, currency) VALUES (42, 16, 1, -100, 'GBP');
+    - INSERT INTO postings (id, entry_id, account_id, amount_minor, currency) VALUES (43, 16, 2, -100, 'GBP');
+    - INSERT INTO postings (id, entry_id, account_id, amount_minor, currency) VALUES (44, 16, 2, -100, 'GBP');
+    - INSERT INTO postings (id, entry_id, account_id, amount_minor, currency) VALUES (45, 16, 5, 300, 'GBP');
+    reject:
+    - INSERT INTO accounts (id, code, currency, kind) VALUES (9, 'CASH-GBP', 'GBP', 'internal');
+    - INSERT INTO accounts (id, code, currency, kind) VALUES (9, 'X-1', 'gbp', 'internal');
+    - INSERT INTO accounts (id, code, currency, kind) VALUES (9, 'X-1', 'GB', 'internal');
+    - INSERT INTO accounts (id, code, currency, kind) VALUES (9, 'X-1', 'GBPX', 'internal');
+    - INSERT INTO accounts (id, code, currency, kind) VALUES (9, 'X-1', NULL, 'internal');
+    - INSERT INTO accounts (id, code, currency, kind) VALUES (9, NULL, 'GBP', 'internal');
+    - INSERT INTO accounts (id, code, currency, kind) VALUES (9, 'X-1', 'GBP', 'savings');
+    - INSERT INTO accounts (id, code, currency, kind) VALUES (9, 'X-1', 'GBP', NULL);
+    - INSERT INTO journal_entries (id, reference) VALUES (30, 'JE-0001');
+    - INSERT INTO journal_entries (id, reference) VALUES (30, NULL);
+    - INSERT INTO journal_entries (id, reference, status, posted_at) VALUES (30, 'JE-0030', 'posted', '2026-03-03T00:00:00Z');
+    - INSERT INTO journal_entries (id, reference, status) VALUES (30, 'JE-0030', 'void');
+    - INSERT INTO journal_entries (id, reference, status, posted_at) VALUES (30, 'JE-0030', 'draft', '2026-03-03T00:00:00Z');
+    - INSERT INTO postings (id, entry_id, account_id, amount_minor, currency) VALUES (90, 2, 1, 0, 'GBP');
+    - INSERT INTO postings (id, entry_id, account_id, amount_minor, currency) VALUES (90, 2, 1, NULL, 'GBP');
+    - INSERT INTO postings (id, entry_id, account_id, amount_minor, currency) VALUES (90, 2, 1, 12.5, 'GBP');
+    - INSERT INTO postings (id, entry_id, account_id, amount_minor, currency) VALUES (90, 2, 1, 100, 'EUR');
+    - INSERT INTO postings (id, entry_id, account_id, amount_minor, currency) VALUES (90, 2, 1, 100, NULL);
+    - INSERT INTO postings (id, entry_id, account_id, amount_minor, currency) VALUES (90, 2, 99, 100, 'GBP');
+    - INSERT INTO postings (id, entry_id, account_id, amount_minor, currency) VALUES (90, 99, 1, 100, 'GBP');
+    - INSERT INTO postings (id, entry_id, account_id, amount_minor, currency) VALUES (90, 1, 1, 100, 'GBP');
+    - UPDATE postings SET amount_minor = 2600 WHERE id = 1;
+    - DELETE FROM postings WHERE id = 1;
+    - UPDATE postings SET entry_id = 1 WHERE id = 3;
+    - UPDATE postings SET entry_id = 2 WHERE id = 1;
+    - UPDATE postings SET account_id = 3 WHERE id = 3;
+    - UPDATE postings SET currency = 'EUR' WHERE id = 3;
+    - UPDATE journal_entries SET status = 'posted', posted_at = '2026-03-04T00:00:00Z' WHERE id = 4;
+    - UPDATE journal_entries SET status = 'posted', posted_at = '2026-03-04T00:00:00Z' WHERE id = 5;
+    - UPDATE journal_entries SET status = 'posted' WHERE id = 2;
+    - UPDATE journal_entries SET status = 'draft', posted_at = NULL WHERE id = 1;
+    - UPDATE journal_entries SET reference = 'JE-0001-FIX' WHERE id = 1;
+    - DELETE FROM journal_entries WHERE id = 1;
+    - DELETE FROM accounts WHERE id = 1;
+    - UPDATE accounts SET currency = 'USD' WHERE id = 2;
+    - UPDATE accounts SET kind = 'customer' WHERE id = 5;
+    - UPDATE journal_entries SET status = 'posted', posted_at = '2026-03-10T09:00:00Z' WHERE id = 9;
+    - UPDATE journal_entries SET status = 'posted', posted_at = '2026-03-10T09:00:00Z' WHERE id = 11;
+    - INSERT INTO journal_entries (id, reference, reverses_id) VALUES (30, 'JE-0030', 6);
+    - INSERT INTO journal_entries (id, reference, reverses_id) VALUES (30, 'JE-0030', 8);
+    - INSERT INTO journal_entries (id, reference, reverses_id) VALUES (30, 'JE-0030', 2);
+    - INSERT INTO journal_entries (id, reference, reverses_id) VALUES (30, 'JE-0030', 99);
+    - UPDATE journal_entries SET reverses_id = 5 WHERE id = 9;
+    - UPDATE journal_entries SET reverses_id = 7 WHERE id = 14;
+    - UPDATE journal_entries SET status = 'posted', posted_at = '2026-03-11T09:00:00Z' WHERE id = 12;
+    - UPDATE journal_entries SET status = 'posted', posted_at = '2026-02-28T23:59:59Z' WHERE id = 13;
+    - UPDATE journal_entries SET status = 'posted', posted_at = '2026-03-11T09:00:00Z' WHERE id = 14;
+    - UPDATE journal_entries SET status = 'posted', posted_at = '2026-03-11T09:00:00Z' WHERE id = 16;
+    checks:
+    - query: SELECT id, status FROM journal_entries ORDER BY id;
+      rows:
+      - [1, posted]
+      - [2, draft]
+      - [3, posted]
+      - [4, draft]
+      - [5, draft]
+      - [6, posted]
+      - [7, posted]
+      - [8, posted]
+      - [9, draft]
+      - [10, draft]
+      - [11, draft]
+      - [12, draft]
+      - [13, draft]
+      - [14, draft]
+      - [15, posted]
+      - [16, draft]
+    - setup: UPDATE journal_entries SET status = 'posted', posted_at = '2026-03-05T12:00:00Z' WHERE id = 2;
+      query: SELECT status FROM journal_entries WHERE id = 2;
+      rows:
+      - [posted]
+    - setup: DELETE FROM journal_entries WHERE id = 5;
+      query: SELECT COUNT(*) FROM postings;
+      rows:
+      - [40]
+    - setup: |
+        UPDATE journal_entries SET reference = 'JE-0002-A' WHERE id = 2;
+        UPDATE accounts SET code = 'SUSPENSE-GBP-OLD' WHERE id = 5;
+      query: SELECT reference FROM journal_entries WHERE id = 2;
+      rows:
+      - [JE-0002-A]
+    - setup: |
+        INSERT INTO accounts (id, code, currency, kind) VALUES (8, 'NEW-USD', 'USD', 'internal');
+        UPDATE accounts SET currency = 'CHF', kind = 'customer' WHERE id = 8;
+        DELETE FROM accounts WHERE id = 8;
+      query: SELECT COUNT(*) FROM accounts;
+      rows:
+      - [7]
+    - setup: UPDATE journal_entries SET status = 'posted', posted_at = '2026-03-10T09:00:00Z' WHERE id = 10;
+      query: |
+        SELECT SUM(p.amount_minor) FROM postings p JOIN journal_entries e ON e.id = p.entry_id
+        WHERE p.account_id = 6 AND e.status = 'posted';
+      rows:
+      - [0]
+    - setup: UPDATE journal_entries SET status = 'posted', posted_at = '2026-03-01T10:00:00Z' WHERE id = 13;
+      query: SELECT status FROM journal_entries WHERE id = 13;
+      rows:
+      - [posted]
+    - setup: |
+        DELETE FROM postings WHERE id IN (29, 30);
+        INSERT INTO postings (id, entry_id, account_id, amount_minor, currency) VALUES (36, 12, 1, -3000, 'GBP');
+        UPDATE journal_entries SET status = 'posted', posted_at = '2026-03-11T09:00:00Z' WHERE id = 12;
+      query: SELECT status FROM journal_entries WHERE id = 12;
+      rows:
+      - [posted]
+    - setup: |
+        INSERT INTO postings (id, entry_id, account_id, amount_minor, currency) VALUES (36, 14, 3, -700, 'EUR');
+        INSERT INTO postings (id, entry_id, account_id, amount_minor, currency) VALUES (37, 14, 4, 700, 'EUR');
+        UPDATE journal_entries SET status = 'posted', posted_at = '2026-03-11T09:00:00Z' WHERE id = 14;
+      query: SELECT status FROM journal_entries WHERE id = 14;
+      rows:
+      - [posted]
+    - setup: |
+        UPDATE postings SET account_id = 1 WHERE id = 44;
+        UPDATE journal_entries SET status = 'posted', posted_at = '2026-03-11T09:00:00Z' WHERE id = 16;
+      query: SELECT status FROM journal_entries WHERE id = 16;
+      rows:
+      - [posted]
+  reference: |
+    CREATE TABLE accounts (
+      id       INTEGER PRIMARY KEY,
+      code     TEXT NOT NULL UNIQUE,
+      currency TEXT NOT NULL CHECK (currency GLOB '[A-Z][A-Z][A-Z]'),
+      kind     TEXT NOT NULL CHECK (kind IN ('customer', 'internal'))
+    );
+
+    CREATE TABLE journal_entries (
+      id          INTEGER PRIMARY KEY,
+      reference   TEXT NOT NULL UNIQUE,
+      status      TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'posted')),
+      posted_at   TEXT,
+      -- UNIQUE is enough for "reversed at most once": NULLs (ordinary entries) never clash,
+      -- and draft reversals hold the slot too.
+      reverses_id INTEGER UNIQUE REFERENCES journal_entries(id) ON DELETE RESTRICT,
+      CHECK ((status = 'draft' AND posted_at IS NULL)
+          OR (status = 'posted' AND posted_at IS NOT NULL))
+    );
+
+    CREATE TABLE postings (
+      id           INTEGER PRIMARY KEY,
+      entry_id     INTEGER NOT NULL REFERENCES journal_entries(id) ON DELETE CASCADE,
+      account_id   INTEGER NOT NULL REFERENCES accounts(id) ON DELETE RESTRICT,
+      amount_minor INTEGER NOT NULL CHECK (typeof(amount_minor) = 'integer' AND amount_minor <> 0),
+      currency     TEXT NOT NULL
+    );
+    CREATE INDEX postings_entry ON postings (entry_id);
+    CREATE INDEX postings_account ON postings (account_id);
+
+    -- Entries are born as drafts.
+    CREATE TRIGGER journal_entries_insert_draft BEFORE INSERT ON journal_entries
+    WHEN NEW.status IS NOT 'draft'
+    BEGIN SELECT RAISE(ABORT, 'entries are created as draft'); END;
+
+    -- A reversal targets a posted, non-reversal entry (on insert and on later edits).
+    CREATE TRIGGER journal_entries_reversal_target_insert BEFORE INSERT ON journal_entries
+    WHEN NEW.reverses_id IS NOT NULL AND NOT EXISTS (
+      SELECT 1 FROM journal_entries
+      WHERE id = NEW.reverses_id AND status = 'posted' AND reverses_id IS NULL)
+    BEGIN SELECT RAISE(ABORT, 'can only reverse a posted, non-reversal entry'); END;
+
+    CREATE TRIGGER journal_entries_reversal_target_update BEFORE UPDATE OF reverses_id ON journal_entries
+    WHEN NEW.reverses_id IS NOT NULL AND NEW.reverses_id IS NOT OLD.reverses_id AND NOT EXISTS (
+      SELECT 1 FROM journal_entries
+      WHERE id = NEW.reverses_id AND status = 'posted' AND reverses_id IS NULL)
+    BEGIN SELECT RAISE(ABORT, 'can only reverse a posted, non-reversal entry'); END;
+
+    -- Posted entries are final (covers posted -> draft and any other edit).
+    CREATE TRIGGER journal_entries_posted_final BEFORE UPDATE ON journal_entries
+    WHEN OLD.status = 'posted'
+    BEGIN SELECT RAISE(ABORT, 'posted entry is final'); END;
+
+    CREATE TRIGGER journal_entries_posted_no_delete BEFORE DELETE ON journal_entries
+    WHEN OLD.status = 'posted'
+    BEGIN SELECT RAISE(ABORT, 'posted entry cannot be deleted'); END;
+
+    -- draft -> posted: >= 2 postings, zero sum per currency (GBP +900 / EUR -900 sums to
+    -- zero overall but is not balanced).
+    CREATE TRIGGER journal_entries_post_balanced BEFORE UPDATE OF status ON journal_entries
+    WHEN OLD.status = 'draft' AND NEW.status = 'posted' AND (
+      (SELECT COUNT(*) FROM postings WHERE entry_id = OLD.id) < 2
+      OR EXISTS (SELECT 1 FROM postings WHERE entry_id = OLD.id
+                 GROUP BY currency HAVING SUM(amount_minor) <> 0))
+    BEGIN SELECT RAISE(ABORT, 'entry does not balance'); END;
+
+    -- draft -> posted: no customer account may end with a positive balance. The entry
+    -- being posted is still a draft in a BEFORE trigger, so include it explicitly, and
+    -- sum per account (several postings to one account in one entry add up).
+    CREATE TRIGGER journal_entries_post_no_overdraft BEFORE UPDATE OF status ON journal_entries
+    WHEN OLD.status = 'draft' AND NEW.status = 'posted' AND EXISTS (
+      SELECT 1
+      FROM postings p
+      JOIN journal_entries e ON e.id = p.entry_id
+      JOIN accounts a ON a.id = p.account_id
+      WHERE a.kind = 'customer'
+        AND (e.status = 'posted' OR e.id = OLD.id)
+        AND p.account_id IN (SELECT account_id FROM postings WHERE entry_id = OLD.id)
+      GROUP BY p.account_id
+      HAVING SUM(p.amount_minor) > 0)
+    BEGIN SELECT RAISE(ABORT, 'customer account would be overdrawn'); END;
+
+    -- draft -> posted for a reversal: line-for-line mirror (as multisets of
+    -- (account, amount), compared both ways) and not dated before the original.
+    CREATE TRIGGER journal_entries_post_reversal BEFORE UPDATE OF status ON journal_entries
+    WHEN OLD.status = 'draft' AND NEW.status = 'posted' AND NEW.reverses_id IS NOT NULL AND (
+      EXISTS (SELECT account_id, amount_minor, COUNT(*) FROM postings
+              WHERE entry_id = OLD.id GROUP BY account_id, amount_minor
+              EXCEPT
+              SELECT account_id, -amount_minor, COUNT(*) FROM postings
+              WHERE entry_id = NEW.reverses_id GROUP BY account_id, amount_minor)
+      OR EXISTS (SELECT account_id, -amount_minor, COUNT(*) FROM postings
+                 WHERE entry_id = NEW.reverses_id GROUP BY account_id, amount_minor
+                 EXCEPT
+                 SELECT account_id, amount_minor, COUNT(*) FROM postings
+                 WHERE entry_id = OLD.id GROUP BY account_id, amount_minor)
+      OR NEW.posted_at < (SELECT posted_at FROM journal_entries WHERE id = NEW.reverses_id))
+    BEGIN SELECT RAISE(ABORT, 'reversal does not mirror the original'); END;
+
+    -- Postings of posted entries are frozen, in both directions of a move.
+    CREATE TRIGGER postings_insert_check BEFORE INSERT ON postings
+    WHEN EXISTS (SELECT 1 FROM journal_entries WHERE id = NEW.entry_id AND status = 'posted')
+      OR NEW.currency IS NOT (SELECT currency FROM accounts WHERE id = NEW.account_id)
+    BEGIN SELECT RAISE(ABORT, 'posted entry or currency mismatch'); END;
+
+    CREATE TRIGGER postings_update_check BEFORE UPDATE ON postings
+    WHEN EXISTS (SELECT 1 FROM journal_entries
+                 WHERE id IN (OLD.entry_id, NEW.entry_id) AND status = 'posted')
+      OR NEW.currency IS NOT (SELECT currency FROM accounts WHERE id = NEW.account_id)
+    BEGIN SELECT RAISE(ABORT, 'posted entry or currency mismatch'); END;
+
+    CREATE TRIGGER postings_delete_check BEFORE DELETE ON postings
+    WHEN EXISTS (SELECT 1 FROM journal_entries WHERE id = OLD.entry_id AND status = 'posted')
+    BEGIN SELECT RAISE(ABORT, 'posted entry is final'); END;
+
+    -- An account's currency and kind are fixed once it has postings.
+    CREATE TRIGGER accounts_locked BEFORE UPDATE OF currency, kind ON accounts
+    WHEN (NEW.currency IS NOT OLD.currency OR NEW.kind IS NOT OLD.kind)
+      AND EXISTS (SELECT 1 FROM postings WHERE account_id = OLD.id)
+    BEGIN SELECT RAISE(ABORT, 'account currency and kind are fixed once it has postings'); END;

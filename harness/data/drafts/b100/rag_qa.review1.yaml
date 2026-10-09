@@ -1,0 +1,76 @@
+round: 1
+summary: >-
+  All four tasks are correct, self-contained and realistic. Their contains graders pass
+  correct answers written in other ways and reject every plausible wrong answer I tried,
+  so all four are accepted. Batch-level gap: the file has 0 hard tasks (1 easy, 3 medium)
+  against the requested 1 hard. It also has no long_context task, and the domains are
+  narrow (2 public sector, 2 logistics). One new, probed hard task is still needed. It
+  should not be another multi-container arithmetic audit, because Haiku 5.5 passed that
+  design twice. Use the pilot lesson instead: a conflict that only appears when two
+  separate, long passages are read together, plus a sub-question the documents don't
+  answer. Put it in a domain not yet covered (banking, healthcare or telecom).
+batch_checks:
+  difficulty_mix: "FAIL: 1 easy / 3 medium / 0 hard; requested 1 hard. The author used both probes on the detention task and relabelled it medium correctly (Haiku 5.5 passed both probes), so the fix is a new hard task, not a label change."
+  long_context: "none in this file; the spec asks for some long_context rag_qa tasks"
+  domains: "public_sector x2, logistics x2"
+  grader_mix: "all contains with an ANSWER line, which suits single-value RAG answers"
+tasks:
+  - id: rag-parking-permit-appeal-window
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      validate --check-references passes. Correct answers in other forms pass:
+      "ANSWER: 28 days, No." and "ANSWER: 28 calendar days, no". Wrong answers fail:
+      "ANSWER: 28, yes" (misses the online-only rule in 4.2) and "ANSWER: 15, no" (takes the
+      4.3 review-reply time). This is a routine single-clause lookup, so the easy label fits.
+      Not a duplicate of pilot rag-meter-ingest-escalation: that one combines a severity
+      level with an out-of-hours rule in a runbook; this one reads a policy appeal clause.
+    fixes: []
+  - id: rag-edi-gateway-file-deletion-day
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      The reference is correct. The file is processed, so it is archived on day 14 (7.3).
+      Purge counts from the archive date (7.4), so it is deleted on day 44. A correct
+      answer in another form ("ANSWER: Day 44") passes. Each wrong answer fails: day 30
+      (the inbox.retention.days distractor), day 37 (the default archive.after.days) and
+      day 45 (off by one). The medium + trap label fits: one config-interaction trap, in
+      the same shape as session pattern 6 (Kafka retention.ms vs segment.ms). Neither pilot
+      rag task uses this shape.
+    fixes: []
+  - id: rag-social-care-audit-trail-retention
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      The reference is correct. R-05 excludes audit trails, DOC 2 4.7 limits the 8-year
+      rule to Eastvale, and N2 says to refer unlisted record classes to the IG Board, so
+      NOT STATED is right. "ANSWER: Not stated" passes. Each wrong answer fails: 8 years
+      from access (borrowing Eastvale's rule), 90 days (R-05) and 8 years after case
+      closure (R-01). Minor point, not blocking: listing "ANSWER: NOT STATED" as an
+      allowed form hints that it may be the answer. This is the usual way to grade
+      not-in-documents tasks, and medium still fits because the false premise and the
+      distractor both have to be rejected.
+    fixes: []
+  - id: rag-container-detention-invoice-audit
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      I recomputed every container by hand and checked the weekdays with Python. All
+      gate-out dates are as stated; 11 Apr and 23 May are Saturdays; 25 May is a Monday
+      bank holiday. The counts check out: 39 detention days for MOLU6630951 before the
+      closure, 35 for MOLU3307726 and 13 for MOLR7781402. The amounts are 630 / 425 /
+      1,650 / 1,200 / 1,500 / 350, so the total is GBP 5,755 and the invoice total of
+      6,355 also reconciles. Correct answers pass as "ANSWER: GBP 5,755" and
+      "ANSWER: £5,755.00". Each single-trap wrong answer fails: 6355 (accepts the invoice),
+      6055 (AM-1 cap on the April gate-out), 5565 (Saturday extension kept under AM-1),
+      5905 (closure days charged, or reefer holiday extension missed) and 5825 (closure
+      days counted in the rate tiers). C5: medium is credible given the two recorded
+      Haiku 5.5 passes. The difficulty is legitimate, not artificial (C8): applicability
+      by discharge date vs gate-out date, an amendment, a carrier advisory and holiday
+      rules are a realistic freight-audit job. Not a near-duplicate of pilot
+      rag-windscreen-claim-payout: both have a version-applicability trap, but this task
+      tests per-item applicability across six items and several interacting documents.
+      Nit, not blocking: "ANSWER: GBP5,755" (no space) fails. The prompt fixes
+      "GBP <amount>" with a space, but the variants "answer: gbp5755" and
+      "answer: gbp5,755" could be added.
+    fixes: []

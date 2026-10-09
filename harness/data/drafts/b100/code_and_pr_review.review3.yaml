@@ -1,0 +1,58 @@
+round: 3
+summary: >-
+  review-psp-refund-webhook has all four round 2 fixes applied, so it is accepted. The
+  signposting bullets are replaced by real code (the Refund entity with no @Version, the
+  @Transactional RefundService.create, the LedgerClient Javadoc). The rubric now accepts
+  @Version or a conditional UPDATE for (d), and dropping the marker for (c). The batch now
+  has 1 easy, 4 medium and 1 hard task (validate counts 4 medium; the author's note says 3).
+  The only hard task has not been probed, so its difficulty rests on measurement.
+tasks:
+  - id: review-psp-refund-webhook
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      Round 2 fixes: (1) the '@Version' and '90-day rotation' bullets are gone. The Refund
+      entity is pasted and rotation now comes from the doc plus one line ("We roll the
+      webhook secret using Paylark's rotation flow"). (2) The 'Refund row created after
+      create-refund returns' bullet is replaced by the @Transactional RefundService.create
+      (HTTP call, then save). The ledger bullet is replaced by the LedgerClient Javadoc
+      ("each call creates a new credit entry"). (3) Rubric (d) now accepts a lock, @Version
+      or a conditional UPDATE ... WHERE seq < :seq, and (c) accepts dropping the marker and
+      relying on a race-free seq check. The rubric is 1,207 characters. (4) No probe was run
+      (the two-probe budget went on meter and seat-hold). Round 2 said to keep it hard in
+      that case and let measured difficulty decide.
+      C1: I re-checked all five defects. The toMap duplicate key throws IllegalStateException.
+      The HMAC is computed over Jackson's re-serialisation. SimpleJpaRepository.save commits
+      the marker on its own because the controller is not transactional. create's IDENTITY
+      insert stays invisible under READ COMMITTED until commit, so orElseThrow fires and the
+      retry is acked as a duplicate. On the lost update, the second UPDATE ... WHERE id=?
+      blocks, then overwrites under READ COMMITTED. A later SUCCEEDED event re-credits. The
+      fixes interact: @Version alone still loses the update unless (c) is fixed too, and the
+      reference covers this ("return non-2xx on conflict").
+      Runs: validate --check-references passes. A correct answer in a different style passes
+      contains 1.0 (L22/L15/L31/L48/L54 anchors, String rawBody, conditional UPDATE).
+      Failing as intended: an answer that misses rotation and the double credit (fails
+      group 1), and "LGTM, constant-time compare and seq guard are fine, can merge" (fails
+      every group). As in round 2, contains only checks line anchors: the miss-two answer
+      plus a throwaway "L14: MINOR trim header parts" passes contains 1.0. The specific
+      rubric does the discriminating, so this doesn't block.
+      C5: three defects are no longer spelled out in the prompt: the missing @Version
+      (entity), the create/webhook commit race (cross-reading create and L29) and the double
+      credit (Javadoc plus the doc's ARN sentence). The doc excerpt still describes
+      concurrency, rotation and the raw body, but that is the vendor documentation a real
+      reviewer checks code against. Finding all five, each with a correct fix, needs
+      cross-referencing and transaction reasoning that the spec counts as hard. The
+      unprobed risk remains: Haiku found all five defects on the meter task, which has the
+      same shape. Tags are right (trap, concurrency, security, edge_case).
+      C6-C9, C11: self-contained, output format stated, no leakage in comments,
+      realistic PSP webhook review, invented PSP name, 5.5k-character prompt.
+      C10: not a near-duplicate of the pilot tasks. review-pr-triage-claim-payout is
+      Kotlin/JPA comment triage with a false premise. review-product-search-ilike is an easy
+      TypeScript injection task. The meter task shares the at-least-once theme, but its traps
+      are different.
+      Non-blocking nit (C3): a correct answer that anchors the rotation defect at L23 (where
+      only one v1 is compared) and never cites L14-16 fails group 1. I confirmed this with
+      check-answer. The risk is low because an answer that explains the toMap throw almost
+      always cites L16. Optionally add 'l23'/'line 23' to group 1. That weakens contains a
+      little, since L23 is also the reference's missing-header extra.
+    fixes: []

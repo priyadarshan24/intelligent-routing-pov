@@ -1,0 +1,125 @@
+round: 1
+summary: >-
+  The batch is well built: the difficulty mix (2 easy, 2 medium with traps, 2 hard, one
+  frontier), domains and the session pattern all match the spec, all references pass
+  `validate --check-references`, and the facts I checked are right (SQS 14-day cap,
+  EventBridge has no ordering guarantee, Kinesis retention up to 365 days, the BST/UTC
+  offset in the reference). The weak spot is the `contains` gates. In
+  story-audit-findings-backlog and reqrev-delivery-slot-booking a realistic wrong answer
+  passes them and a correct answer worded differently fails them, and the payout task's
+  pence group rejects valid wording such as "50 GBP".
+tasks:
+  - id: story-meter-reading-submit
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      Judge-only, which fits a routine story task. The rubric is 958 characters, lists the
+      five required points and has an explicit 4+/3- bar. The prompt fixes the format (one
+      story, 4–6 Given/When/Then ACs) and the reference meets every rubric point. The
+      easy label is credible.
+    fixes: []
+
+  - id: story-audit-findings-backlog
+    verdict: revise
+    failed_checks: [C2, C3]
+    evidence: >-
+      check-answer, contains part only (scratch audit_wrong.md / audit_right.md).
+      A WRONG answer passes all three groups. It only masks logs ("scrub card numbers"),
+      cuts AUD-1 over big-bang ("deploy it alongside a config change in the other services
+      in the same release") and ships 15-minute tokens to everyone ("ship the next app
+      version"). The groups use generic words ("scrub", "alongside", "overlap", "dual",
+      "app version", "adoption") that appear in wrong answers too.
+      A CORRECT answer fails 2 of 3 groups. It says the logged card numbers "still sit in
+      OpenSearch for 400 days ... delete those documents", has validators accept "both
+      HS256 and RS256", and says "apps from before the refresh release keep 24h until we
+      stop supporting them or make them upgrade".
+      So the contains gate fails both ways and could skip the judge on right answers.
+      The judge rubric itself is good but runs 1,248 characters, a bit over the limit.
+    fixes:
+      - "Drop the contains part and make the grader llm_judge only. The spec allows this for stories_and_backlog, and the three points can't be pinned to phrases that are both specific and fair."
+      - "If you keep a checkable part, make the prompt ask for fixed labelled lines (e.g. 'For each finding, end with a line `PREREQ: <story ids>`') and check structure, not free-text synonyms."
+      - "Trim the rubric below ~1,200 characters, e.g. shorten (1) to 'AUD-3 first: config fix (DEBUG off) before code masking, plus a story to purge card data already in OpenSearch (400-day) and at the APM vendor, treated as a PCI incident'."
+
+  - id: reqrev-delivery-slot-booking
+    verdict: revise
+    failed_checks: [C2, C3]
+    evidence: >-
+      check-answer (scratch slot_wrong.md / slot_right.md).
+      A WRONG answer passes contains. It misses the key DS-04 vs DS-11 contradiction,
+      mentions DS-11 only for "which time zone" and says "DS-07 and DS-08 conflict". It
+      passes because the id groups only need the id mentioned, and the "contradict" group
+      matches any claimed conflict.
+      A CORRECT answer fails contains. Its DS-06 point says "no hold limit ... if the
+      shopper walks away the slot stays taken ... add a 15-minute hold that lapses", which
+      matches none of the expiry/release phrases.
+      The judge would catch the wrong answer, but the objective gate doesn't do its job
+      and wrongly blocks the right one.
+      The trap is real, and medium with trap + conflicting_requirements fits.
+    fixes:
+      - "Replace the 'contradict/conflict' group with a DS-04 id group: [\"ds-04\", \"ds 04\", \"ds04\"]. The planted contradiction is DS-04 vs DS-11, and the wrong answer above never cites DS-04."
+      - "Widen the DS-06 group with phrases a correct answer uses: add \"hold\", \"lapse\", \"walks away\", \"stays reserved\", \"stays taken\", \"never freed up\", \"time limit\". \"hold\" isn't in the prompt, so this doesn't let prompt echoes through."
+      - "Optional: if the judge cost is acceptable, drop the DS-06 explanation group entirely. The rubric's (b) already requires the hold-timeout reasoning."
+
+  - id: reqrev-claims-payout-api
+    verdict: revise
+    failed_checks: [C3, C5]
+    evidence: >-
+      check-answer (scratch pay_*.md).
+      A wrong answer that treats PP-6 only as an "above vs at £5,000" boundary question
+      fails the pence group, as it should. Correct answers that use "£50.00", "only £50 –"
+      or "500000" pass.
+      But correct answers fail on formatting:
+        - "5000 pence is 50 GBP, not five thousand pounds; raise the limit to 500_000"
+          fails the pence group;
+        - "the limit is really £50: fix it to £5,000 = 500_000p" also fails.
+      Phrasings like "£50:", "50 GBP", "GBP 50" and "500_000" aren't covered.
+      The timezone group also misses "London time" and "clocks change".
+      C5 (frontier): the £5,000 label sits in the same sentence as `amount_minor > 5000`,
+      and BST-vs-UTC and webhook idempotency are textbook review points, so Sonnet is
+      likely to find all five. The frontier tag isn't credible yet.
+      Missing extras in the rubric: PP-10 rejects timestamps more than 5 minutes old while
+      PP-4 retries for up to 63 minutes. An answer that flags this interaction risks being
+      marked as padding under "PP-10 is sound". So could the true point that Faster
+      Payments has no daily cut-off, which makes PP-7 questionable.
+      Rubric is 1,257 characters.
+    fixes:
+      - "Extend the pence group with: \"£50:\", \"£50 –\", \"£50-\", \"£50!\", \"50 gbp\", \"gbp 50\", \"500_000\", \"£50.00\". Extend the timezone group with: \"london time\", \"clocks change\", \"clock change\", \"wall-clock\", \"wall clock\"."
+      - "To make it frontier: move the £5,000 business rule out of PP-6 into PP-1 (e.g. 'Claims handlers can approve up to £5,000; above that a senior handler must also approve'), and leave PP-6 as 'amount_minor > 5000 requires a second approval'. Finding the mismatch then means reading two sections together."
+      - "Optionally plant one more cross-section issue for frontier difficulty: state in PP-10 that `X-Timestamp` is the time the status change happened. Retries at 8–32 minutes (PP-4) would then always be rejected by garages under PP-10's 5-minute rule. Add a contains group for it, e.g. [\"5 minutes old\", \"stale timestamp\", \"replay window\", \"older than 5 minutes\", \"timestamp check\"], and a rubric point."
+      - "If you don't plant that, add to the rubric's acceptable extras: 'the PP-4 retry window vs the PP-10 5-minute timestamp rule; Faster Payments having no daily cut-off'. Then trim elsewhere to stay under ~1,200 characters."
+
+  - id: adr-clinic-notes-search
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      check-answer:
+        - 'DECISION: 2' fails;
+        - 'Decision: Option 1' and 'DECISION: 1 (PostgreSQL full-text search)' pass.
+      'DECISION:1' (no space) fails, but the prompt fixes the format with a space, so this
+      is acceptable.
+      The constraints clearly force option 1 and the easy label fits.
+      Nit, not blocking: the rubric says reject option 2 'for ops burden and cost'. Three
+      small EC2 nodes could arguably fit in £200/month, so consider 'ops burden (and
+      likely cost)' so a judge doesn't penalise an answer that rejects it on ops alone.
+    fixes: []
+
+  - id: adr-provisioning-event-stream
+    verdict: revise
+    failed_checks: [C5]
+    evidence: >-
+      check-answer:
+        - 'DECISION: 2' fails, and so does a decision section that lists options 1, 2, 4
+          before 'DECISION: 2';
+        - 'DECISION: 3' and 'DECISION: Option 3' pass.
+      The facts are correct: SQS caps retention at 14 days and deletes messages once
+      consumed; EventBridge doesn't guarantee ordering; Kinesis retention extends up to 365
+      days; on-demand mode handles the peak.
+      The trap is real: the team's Kafka preference against the platform team's rule, and
+      SQS FIFO looking like the 'simplest' choice.
+      The `long_context` tag is wrong. The prompt is 1,756 characters and the 30-day replay
+      requirement is in the opening paragraph, not buried. The actual trap types are a
+      fashionable/preferred option that breaks a constraint, plus a requirement (30-day
+      replay) that rules out the simple choice.
+    fixes:
+      - "Replace the `long_context` tag with `conflicting_requirements`: the developers' Kafka preference conflicts with the platform team's no-self-hosted-stateful rule."
+      - "Optional, to earn a long_context tag later: move the 30-day replay requirement into a later 'Audit notes' bullet among the other context, rather than the opening paragraph. Otherwise leave the tag off."

@@ -1,0 +1,104 @@
+round: 1
+summary: >-
+  Five well-built, realistic review tasks (Go x2, Java, Python, TypeScript; travel, media,
+  energy) whose references are technically correct and whose objective parts reject the
+  obvious wrong answers; validate --check-references passes for all five. Two need grader
+  fixes (geo: both contains groups reject a correct Java 21 answer; meter: rubric punishes
+  legitimate extra findings), the TOU prompt signposts its own trap, and the only hard task
+  is not hard by the author's own probe evidence (Haiku 5.5 found every planted defect with
+  correct fixes in both probes), so after relabelling the group has 1 easy, 4 medium, 0 hard
+  and needs a genuinely hard task.
+tasks:
+  - id: review-fare-quote-client-leak
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      Reference passes. Wrong answer (escaping + concurrency, no body close, no timeout)
+      fails both groups; wrong answer that closes the body but never mentions
+      timeout/context fails group 2 (score 0.5). A correct answer worded differently
+      ("resp.Body is left open", "ctx is ignored", code with NewRequestWithContext and
+      defer resp.Body.Close()) passes. Easy label fits: two classic Go HTTP-client defects,
+      no hidden trap. Distinct from the pilot easy review (SQL injection in TS).
+    fixes: []
+  - id: review-geo-licence-forwarded-ip
+    verdict: revise
+    failed_checks: [C3]
+    evidence: >-
+      Facts check out (ALB default XFF mode appends; Spring Boot does not auto-detect ECS so
+      the strategy is NONE; framework strategy's ForwardedHeaderFilter takes the leftmost
+      entry; native RemoteIpValve with default private-range internalProxies strips the ALB
+      hop). Wrong answers fail as intended: "spoofable, just use getRemoteAddr()" and
+      "set forward-headers-strategy=framework" both fail group 2. But a correct answer fails
+      both groups (score 0.0): prose "the first X-Forwarded-For value is whatever the viewer
+      sent, so they can claim a UK address and bypass geo-licensing ... trust only the last
+      XFF value" plus Java 21 code `Arrays.stream(xff.split(",")).map(String::trim).toList().getLast()`.
+      Group 1 is a free-text "why" group of the kind the spec warns against (misses
+      "viewer sent", "bypass", "set the header", "sent by the client"...), and group 2 misses
+      `getLast()` (Java 21 SequencedCollection, natural for the stated Java 21) and phrasings
+      like "last XFF value" / "last one".
+    fixes:
+      - "Drop contains group 1 (spoof/forge/...); the judge already requires the spoofing explanation, and group 2 is what discriminates."
+      - "Add to group 2: 'getlast', 'last one', 'last xff', 'last x-forwarded-for', 'final entry', 'final element', 'final value', 'final ip', 'strategy = native', 'strategy=native', 'strategy: native'."
+      - "Re-run check-answer: the getLast()/'last XFF value' answer must pass; 'just use getRemoteAddr()' and 'forward-headers-strategy=framework' answers must still fail."
+  - id: review-tou-daily-totals-clock
+    verdict: revise
+    failed_checks: [C7]
+    evidence: >-
+      Reference passes; tests are correct (checked by hand: BST off-peak boundaries,
+      23:00 UTC landing on the next UK day, 29 Mar 2026 spring-forward day with 46 intervals
+      -> off_peak 1.2 / peak 3.4). Fixed +1h offset fails (January assert), converting only
+      the band fails (day bucket), `replace(tzinfo=...)` fails, and a differently written
+      correct answer (setdefault, Decimal(0), plain dict) passes. Problem: the prompt
+      signposts the trap. "`interval_start` is ... in UTC", "UK clock time" and especially
+      "The author says the tests pass (they use January data)" together point straight at
+      DST, so the trap a quick answer should miss is handed over.
+    fixes:
+      - "Delete '(they use January data)' from the prompt; keep 'The author says the tests pass.'"
+      - "Say 'UK time' once instead of 'UK clock time' (both the tariff and the chart sentence); the UTC fact about interval_start must stay for self-containment."
+  - id: review-meter-ingest-requirements
+    verdict: revise
+    failed_checks: [C3, C5]
+    evidence: >-
+      All five planted defects verified correct (kafka-go: a later CommitMessages commits
+      past the skipped offset; %v defeats errors.Is so ErrNoRows -> return -> crash loop;
+      midnight-of-billed-day comparison; V17 key + DO NOTHING drops later versions;
+      GREATEST guards version but not kwh). Reference passes; a correct answer in a
+      different style (bold line refs, L80/L38, an extra MINOR) passes; a wrong answer that
+      misses the DLQ-skip and %w defects and adds "log and continue on errors" fails
+      (score 0.6). C5: by the author's own probes Haiku 5.5 found all planted defects with
+      correct fixes in both probes; probe 2 failed only because the judge objected to an
+      extra suggestion. A hard task Haiku solves substantively is not hard
+      (spec: "made genuinely harder or relabelled medium"). C3: that extra was legitimate:
+      a non-numeric or out-of-range kwh string (numeric(10,3)) fails in Postgres on every
+      retry, so the code returns, restarts at the same offset and crash-loops, which is
+      exactly the "can never succeed" case R4 wants in the DLQ. Other real issues a strong
+      reviewer may raise (V17 ALTER fails on duplicate rows the old non-idempotent insert
+      already created; billed_through read and the write are not in one transaction, so a
+      concurrent invoice run can race) are not covered, and the rubric's "invented BLOCKER"
+      clause invites the judge to punish them. Rubric is 1,203 characters, at the limit.
+      long_context tag does not fit: the prompt is 5.5k characters and nothing is buried.
+    fixes:
+      - "Relabel difficulty: medium; remove the long_context tag. Keep trap and edge_case."
+      - "Add to the rubric: 'Real extra findings are fine at any severity and must not lower the score, e.g. a non-numeric or out-of-range kwh crash-looping instead of going to the DLQ, V17 failing on existing duplicate rows, or the billed_through read not being in the same transaction as the write. Only false extras lower the score.'"
+      - "To stay under ~1,200 characters, shorten the five defect descriptions (e.g. drop the 'must return (stop)' and 'guard the update with ...' fix wording, which the reference already shows)."
+      - "Batch: with this relabel the group has no hard task; add a new hard task (several interacting defects that must all be found, ideally cross-referencing two inputs), probed on Haiku 5.5, rather than re-hardening this one by adding more planted lines."
+  - id: review-pr-triage-seat-hold
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      Labels verified: C1 lost update under READ COMMITTED (second UPDATE writes its stale
+      computed value); C2 conditional decrement re-evaluated after the lock wait; C3 SKIP
+      LOCKED yields zero rows -> rows[0] undefined; C4 UPDATE ... FROM uses one joined row
+      per target row (Postgres docs), so the proposed CTE still loses seats when several
+      holds per trip expire together; C7 stale value stays >= 0; C8 decrement and insert
+      must commit together. The AMEND/PUSHBACK definitions now make C1/C3/C8 PUSHBACK
+      determinate (no defect identified; any fix comes from C2). Reference passes. Wrong
+      answer with C4 ACT fails (0.875); wrong answer with C7 ACT and C8 ACT fails (0.75).
+      Medium fits (Haiku passed at 4 after relabel). Not a near-duplicate of the pilot
+      review-pr-triage-claim-payout: same session pattern and a confident wrong senior
+      comment, but different traps (lost update, UPDATE ... FROM multi-row join, SKIP
+      LOCKED, CHECK backstop vs unique-index idempotency, IDOR, float money). Residual,
+      non-blocking: an answer labelling C5 AMEND (compensation must be a conditional
+      HELD->RELEASED transition to avoid double release with the expiry job) fails the
+      contains grader; ACT is the better reading of the definitions, so left as is.
+    fixes: []

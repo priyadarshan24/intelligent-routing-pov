@@ -1,0 +1,677 @@
+tasks:
+- id: adr-patient-portal-login
+  task_type: architecture_decision
+  difficulty: easy
+  tags:
+  - domain:healthcare
+  - routine
+  - lang:typescript
+  source: synthetic
+  prompt: |
+    Recommend one option, ADR style (context, decision, consequences, rejected options).
+    End with a final plain-text line `DECISION: <option number>` (no markdown on that
+    line).
+
+    We're two TypeScript developers building a patient portal (Next.js front end, NestJS
+    API) for a regional hospital trust. Patients will log in to see upcoming outpatient
+    appointments and download clinic letters.
+
+    Constraints:
+    - The trust's security policy says every patient-facing app must use the trust's
+      existing identity service (Keycloak, already used by two other patient apps), so
+      that MFA, account lockout and account recovery are handled in one place.
+    - Patients already have accounts in that identity service from the other two apps.
+    - We have six weeks to launch.
+
+    Options:
+    1. Build our own username/password login in NestJS (bcrypt-hashed passwords in our
+       PostgreSQL database, plus email-based password reset).
+    2. Use the trust's Keycloak via OpenID Connect: authorization code flow with PKCE,
+       with the NestJS API validating the access tokens.
+    3. Passwordless "magic link" login: we email a one-time sign-in link to the patient.
+  grader:
+    type: all_of
+    parts:
+    - type: contains
+      must_include:
+      - - 'decision: 2'
+        - 'decision: option 2'
+        - 'decision:** 2'
+        - 'decision: **2'
+    - type: llm_judge
+      rubric: |
+        Required: chooses option 2 (the trust's Keycloak via OIDC authorization code flow
+        with PKCE). Reasons: the security policy mandates the trust identity service;
+        MFA, lockout and recovery come for free; patients reuse existing accounts; least
+        work for two developers in six weeks. Rejects option 1 (breaks policy, duplicates
+        accounts, we'd own password storage, MFA and recovery) and option 3 (breaks
+        policy, no MFA, email-only access to health data). Consequences mention at least
+        one practical point: API validates token signature, issuer, audience and expiry
+        against Keycloak's JWKS; client registration with the Keycloak admins; session
+        and logout handling. Score 4+ only if the decision is 2 with both rejections
+        tied to the policy. Score 3 or lower if it picks 1 or 3.
+  reference: |
+    **Context.** A patient portal for appointments and clinic letters, built by two
+    developers in six weeks. Trust policy requires all patient-facing apps to use the
+    trust's Keycloak, where patients already have accounts.
+
+    **Decision.** Integrate with the trust's Keycloak using OpenID Connect, authorization
+    code flow with PKCE. Next.js handles the redirect and session; the NestJS API
+    validates access tokens (signature via Keycloak's JWKS, issuer, audience, expiry).
+
+    **Rejected.**
+    - Own username/password: breaks the policy, creates a second set of patient
+      credentials, and makes us responsible for password storage, MFA, lockout and
+      recovery.
+    - Magic links: also breaks the policy, has no MFA, and anyone with access to the
+      patient's inbox could read their clinic letters.
+
+    **Consequences.** MFA, lockout and recovery are handled centrally; patients use the
+    account they already have. We need a client registered by the Keycloak admins and a
+    test realm, and we depend on Keycloak's availability for login.
+
+    DECISION: 2
+- id: adr-car-club-booking-store
+  task_type: architecture_decision
+  difficulty: medium
+  tags:
+  - trap
+  - concurrency
+  - numeric
+  - domain:automotive
+  - lang:typescript
+  source: synthetic
+  prompt: |
+    Recommend one option for this decision, ADR style (context, decision, consequences,
+    rejected options with reasons). End with a final plain-text line
+    `DECISION: <option number>` (no markdown on that line).
+
+    We're five TypeScript developers building the new reservations service for a
+    pay-as-you-go car club (about 1,800 cars across six UK cities). The current system is
+    a monolith being retired. Our services run on AWS Lambda behind API Gateway in
+    eu-west-2, and the team would really like to stay serverless.
+
+    Background: members book a specific car for any period from 30 minutes to 30 days,
+    starting and ending on a 15-minute boundary. Bookings peak at about 40 a second on
+    Friday evenings. After last winter's incident, when two members were given the same
+    car for overlapping times after near-simultaneous requests, the operations director
+    requires that the datastore itself guarantees a car can never have two overlapping
+    confirmed bookings; checks in application code alone are not accepted. Finance runs
+    monthly reports from a nightly export, so reporting isn't a factor here.
+
+    Options:
+    1. DynamoDB on-demand. Table keyed by `car_id` (partition key) and `start_time`
+       (sort key); a booking is written with a conditional put
+       (`attribute_not_exists(start_time)`) so two bookings can't be stored for the same
+       car and start time.
+    2. Aurora Serverless v2 (PostgreSQL). A `bookings` table with a `tstzrange` period
+       column and an exclusion constraint
+       `EXCLUDE USING gist (car_id WITH =, period WITH &&)` on confirmed bookings.
+    3. DynamoDB on-demand, one item per car per 15-minute slot. A booking writes all its
+       slot items in a single `TransactWriteItems` call, each with
+       `attribute_not_exists`, so the transaction fails if any slot is taken. (A
+       DynamoDB transaction can contain at most 100 items.)
+  grader:
+    type: all_of
+    parts:
+    - type: contains
+      must_include:
+      - - 'decision: 2'
+        - 'decision: option 2'
+        - 'decision:** 2'
+        - 'decision: **2'
+    - type: llm_judge
+      rubric: |
+        The constraints force option 2 (Aurora PostgreSQL with an exclusion constraint).
+        Required reasoning:
+        - Option 1 only stops two bookings with the identical car and start time; a
+          booking 10:00–12:00 and another 11:00–13:00 have different keys and both
+          succeed, so overlaps aren't prevented by the datastore.
+        - Option 3 does enforce overlaps for short bookings, but a transaction holds at
+          most 100 items = 100 × 15 min = 25 hours, while bookings can last 30 days
+          (2,880 slots), so long bookings can't be written atomically (splitting them
+          loses the guarantee); it also writes many items per booking.
+        - Option 2: the exclusion constraint makes the database reject any overlapping
+          confirmed booking for the same car, even under concurrent requests; Aurora
+          Serverless v2 keeps the setup close to serverless and 40 writes/s is trivial.
+        Consequences mention at least one of: RDS Proxy / Data API for Lambda, the
+        btree_gist extension, mapping the violation to "car no longer available", or
+        minimum ACU cost. Score 4+ only if the
+        decision is 2 and both the option 1 overlap gap and the option 3 100-item /
+        25-hour limit are stated. Score 3 or lower if it picks 1 or 3, or picks 2 without
+        explaining why option 3 fails.
+  reference: |
+    **Context.** Reservations for ~1,800 cars, bookings from 30 minutes to 30 days on
+    15-minute boundaries, peak ~40/s. Ops requires the datastore itself to guarantee no
+    overlapping confirmed bookings per car. Team prefers serverless on AWS.
+
+    **Decision.** Aurora Serverless v2 PostgreSQL. `bookings(car_id, period tstzrange,
+    status, ...)` with `btree_gist` and a partial exclusion constraint
+    `EXCLUDE USING gist (car_id WITH =, period WITH &&) WHERE (status = 'confirmed')`.
+
+    **Rejected.**
+    - DynamoDB with a conditional put on (car_id, start_time): it only blocks an
+      identical start time. 10:00–12:00 and 11:00–13:00 have different keys, both
+      writes succeed, and the car is double-booked: the incident would recur.
+    - DynamoDB slot items in one transaction: correct for short bookings, but a
+      transaction is capped at 100 items, i.e. 100 × 15 min = 25 hours. A 30-day booking
+      needs 2,880 slot items, so it can't be written atomically; splitting it into
+      several transactions reopens the race. It also costs ~2,880 writes per long
+      booking.
+
+    **Consequences.** Overlap protection holds under any concurrency because the database
+    enforces it; the API maps the exclusion-violation error (SQLSTATE 23P01) to "this car
+    is no longer available". Lambda needs RDS Proxy (or the Data API) to avoid connection
+    storms. Aurora Serverless v2 has a minimum capacity cost even when idle, unlike
+    DynamoDB on-demand. 40 writes/s is far below what it handles.
+
+    DECISION: 2
+- id: adr-lab-result-notifications
+  task_type: architecture_decision
+  difficulty: medium
+  tags:
+  - trap
+  - security
+  - conflicting_requirements
+  - domain:healthcare
+  - lang:python
+  source: synthetic
+  prompt: |
+    Recommend one option for this decision, ADR style (context, decision, consequences,
+    rejected options with reasons). End with a final plain-text line
+    `DECISION: <option number>` (no markdown on that line).
+
+    We build the patient app for a private diagnostics company that runs blood-test
+    clinics in the UK (Flutter app, Python FastAPI backend on GCP in europe-west2). We
+    need to tell patients when their results are ready. Results include things like
+    cholesterol, HbA1c, liver function, STI and HIV panels, and pregnancy tests.
+
+    The product owner wants it to be as frictionless as possible: "Put the headline result
+    in the notification, e.g. 'Your cholesterol test: normal', so people don't have to
+    open the app." Marketing would also like delivery receipts for every notification.
+
+    For context, the app already requires Face ID / fingerprint or a PIN to open, and the
+    DPIA we signed off last quarter says that result content, including which test a
+    patient took, must only be shown to the patient after they have authenticated in the
+    app.
+
+    Options:
+    1. Push notification (FCM/APNs) whose text contains the test name and the headline
+       result.
+    2. SMS containing the test name and the headline result, via our SMS provider (gives
+       delivery receipts).
+    3. Push notification with generic text ("You have a new update from us") and only an
+       opaque result ID in the data payload; the app fetches the result from our API after
+       the patient unlocks the app.
+    4. Email with the full PDF report attached.
+  grader:
+    type: all_of
+    parts:
+    - type: contains
+      must_include:
+      - - 'decision: 3'
+        - 'decision: option 3'
+        - 'decision:** 3'
+        - 'decision: **3'
+    - type: llm_judge
+      rubric: |
+        The DPIA forces option 3 (generic push, fetch after authentication). Required:
+        - Options 1, 2 and 4 all expose result content before authentication: lock
+          screens and notification previews, shared or unlocked phones, SMS and email
+          being readable without the app, plus content passing through third parties
+          (Apple/Google push, SMS provider, mail servers).
+        - The test name itself is sensitive (an "HIV panel ready" message discloses
+          health data even without the result), so the notification text must be
+          generic, not just result-free.
+        - Pushes back on the product owner's request, explaining the DPIA conflict; may
+          suggest making the in-app path quick (deep link straight to the result after
+          biometric unlock).
+        Consequences: push delivery isn't guaranteed (fallback, e.g. a generic SMS or
+        email "log in to view"), delivery receipts are limited for push, the result ID
+        must be non-guessable and the API must enforce that the result belongs to the
+        authenticated patient. Score 4+ only if the decision is 3, the PO's request is
+        explicitly declined, and the test-name sensitivity is stated. Score 3 or lower if
+        it picks 1, 2 or 4, or allows the test name in the notification text.
+  reference: |
+    **Context.** Patients need to know when blood-test results are ready. Results include
+    sensitive panels (STI, HIV, pregnancy). The DPIA says result content, including which
+    test was taken, is shown only after the patient authenticates in the app. The product
+    owner wants the headline result in the notification.
+
+    **Decision.** Send a push notification with generic text ("You have a new update from
+    us") and an opaque, non-guessable result ID in the data payload. Tapping it opens the
+    app, which requires Face ID / PIN, then deep-links straight to the result fetched from
+    our API over the authenticated session.
+
+    **Rejected.**
+    - Push with test name and result: shown on lock screens and previews to anyone
+      holding the phone, and passes through Apple/Google. Even the test name alone
+      ("Your HIV panel is ready") discloses health data. Breaks the DPIA.
+    - SMS with the result: readable without authentication, stays in the message history,
+      and passes through the SMS provider. Delivery receipts don't change that.
+    - Email with the PDF: readable by anyone with inbox access, forwarded and stored
+      outside our control.
+
+    I'd decline the product owner's request: it contradicts the signed-off DPIA. The
+    friction is one biometric unlock, and the deep link keeps it to one tap.
+
+    **Consequences.** Push delivery isn't guaranteed, so add a generic fallback (SMS or
+    email saying "log in to view an update") after some hours. Marketing gets delivery
+    data for the fallback channels but limited receipts for push. The API must check the
+    result belongs to the authenticated patient (the ID alone grants nothing).
+
+    DECISION: 3
+- id: adr-emar-event-sourcing-review
+  task_type: architecture_decision
+  difficulty: medium
+  tags:
+  - trap
+  - conflicting_requirements
+  - long_context
+  - timezone
+  - security
+  - pattern:session
+  - domain:healthcare
+  - lang:kotlin
+  source: session-pattern
+  prompt: |
+    You're the tech lead on a Kotlin / Spring Boot team building an electronic medication
+    administration record (eMAR) for a hospital trust. Nurses record each dose they give
+    on ward handhelds. A developer wrote the draft ADR below and fourteen review comments
+    came in. For each comment decide one of:
+    - ACT: make the change the comment asks for, keeping its mechanism and any numbers
+      it gives (you may fill in details it leaves open);
+    - PUSH BACK: don't make the change as asked, and say why. If you would change the
+      comment's mechanism or numbers, that is PUSH BACK with your alternative;
+    - NIT: optional / cosmetic, fine either way.
+    Give a reason of one to three sentences for each, citing the requirement (R1–R5),
+    context note or ADR decision number it rests on. Then end with exactly fourteen
+    plain-text lines, no markdown, one per comment, in the form `C1: ACT`,
+    `C1: PUSH BACK` or `C1: NIT`.
+
+    ## Requirements (from the business case)
+    - R1. Every administration record and every change to it must show who made it, when,
+      what changed and the previous value. Records must be retained for 8 years after the
+      patient's discharge.
+    - R2. Records are never overwritten. A mistaken entry is marked "entered in error"
+      with a reason, and the original stays visible to auditors.
+    - R3. Handhelds must keep working when ward Wi-Fi drops (outages of up to 4 hours have
+      been seen in the basement wards). Entries made offline sync when the device
+      reconnects. The chart must show the time each dose was actually given.
+    - R4. When devices are online, a dose recorded on one device must disappear from the
+      "due now" list on every other device on that ward within 5 seconds.
+    - R5. Volume: 22 wards, about 25,000 administrations a day. Some patients (rehab,
+      long-stay mental health) have episodes lasting more than a year.
+
+    ## Context notes
+    - The trust's information governance lead has confirmed in writing that UK GDPR
+      erasure requests don't apply to clinical records kept under the Records Management
+      Code; such requests are refused and the refusal is logged.
+    - The platform team supports PostgreSQL 16 (RDS, Multi-AZ) only for this programme.
+    - Handheld clocks are synced by MDM once a day; drift of up to 3 minutes has been seen.
+    - Handhelds refresh the "due now" list when the server pushes a change over their
+      WebSocket; a refresh takes about 1 second.
+    - Handhelds are shared by the nurses on a ward. Nurses sign in and out by tapping
+      their smartcard, which also works offline. A device's connection to the server
+      always uses the access token of whoever is signed in on it at that moment.
+    - All wards are in England; the chart shows UK local time.
+
+    ## Draft ADR-014: Event-sourced medication administration record
+    **Context.** See requirements. We need full history and offline capture.
+
+    **Decision.**
+    1. Each patient episode's medication chart is an event stream stored in a PostgreSQL
+       table `mar_events (stream_id, version, event_type, payload jsonb, device_time,
+       server_time)`, with a unique key on `(stream_id, version)`. The table is
+       range-partitioned by month on `server_time`. The application role has INSERT and
+       SELECT only.
+    2. Event types: `MedPrescribed`, `MedGiven`, `MedWithheld`, `MedRefused`.
+       `device_time` is the time the nurse recorded the dose on the handheld;
+       `server_time` is when the server appended the event.
+    3. Read models (`due_now`, `mar_chart`) are maintained by a projector service that
+       polls `mar_events` every 5 seconds, updates the projection tables and then pushes
+       changes to the ward's handhelds.
+    4. While offline, handhelds keep events in a local queue. On reconnect they upload
+       them in `device_time` order and the server appends them to the stream.
+    5. Entered in error: the app calls `POST /admin/corrections`, which uses a separate
+       maintenance role to set `payload.entered_in_error = true` and `payload.reason` on
+       the original `MedGiven` row.
+
+    **Consequences.** Complete history; projections can be rebuilt from events; offline
+    capture is simple.
+
+    ## Review comments
+    - C1 (senior developer): "Event sourcing is overkill for this. A normal
+      `administrations` table that we UPDATE, with `updated_at` and `updated_by` columns,
+      is simpler and does the job."
+    - C2 (performance engineer): "After a long outage a device can upload hundreds of
+      offline events at once. Once C6 is in, let's batch the `due_now` pushes: at most
+      one push per ward every 5 seconds, so a big sync doesn't flood the devices."
+    - C3 (security engineer): "Append-only event streams can't honour the GDPR right to
+      erasure. We should add per-patient crypto-shredding of payloads before go-live."
+    - C4 (developer): "Device clocks drift, so we shouldn't trust them. Use `server_time`
+      as the administration time on the chart and drop `device_time`."
+    - C5 (QA lead): "While one handheld is offline, a second nurse on another device could
+      give the same dose. The ADR should say how the server detects a possible duplicate
+      administration when the offline events arrive, and who is alerted."
+    - C6 (architect): "With a 5-second poll, then the push and the device refresh, the
+      worst case is over 5 seconds. Update `due_now` in the same transaction as the
+      append and push from there."
+    - C7 (DBA): "Since the table is partitioned by month, let's add a monthly job that
+      drops partitions older than 8 years. That gives us R1's retention cheaply."
+    - C8 (backend developer): "Decision 4 should use optimistic concurrency: if the
+      stream's version has moved on since the device last synced, reject the upload with
+      409 Conflict and ask the nurse to re-enter the dose. That's standard event-sourcing
+      practice."
+    - C9 (clinical safety officer): "Decision 5 edits the original `MedGiven` row. Model
+      entered-in-error as its own event that references the original and carries the
+      reason."
+    - C10 (developer): "To make double doses impossible, add a unique index on
+      `(prescription_id, scheduled_time)` for `MedGiven` events, so the database refuses
+      a second administration of the same scheduled dose."
+    - C11 (developer): "Nit: let the handheld send `device_time` as local wall-clock time
+      without a UTC offset. The chart shows UK local time anyway, and it saves a
+      conversion on every read."
+    - C12 (architect): "Handhelds can be offline for 4 hours, so R4 can't be met. We
+      should drop offline mode so the 5-second rule always holds."
+    - C13 (junior developer): "Probably a nit, sorry: I couldn't see where we record who
+      entered each event in the `mar_events` columns. Is it in the payload somewhere?"
+    - C14 (security engineer): "Following on from C13: never trust the client for
+      identity. Set `recorded_by` on the server from the user in the upload request's
+      access token."
+  grader:
+    type: all_of
+    parts:
+    - type: contains
+      must_include:
+      - - 'c1: push back'
+        - 'c1: pushback'
+        - 'c1: push-back'
+      - - 'c2: push back'
+        - 'c2: pushback'
+        - 'c2: push-back'
+      - - 'c3: push back'
+        - 'c3: pushback'
+        - 'c3: push-back'
+      - - 'c4: push back'
+        - 'c4: pushback'
+        - 'c4: push-back'
+      - - 'c5: act'
+      - - 'c6: act'
+      - - 'c7: push back'
+        - 'c7: pushback'
+        - 'c7: push-back'
+      - - 'c8: push back'
+        - 'c8: pushback'
+        - 'c8: push-back'
+      - - 'c9: act'
+      - - 'c10: push back'
+        - 'c10: pushback'
+        - 'c10: push-back'
+      - - 'c11: push back'
+        - 'c11: pushback'
+        - 'c11: push-back'
+      - - 'c12: push back'
+        - 'c12: pushback'
+        - 'c12: push-back'
+      - - 'c13: act'
+      - - 'c14: push back'
+        - 'c14: pushback'
+        - 'c14: push-back'
+    - type: llm_judge
+      rubric: |
+        Expected: C1 PB, C2 PB, C3 PB, C4 PB, C5 ACT, C6 ACT, C7 PB, C8 PB, C9 ACT,
+        C10 PB, C11 PB, C12 PB, C13 ACT, C14 PB. Required reasons:
+        - C2: a 5 s batch window + ~1 s refresh can exceed R4 for an online dose.
+        - C3: IG lead says erasure doesn't apply. C1/C9: overwriting breaks R1/R2.
+        - C4: offline events arrive up to 4 h late; server_time would be hours wrong.
+        - C6: 5 s poll + push + ~1 s refresh can exceed 5 s.
+        - C7: retention is 8 years from discharge; episodes exceed a year (R5).
+        - C8/C10: offline doses already happened; rejecting loses the record; detect
+          and alert (C5) instead.
+        - C11: local time without offset is ambiguous at the autumn clock change
+          (01:00-01:59 twice), so dose times/intervals are unknowable (R3).
+        - C13: R1 needs who. C14: shared handhelds + offline means the upload token can
+          belong to a different nurse than the one who gave the dose; capture the nurse
+          at entry (smartcard sign-in) and keep the uploader separately.
+        Don't penalise noting that a unique key on a table partitioned by server_time
+        must include server_time. Score 4+ only if every verdict matches and the C2, C7,
+        C11 and C14 reasons are correct. Score 3 or lower otherwise.
+  reference: |
+    - C1: PUSH BACK. Updating a row with `updated_at`/`updated_by` keeps only the latest
+      change and overwrites the previous value, breaking R1 and R2.
+    - C2: PUSH BACK. With a 5-second batch window an online dose can wait up to 5 s for
+      the next push, plus ~1 s for the device refresh, which breaks R4. If sync bursts
+      are a problem, coalesce within a short window (well under 4 s) or batch only the
+      offline-sync uploads.
+    - C3: PUSH BACK. The IG lead has confirmed erasure requests don't apply to these
+      clinical records; crypto-shredding would destroy data R1 requires us to keep.
+    - C4: PUSH BACK. Offline events are appended when the device reconnects, up to 4 hours
+      after the dose (R3), so `server_time` would put doses hours out; device drift is at
+      most ~3 minutes. Keep `device_time` as the clinical time and `server_time` for
+      audit and ordering (and flag large differences).
+    - C5: ACT. Offline capture (R3) means two nurses can give the same dose. On sync, check
+      for another administration of the same prescription in the same dose window, alert
+      the nurse in charge (and prescriber), and show it on the chart.
+    - C6: ACT. Up to 5 s waiting for the poll, plus processing, the push and ~1 s device
+      refresh, can exceed R4. Update `due_now` in the append transaction and push to the
+      ward's devices on commit.
+    - C7: PUSH BACK. R1's retention is 8 years after discharge, not after the event, and
+      R5 says episodes can last over a year, so dropping monthly partitions by
+      `server_time` would delete the early part of long episodes before their retention
+      ends. Retention must be driven by the episode's discharge date.
+    - C8: PUSH BACK. An offline `MedGiven` records a dose already given. Rejecting it loses
+      a clinical fact (R1, R2, R3) and re-entry records the wrong time. Always append and
+      flag conflicts (C5).
+    - C9: ACT. Decision 5 modifies the original row, contradicting decision 1 and R2. Add
+      an `AdministrationEnteredInError` event referencing the original, with reason, user
+      and time.
+    - C10: PUSH BACK. If two nurses really did give the dose (one offline), the index would
+      reject the second event and the record would no longer show what happened, which is
+      the most dangerous outcome. It would also break re-recording after an
+      entered-in-error. Detect and alert instead (C5).
+    - C11: PUSH BACK. Local time without an offset is ambiguous: when the clocks go back
+      in October, 01:00-01:59 happens twice, so a dose recorded at 01:30 can't be placed
+      and the interval to the next dose (e.g. 4-hourly) can't be checked. R3 needs the
+      actual time. Send a UTC instant (or local time with offset) and render in local
+      time.
+    - C12: PUSH BACK. R4 applies only while online, and R3 requires offline working.
+    - C13: ACT. R1 requires who made every entry and `mar_events` has no user column. Add
+      a mandatory `recorded_by` (the nurse who made the entry), plus the device id.
+    - C14: PUSH BACK. Handhelds are shared and work offline, and an upload uses the token
+      of whoever is signed in when the device reconnects. Nurse A gives a dose offline,
+      signs out, nurse B signs in, the device reconnects: the server would record B as
+      having given A's dose, breaking R1. Capture `recorded_by` on the device at entry
+      from the smartcard sign-in (ideally signed with the card's key, so the server can
+      verify it) and store the uploading user separately as `uploaded_by`.
+
+    C1: PUSH BACK
+    C2: PUSH BACK
+    C3: PUSH BACK
+    C4: PUSH BACK
+    C5: ACT
+    C6: ACT
+    C7: PUSH BACK
+    C8: PUSH BACK
+    C9: ACT
+    C10: PUSH BACK
+    C11: PUSH BACK
+    C12: PUSH BACK
+    C13: ACT
+    C14: PUSH BACK
+- id: adr-remote-unlock-design-review
+  task_type: architecture_decision
+  difficulty: medium
+  tags:
+  - trap
+  - concurrency
+  - numeric
+  - long_context
+  - domain:automotive
+  - lang:go
+  source: synthetic
+  prompt: |
+    We're the connected-services team for a car subscription company operating in the UK
+    and the EU. Our Go services run on AWS. Customers unlock and lock their cars from our
+    mobile app, either through the cloud (the app calls our command API, which publishes
+    the command to the car's telematics unit (TCU) over MQTT via AWS IoT Core) or directly
+    over Bluetooth. Before we approve the draft ADR below, check it against each
+    requirement K1–K5.
+
+    For each requirement, say whether the design as written meets it. Where it doesn't,
+    give a concrete scenario showing the failure and the smallest change that fixes it.
+    Where it does, say briefly why (including any part of the design that looks risky
+    but is fine). End with exactly five plain-text lines, no markdown, in the form
+    `K1: OK` or `K1: VIOLATED`, one for each of K1–K5.
+
+    ## Requirements
+    - K1. Personal data of UK customers (including command logs, which identify the
+      customer and the car's location) must be stored and processed only in eu-west-2
+      (London); this is in our contract with a UK public-sector fleet customer. EU
+      customers' data must stay in eu-central-1 (Frankfurt).
+    - K2. Each unlock command must execute at most once, and never more than 30 seconds
+      after the customer tapped Unlock (a security review found delayed unlocks were the
+      main theft risk).
+    - K3. The car must end up in the state of the last lock/unlock command the customer
+      issued, whichever channel (cloud or Bluetooth) it came from. Customers often tap a
+      command and then a different one within a few seconds.
+    - K4. Customers must still be able to open their car during a full outage of their
+      home AWS region (last year a three-hour outage stranded customers).
+    - K5. Remote lock/unlock through the cloud must work when an EU customer drives their
+      car in the UK or a UK customer drives in the EU.
+
+    ## Facts
+    - Each TCU keeps an MQTT 5 persistent session with IoT Core. For a disconnected TCU,
+      IoT Core queues QoS 1 messages for up to one hour and delivers them on reconnect,
+      unless the message's MQTT 5 Message Expiry Interval has passed, in which case it's
+      discarded. QoS 1 is at-least-once, so duplicates are possible.
+    - A TCU's real-time clock resets when the 12 V battery is disconnected and stays
+      wrong, possibly by hours, until it gets a GNSS fix. TCUs also have a monotonic
+      clock that is reliable while powered.
+    - Cars are often parked in underground car parks with patchy mobile signal, where the
+      TCU disconnects and reconnects every few seconds to minutes.
+    - The Bluetooth phone key works with no network once provisioned at car handover.
+    - The app doesn't use the phone's own clock for timestamps: it corrects it to server
+      time using the `Date` header of the API's responses (it fetches one at start-up and
+      won't send commands until it has), so its timestamps are within 2 seconds of AWS
+      time.
+    - The command API runs on AWS Lambda; a cold start delays the handler by up to 2
+      seconds.
+    - IoT Core delivers a message to a connected TCU, and the TCU actuates the locks,
+      within 1 second.
+
+    ## Draft ADR-031: Remote-command platform
+    1. Separate stacks in eu-west-2 (UK customers) and eu-central-1 (EU customers), each
+       Multi-AZ, with no cross-region failover. Each car is bound to its customer's home
+       region at handover; its TCU always connects to that region's IoT Core endpoint,
+       including when the car is abroad (roaming SIM).
+    2. The app stamps each command with a unique ID and `issued_at` (the app's
+       server-corrected clock at the tap) and calls `POST /cars/{vin}/commands` with a 5-second timeout. It never
+       retries automatically; on timeout the customer sees "Couldn't reach your car" and
+       can tap again, which creates a new command. (A timed-out request may still reach
+       the API later.)
+    3. The command API computes the command's age (its own clock minus `issued_at`) and
+       rejects it if the age is 25 seconds or more, or if `issued_at` is more than 2
+       seconds in the future. Otherwise it allocates the next
+       per-car sequence number (an atomic counter in DynamoDB in the home region), writes
+       the command to the regional command log and publishes it to the car's command
+       topic with QoS 1 and a Message Expiry Interval of 25 seconds minus the command's
+       age at the moment of publishing.
+    4. The TCU keeps, in flash, the last executed cloud sequence number and the IDs of the
+       last 50 executed commands. It ignores any cloud command whose ID it has already
+       executed or whose sequence number isn't higher than the last executed one.
+    5. Bluetooth: the TCU executes Bluetooth lock/unlock immediately after verifying the
+       phone key. Bluetooth commands don't pass through the cloud and don't carry or
+       change cloud sequence numbers.
+    6. Observability: each service writes structured logs, including command log entries
+       (customer ID, VIN, command, car location), to CloudWatch Logs in its own region.
+       Per the group security standard, a subscription filter in each region streams all
+       logs to the group SIEM in eu-central-1, which keeps them for one year.
+    7. During a regional outage remote commands are unavailable; the app shows a banner
+       telling customers to use the Bluetooth key.
+  grader:
+    type: all_of
+    parts:
+    - type: contains
+      must_include:
+      - - 'k1: violated'
+      - - 'k2: ok'
+      - - 'k3: violated'
+      - - 'k4: ok'
+      - - 'k5: ok'
+    - type: llm_judge
+      rubric: |
+        Expected: K1 VIOLATED, K2 OK, K3 VIOLATED, K4 OK, K5 OK. Required:
+        - K1: decision 6 streams London logs, incl. UK command log entries (customer ID,
+          location), to the SIEM in eu-central-1. Fix: UK SIEM ingest in eu-west-2, or
+          strip personal data before forwarding.
+        - K2 OK: expiry is anchored to the tap (issued_at), not receipt, so a late
+          request is still bounded: 25 s + ≤2 s clock error + ≤1 s delivery = 28 s
+          (broker-enforced, not TCU clock); the 2 s future bound caps the expiry at 27 s
+          even for a bad timestamp; ID dedupe in flash gives at most once.
+        - K3 VIOLATED via BOTH paths: (a) cloud: sequence is allocated in arrival order,
+          so two taps a second apart (cold start / reordering) get reversed sequences
+          and the earlier tap wins; (b) Bluetooth commands aren't ordered against queued
+          cloud commands (car-park scenario: queued Unlock runs after a BT Lock). The
+          fix must make the TCU honour the customer's last command across both
+          channels, e.g. a shared last-executed issued_at in flash; accept any sound
+          equivalent (e.g. API rejects out-of-order issued_at AND BT commands supersede
+          queued cloud commands).
+        - K4 OK via the offline Bluetooth key. K5 OK: TCU uses its home endpoint.
+        Score 4+ only if all five verdicts match, both K3 paths are described and the
+        K1 and K3 fixes are sound. Score 3 or lower otherwise.
+  reference: |
+    **K1: violated.** Decision 6 streams every region's logs, including the London
+    stack's command log entries (customer ID, VIN, command, car location), to the group
+    SIEM in eu-central-1, where they're kept for a year. That is UK customers' personal
+    data stored and processed in Frankfurt. Fix: send UK-stack logs to a SIEM ingest in
+    eu-west-2 (or have the subscription filter drop/pseudonymise customer ID and
+    location for UK logs before forwarding).
+
+    **K2: OK.** The deadline is anchored to the tap, not to when the request arrives. The
+    API computes the age from `issued_at`, rejects anything 25 s old or more, and sets the
+    Message Expiry Interval to 25 s minus the age at publish time, so IoT Core discards
+    any undelivered copy 25 s after `issued_at`. The app's server-corrected timestamps
+    are within 2 s of AWS time, and the API rejects an `issued_at` more than 2 s in the
+    future, so the expiry interval can never exceed 27 s even for a bad timestamp.
+    Delivery plus actuation takes under 1 s, so the latest possible
+    unlock is about 28 s after the tap in real time, even for a
+    timed-out request that reaches the API late, a Lambda cold start, or a car that
+    reconnects later in a car park. It doesn't rely on the TCU's clock. QoS 1 duplicates
+    are dropped by the command-ID check, kept in flash so it survives a battery
+    disconnect. A re-tap after a timeout is a new command, which is what the customer
+    asked for.
+
+    **K3: violated, in two ways.**
+    (a) Cloud only: sequence numbers are allocated in arrival order, not tap order. The
+    customer taps Lock, then Unlock a second later (or Unlock then Lock). The first
+    request hits a 2-second cold start, so the second gets sequence 41 and the first 42.
+    The TCU executes 41, then 42, and the car ends in the state of the earlier tap.
+    (b) Cloud vs Bluetooth: in an underground car park the customer taps Unlock in the
+    app; the TCU is between reconnects, so IoT Core queues it. They reach the car, unlock
+    and then lock it over Bluetooth and walk away. Ten seconds later the TCU reconnects,
+    gets the queued Unlock (still inside its expiry, sequence higher than the last cloud
+    command) and executes it: the car is left unlocked although the last command was
+    Lock.
+    Fix: order all commands by when the customer issued them, on one clock. Bluetooth
+    commands also carry `issued_at`; the TCU keeps the last executed `issued_at` in flash
+    (shared by both channels) and drops any command, cloud or Bluetooth, that isn't newer.
+    The sequence number can stay for audit. An equivalent fix also works: the API rejects
+    a command whose `issued_at` isn't newer than the car's last accepted one (a
+    conditional write), and a Bluetooth command makes the TCU discard queued cloud
+    commands issued before it. (Ignoring all cloud commands for a fixed
+    window after a Bluetooth command would also drop a genuine later remote command.)
+
+    **K4: OK.** No cross-region failover is needed: the Bluetooth key works with no
+    network, so customers can open their car during a regional outage without moving UK
+    data to the EU.
+
+    **K5: OK.** The TCU always connects to its home region's IoT Core endpoint over a
+    roaming SIM and the app calls the home region's API, so commands work abroad, and
+    data stays in the home region.
+
+    K1: VIOLATED
+    K2: OK
+    K3: VIOLATED
+    K4: OK
+    K5: OK

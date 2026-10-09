@@ -1,0 +1,33 @@
+round: 2
+summary: >-
+  Round 2 re-reviewed only bugfix-territory-rights-checks. The round-1 C3 fix was applied:
+  the docstring now says the checks use the windows as they are at build time, so the
+  snapshot assert is fair, and the task passes the full checklist. Batch-level concern
+  carried over from round 1: the batch is 1 easy and 4 medium with no hard task, so later
+  bug_fix chunks must make up the ~30% hard share.
+tasks:
+  - id: bugfix-territory-rights-checks
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      Round-1 fix applied: the prompt docstring (and reference) now say "The checks use the
+      windows as they are when build_rights_checks is called; the caller reuses `windows`
+      for the next feed refresh", so the final assert after `w["GB"] = ...` tests a stated
+      requirement (C3 now ok). validate --check-references passes, and the reference passes.
+      Wrong answers all fail:
+      - default-arg binding that keeps `< end`: fails "end date is inclusive";
+      - `<=` but still late-bound: fails IE on 15 June;
+      - binding only the territory key and reading `windows[t]` lazily: fails the
+        reused-dict assert (this is now a documented-behaviour violation, so it is a fair failure);
+      - dict-comprehension default-arg lambdas with `<`: fails the inclusive end.
+      Correct answers written differently pass: functools.partial with `end + 1 day` and
+      an exclusive bound, plus prose around the block; a callable class built from
+      dict(windows). C5: medium fits. The reported bug is the late binding, and the hidden
+      second bug is the exclusive end date, which a quick fix misses; trap/edge_case tags
+      are right. C7: the new docstring sentence hints a little at binding time, but the
+      bug report already points to it ("GB is using IE's window"). It doesn't reveal the
+      hidden inclusive-end bug, which the original docstring already stated as the
+      contract. C10: not a duplicate. The batch's itinerary task is a shared mutable
+      default, and the pilot bug_fix tasks are ceil-division page counts and generator
+      exhaustion. Nothing else uses closure late binding.
+    fixes: []

@@ -1,0 +1,666 @@
+tasks:
+- id: codegen-uk-mobile-e164
+  task_type: code_generation
+  difficulty: easy
+  tags:
+  - domain:telecom
+  - routine
+  source: synthetic
+  prompt: |
+    We're building the SIM-order API for a UK mobile network operator (MVNO "Larkspur
+    Mobile"). Customers type their existing mobile number into a web form in all sorts of
+    formats, and downstream systems need it in E.164.
+
+    Write a Python function `normalise_uk_mobile(raw: str) -> str` that returns a UK mobile
+    number in E.164 form, e.g. `"+447700900123"`.
+
+    Rules:
+    - Ignore spaces, hyphens and dots anywhere in the input (including leading/trailing
+      whitespace).
+    - Accept these prefixes: national `0` (e.g. `07700 900123`), `+44`, `0044`, and `44`
+      with no plus sign. After `+44` or `0044` the input may contain a `(0)` trunk marker,
+      e.g. `+44 (0)7700 900123`, which is dropped.
+    - After the prefix, the national number must be exactly 10 ASCII digits starting with
+      `7` (UK mobile numbers are `07` plus 9 digits nationally).
+    - Raise `ValueError` for anything else: empty input, landlines (e.g. `020...`), too few
+      or too many digits, letters, other countries' numbers, or a number with no prefix.
+
+    Return only the code in a ```python block.
+  grader:
+    type: python_tests
+    tests: |
+      assert normalise_uk_mobile("07700 900123") == "+447700900123"
+      assert normalise_uk_mobile("+44 7700 900123") == "+447700900123"
+      assert normalise_uk_mobile("447700900123") == "+447700900123"
+      assert normalise_uk_mobile("0044 7700 900 123") == "+447700900123"
+      assert normalise_uk_mobile("+44 (0)7700 900123") == "+447700900123"
+      assert normalise_uk_mobile("0044 (0)7700 900123") == "+447700900123"
+      assert normalise_uk_mobile("  07700-900-123 ") == "+447700900123"
+      assert normalise_uk_mobile("07700.900456") == "+447700900456"
+      for bad in ["", "02079460000", "+44 20 7946 0000", "07700 90012", "07700 9001234",
+                  "07700 9OO123", "+33 6 12 34 56 78", "7700900123", "+44 7700 900123 ext 2",
+                  "07700 900123 x", "07700x900123", "07700 \uff1900123",
+                  "44(0)7700900123", "07700 (0)900123"]:
+          try:
+              normalise_uk_mobile(bad)
+          except ValueError:
+              pass
+          else:
+              raise AssertionError(f"expected ValueError for {bad!r}")
+  reference: |
+    import re
+
+
+    def normalise_uk_mobile(raw: str) -> str:
+        s = re.sub(r"[\s\-.]", "", raw)
+        s = s.replace("(0)", "", 1) if s.startswith(("+44(0)", "0044(0)")) else s
+        if s.startswith("+44"):
+            national = s[3:]
+        elif s.startswith("0044"):
+            national = s[4:]
+        elif s.startswith("44"):
+            national = s[2:]
+        elif s.startswith("0"):
+            national = s[1:]
+        else:
+            raise ValueError(f"not a UK mobile number: {raw!r}")
+        if not re.fullmatch(r"7[0-9]{9}", national):
+            raise ValueError(f"not a UK mobile number: {raw!r}")
+        return "+44" + national
+- id: codegen-energy-bill-penny-rounding
+  task_type: code_generation
+  difficulty: medium
+  tags:
+  - trap
+  - numeric
+  - pattern:session
+  - domain:energy
+  source: session-pattern
+  prompt: |
+    Defect raised by the billing team at a UK household energy supplier ("Brightwater
+    Energy"): the bill-estimate endpoint in our Python quote service sometimes disagrees with
+    the printed bill by a penny. Example: 41.8 kWh at 22.5p/kWh with a 53.35p/day standing
+    charge for 30 days. The printed bill says £26.69, our endpoint says £26.68.
+
+    Current code:
+
+    ```python
+    def bill_breakdown(kwh, unit_rate_p, standing_p_per_day, days, vat_rate="0.05"):
+        energy = float(kwh) * float(unit_rate_p)
+        standing = float(standing_p_per_day) * days
+        vat = (energy + standing) * float(vat_rate)
+        total = energy + standing + vat
+        return {k: round(v / 100, 2) for k, v in
+                {"energy": energy, "standing": standing, "vat": vat, "total": total}.items()}
+    ```
+
+    The billing system's rules (these are authoritative):
+    1. Energy charge in pence = kWh x unit rate (pence per kWh), rounded to a whole penny.
+    2. Standing charge in pence = daily standing charge (pence) x days, rounded to a whole
+       penny.
+    3. VAT in pence = (rounded energy + rounded standing) x VAT rate, rounded to a whole
+       penny.
+    4. Total = rounded energy + rounded standing + rounded VAT.
+    5. All rounding is to the nearest penny with halves rounded up (away from zero); amounts
+       are never negative.
+
+    Write the replacement function:
+
+    ```python
+    def bill_breakdown(kwh: str, unit_rate_p: str, standing_p_per_day: str, days: int,
+                       vat_rate: str = "0.05") -> dict[str, Decimal]:
+    ```
+
+    Numeric inputs arrive as decimal strings (e.g. `"41.8"`, `"24.505"`). Return a dict with
+    keys `"energy"`, `"standing"`, `"vat"` and `"total"`, each a `decimal.Decimal` amount in
+    pounds with exactly two decimal places (e.g. `Decimal("26.69")`, `Decimal("10.00")`).
+
+    Return only the code in a ```python block.
+  grader:
+    type: python_tests
+    tests: |
+      from decimal import Decimal as D
+      r = bill_breakdown("41.8", "22.5", "53.35", 30)
+      assert r == {"energy": D("9.41"), "standing": D("16.01"), "vat": D("1.27"), "total": D("26.69")}, r
+      assert all(isinstance(v, D) for v in r.values())
+      assert [str(r[k]) for k in ("energy", "standing", "vat", "total")] == ["9.41", "16.01", "1.27", "26.69"]
+      r = bill_breakdown("100", "15.7", "50", 20)
+      assert r == {"energy": D("15.70"), "standing": D("10.00"), "vat": D("1.29"), "total": D("26.99")}, r
+      assert str(r["energy"]) == "15.70"
+      r = bill_breakdown("100", "24.505", "60.1", 0)
+      assert r == {"energy": D("24.51"), "standing": D("0.00"), "vat": D("1.23"), "total": D("25.74")}, r
+      r = bill_breakdown("8.2", "22.5", "45", 1, "0.20")
+      assert r == {"energy": D("1.85"), "standing": D("0.45"), "vat": D("0.46"), "total": D("2.76")}, r
+      assert bill_breakdown("0", "24.5", "53.35", 2)["total"] == D("1.12")
+      r = bill_breakdown("10", "15.3", "45.5", 3)
+      assert r == {"energy": D("1.53"), "standing": D("1.37"), "vat": D("0.15"), "total": D("3.05")}, r
+  reference: |
+    from decimal import Decimal, ROUND_HALF_UP
+
+    _PENNY = Decimal(1)
+
+
+    def _round_pence(value: Decimal) -> Decimal:
+        return value.quantize(_PENNY, rounding=ROUND_HALF_UP)
+
+
+    def bill_breakdown(kwh: str, unit_rate_p: str, standing_p_per_day: str, days: int,
+                       vat_rate: str = "0.05") -> dict[str, Decimal]:
+        energy = _round_pence(Decimal(kwh) * Decimal(unit_rate_p))
+        standing = _round_pence(Decimal(standing_p_per_day) * days)
+        subtotal = energy + standing
+        vat = _round_pence(subtotal * Decimal(vat_rate))
+        total = subtotal + vat
+        to_pounds = lambda p: (p / 100).quantize(Decimal("0.01"))
+        return {"energy": to_pounds(energy), "standing": to_pounds(standing),
+                "vat": to_pounds(vat), "total": to_pounds(total)}
+- id: codegen-sms-segment-count
+  task_type: code_generation
+  difficulty: medium
+  tags:
+  - trap
+  - edge_case
+  - unicode
+  - domain:telecom
+  source: synthetic
+  prompt: |
+    Our bulk-SMS gateway for a telecom client ("Kestrel Telecom") bills enterprise customers
+    per message segment, and the campaign UI must show the segment count before sending.
+    Write a Python function `sms_segments(text: str) -> int` that returns how many SMS
+    segments a message needs.
+
+    Character sets (use these exactly):
+
+    ```python
+    GSM_BASIC = ("@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !\"#¤%&'()*+,-./0123456789:;<=>?"
+                 "¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà")
+    GSM_EXTENSION = "\f^{}\\[~]|€"
+    ```
+
+    Rules:
+    - If every character is in `GSM_BASIC` or `GSM_EXTENSION`, the message is sent as GSM-7.
+      A basic character takes 1 septet; an extension character takes 2 (an escape plus the
+      character). A message of up to 160 septets is 1 segment. Longer messages are split into
+      segments of at most 153 septets each.
+    - Otherwise the whole message is sent as UCS-2: each character takes as many UTF-16 code
+      units as it needs (1, or 2 for characters outside the Basic Multilingual Plane, such as
+      most emoji). Up to 70 units is 1 segment; longer messages are split into segments of
+      at most 67 units each.
+    - When splitting, a character is never divided across two segments: if its 2 septets or
+      2 units don't fit in the space left in the current segment, it starts the next one.
+    - An empty message is still 1 segment.
+
+    Return only the code in a ```python block.
+  grader:
+    type: python_tests
+    tests: |
+      assert sms_segments("") == 1
+      assert sms_segments("Your data bundle renews tomorrow.") == 1
+      assert sms_segments("a" * 160) == 1
+      assert sms_segments("a" * 161) == 2
+      assert sms_segments("a" * 306) == 2
+      assert sms_segments("a" * 307) == 3
+      # Extension characters cost two septets
+      assert sms_segments("a" * 159 + "€") == 2
+      assert sms_segments("€" * 80) == 1
+      assert sms_segments("[" * 81) == 2
+      # An escape pair is never split across segments
+      assert sms_segments("a" * 152 + "€" + "a" * 152) == 3
+      assert sms_segments("a" * 151 + "€" + "a" * 153) == 2
+      # Any non-GSM character switches the whole message to UCS-2
+      assert sms_segments("Zażółć") == 1
+      assert sms_segments("ł" * 70) == 1
+      assert sms_segments("ł" * 71) == 2
+      assert sms_segments("a" * 100 + "ł") == 2
+      assert sms_segments("ł" * 134) == 2
+      # Characters outside the BMP take two UTF-16 units and are never split
+      assert sms_segments("😀" * 35) == 1
+      assert sms_segments("ł" * 69 + "😀") == 2
+      assert sms_segments("ł" * 66 + "😀" + "ł" * 66) == 3
+      assert sms_segments("Top up done ✅ £10.00") == 1
+  reference: |
+    GSM_BASIC = ("@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !\"#¤%&'()*+,-./0123456789:;<=>?"
+                 "¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà")
+    GSM_EXTENSION = "\f^{}\\[~]|€"
+
+
+    def _pack(costs: list[int], single: int, multi: int) -> int:
+        if sum(costs) <= single:
+            return 1
+        segments, used = 1, 0
+        for c in costs:
+            if used + c > multi:
+                segments += 1
+                used = 0
+            used += c
+        return segments
+
+
+    def sms_segments(text: str) -> int:
+        if all(ch in GSM_BASIC or ch in GSM_EXTENSION for ch in text):
+            costs = [2 if ch in GSM_EXTENSION else 1 for ch in text]
+            return _pack(costs, 160, 153)
+        costs = [2 if ord(ch) > 0xFFFF else 1 for ch in text]
+        return _pack(costs, 70, 67)
+- id: codegen-tou-tariff-charge
+  task_type: code_generation
+  difficulty: medium
+  tags:
+  - trap
+  - timezone
+  - numeric
+  - edge_case
+  - domain:energy
+  source: synthetic
+  prompt: |
+    We're building the billing engine for a UK energy supplier's smart time-of-use tariff
+    ("Brightwater Agile Saver"). Write:
+
+    ```python
+    def tou_charge(
+        reads: list[tuple[datetime, str, int]],
+        tariffs: list[tuple[date, str, str, str, str]],
+        period_start: date,
+        period_end: date,
+    ) -> Decimal:
+    ```
+
+    Meter data. The smart meters send **register reads**, not consumption: `(read_at,
+    register, version)`, where `read_at` is a timezone-aware datetime (usually UTC, always on
+    a :00 or :30 boundary) and `register` is the meter's cumulative kWh counter at that
+    moment, as a decimal string. Reads arrive in any order. The meter data service re-sends
+    corrected reads for the same `read_at` with a higher `version`; the highest version is
+    the right one. The register shows 0.0 to 99999.9 and wraps back to 0.0 after 99999.9.
+    Usage between two consecutive available reads is the register difference. Reads are
+    sometimes missed: when there's a gap, the usage between the two reads either side of it
+    is spread evenly over every half-hour in between.
+
+    Tariffs. `tariffs` are `(effective_from, offpeak_p, standard_p, peak_p,
+    standing_p_per_day)`, prices in pence as decimal strings, not necessarily sorted. A tariff
+    applies from its `effective_from` date until the next tariff starts. If a date in the
+    billing period has no tariff in effect, raise `ValueError`.
+
+    Charging rules (from the tariff's terms and conditions):
+    - `period_start`..`period_end` is the billing period, inclusive, as UK local dates. A
+      half-hour belongs to the UK local date (`zoneinfo.ZoneInfo("Europe/London")`) on which
+      it starts, and is charged at that date's tariff.
+    - Bands use UK local time at the start of the half-hour: off-peak 00:30 to 07:30 every
+      day; peak 16:00 to 19:00 Monday to Friday; standard otherwise (start inclusive, end
+      exclusive).
+    - Each half-hour in the period is charged its usage x its band's rate. Half-hours whose
+      usage can't be worked out from the reads are not charged.
+    - The standing charge is charged for every date in the period at that date's tariff,
+      even if there are no reads.
+    - Don't round anything until the end: round the period total to a whole penny, halves
+      up, and return it in pounds as a `Decimal` with exactly two decimal places (e.g.
+      `Decimal("3.00")`).
+    - Standard library only.
+
+    Return only the code in a ```python block.
+  grader:
+    type: python_tests
+    tests: |
+      from datetime import date, datetime, timedelta, timezone
+      from decimal import Decimal
+
+      def U(y, mo, d, h, mi=0):
+          return datetime(y, mo, d, h, mi, tzinfo=timezone.utc)
+
+      T1 = (date(2026, 1, 1), "10", "20", "40", "50")
+      T2 = (date(2026, 6, 1), "12", "25", "45", "60")
+      TS = [T2, T1]
+      JUN10 = (date(2026, 6, 10), date(2026, 6, 10))
+      # Band from the local start of each half-hour (15:30 BST standard, 16:00 BST peak)
+      r = tou_charge([(U(2026, 6, 10, 14, 30), "100.0", 1), (U(2026, 6, 10, 15), "101.0", 1),
+                      (U(2026, 6, 10, 15, 30), "103.0", 1)], TS, *JUN10)
+      assert r == Decimal("1.75") and isinstance(r, Decimal) and str(r) == "1.75", r
+      # Missing reads: usage spread evenly over the gap, each half-hour in its own band
+      assert tou_charge([(U(2026, 6, 10, 16), "504.0", 1), (U(2026, 6, 10, 14), "500.0", 1)],
+                        TS, *JUN10) == Decimal("2.00")
+      # Register rollover after 99999.9
+      assert tou_charge([(U(2026, 6, 10, 9), "99999.5", 1), (U(2026, 6, 10, 9, 30), "0.7", 1)],
+                        TS, *JUN10) == Decimal("0.90")
+      # Highest version wins; local midnight band; spread intervals outside the period ignored;
+      # a read given at +01:00 is converted to its UTC instant
+      bst = timezone(timedelta(hours=1))
+      r = tou_charge([(U(2026, 6, 8, 22, 30), "5.0", 1), (U(2026, 6, 9, 23), "10.0", 1),
+                      (U(2026, 6, 9, 23, 30), "10.4", 2), (U(2026, 6, 9, 23, 30), "11.0", 1),
+                      (datetime(2026, 6, 10, 1, 0, tzinfo=bst), "11.4", 1)], TS, *JUN10)
+      assert r == Decimal("0.82"), r
+      # The total is rounded once, halves up
+      assert tou_charge([(U(2026, 6, 10, 9), "0.0", 1), (U(2026, 6, 10, 9, 30), "0.5", 1)],
+                        TS, *JUN10) == Decimal("0.73")
+      # Autumn clock change: a 7-hour gap is 14 half-hours (one standard, 13 off-peak)
+      assert tou_charge([(U(2026, 10, 24, 23), "0.0", 1), (U(2026, 10, 25, 6), "14.0", 1)],
+                        TS, date(2026, 10, 25), date(2026, 10, 25)) == Decimal("2.41")
+      # Highest version wins even when listed after a lower version
+      assert tou_charge([(U(2026, 6, 10, 9), "0.0", 1), (U(2026, 6, 10, 9, 30), "1.0", 1),
+                         (U(2026, 6, 10, 9, 30), "2.0", 2)], TS, *JUN10) == Decimal("1.10")
+      # A read at +01:00 is the same instant as its UTC twin (11:00 BST == 10:00Z)
+      assert tou_charge([(U(2026, 6, 10, 8), "0.0", 1), (U(2026, 6, 10, 9), "5.0", 1),
+                         (datetime(2026, 6, 10, 10, 0, tzinfo=bst), "1.0", 2)], TS, *JUN10) == Decimal("0.85")
+      # No peak band at weekends (Sat 16:00 BST is standard)
+      assert tou_charge([(U(2026, 6, 13, 15), "0.0", 1), (U(2026, 6, 13, 15, 30), "1.0", 1)],
+                        TS, date(2026, 6, 13), date(2026, 6, 13)) == Decimal("0.85")
+      # Band ends are exclusive: 07:30 BST is standard, 19:00 BST is standard
+      assert tou_charge([(U(2026, 6, 10, 6), "0.0", 1), (U(2026, 6, 10, 7), "2.0", 1)],
+                        TS, *JUN10) == Decimal("0.97")
+      assert tou_charge([(U(2026, 6, 10, 17, 30), "0.0", 1), (U(2026, 6, 10, 18, 30), "2.0", 1)],
+                        TS, *JUN10) == Decimal("1.30")
+      # A gap straddling period_start: only the half-hours inside the period are charged
+      assert tou_charge([(U(2026, 6, 9, 22), "0.0", 1), (U(2026, 6, 9, 23, 30), "3.0", 1)],
+                        TS, *JUN10) == Decimal("0.85")
+      # A gap across local midnight and a tariff change (31 May T1, 1 June T2)
+      assert tou_charge([(U(2026, 5, 31, 22), "0.0", 1), (U(2026, 5, 31, 23, 30), "3.0", 1)],
+                        TS, date(2026, 5, 31), date(2026, 6, 1)) == Decimal("1.75")
+      # Standing charge every day; a single read gives no usage
+      r = tou_charge([(U(2026, 6, 10, 9), "42.0", 1)], TS, date(2026, 6, 8), date(2026, 6, 12))
+      assert r == Decimal("3.00") and str(r) == "3.00", r
+      try:
+          tou_charge([], TS, date(2025, 12, 31), date(2026, 1, 1))
+      except ValueError:
+          pass
+      else:
+          raise AssertionError("expected ValueError")
+  reference: |
+    from datetime import date, datetime, time, timedelta, timezone
+    from decimal import Decimal, ROUND_HALF_UP
+    from zoneinfo import ZoneInfo
+
+    LONDON = ZoneInfo("Europe/London")
+    HALF_HOUR = timedelta(minutes=30)
+    ROLLOVER = Decimal("100000")
+
+
+    def tou_charge(reads, tariffs, period_start, period_end):
+        ordered = sorted(tariffs, key=lambda t: t[0])
+
+        def tariff_for(d):
+            chosen = None
+            for t in ordered:
+                if t[0] <= d:
+                    chosen = t
+            if chosen is None:
+                raise ValueError(f"no tariff in effect on {d}")
+            return chosen
+
+        # Highest version wins per read instant.
+        latest = {}
+        for at, register, version in reads:
+            key = at.astimezone(timezone.utc)
+            if key not in latest or version > latest[key][1]:
+                latest[key] = (Decimal(register), version)
+        points = sorted((k, v[0]) for k, v in latest.items())
+
+        total = Decimal(0)
+        for (t_a, r_a), (t_b, r_b) in zip(points, points[1:]):
+            used = r_b - r_a
+            if used < 0:  # register rolled over from 99999.9 to 0.0
+                used += ROLLOVER
+            n = (t_b - t_a) // HALF_HOUR
+            share = used / n  # spread evenly over every half-hour between the reads
+            for i in range(n):
+                local = (t_a + i * HALF_HOUR).astimezone(LONDON)  # interval start
+                d = local.date()
+                if not (period_start <= d <= period_end):
+                    continue
+                _, offpeak, standard, peak, _ = tariff_for(d)
+                t = local.time()
+                if time(0, 30) <= t < time(7, 30):
+                    rate = offpeak
+                elif local.weekday() < 5 and time(16) <= t < time(19):
+                    rate = peak
+                else:
+                    rate = standard
+                total += share * Decimal(rate)
+
+        d = period_start
+        while d <= period_end:
+            total += Decimal(tariff_for(d)[4])
+            d += timedelta(days=1)
+
+        pence = total.quantize(Decimal(1), rounding=ROUND_HALF_UP)
+        return (pence / 100).quantize(Decimal("0.01"))
+- id: codegen-port-order-replay
+  task_type: code_generation
+  difficulty: medium
+  tags:
+  - trap
+  - timezone
+  - edge_case
+  - domain:telecom
+  source: synthetic
+  prompt: |
+    We're building the number-porting service for a UK mobile network ("Larkspur Mobile").
+    The porting hub sends us events about port-in orders over a message queue that can
+    deliver them out of order and more than once. Write a function that rebuilds the current
+    state of every order from a batch of events:
+
+    ```python
+    def replay_port_events(events: list[dict],
+                           bank_holidays: frozenset[date] = frozenset()) -> dict[str, dict]:
+    ```
+
+    Each event is a dict with keys `"order"` (str), `"seq"` (int, numbered 1, 2, 3, ... per
+    order), `"type"` (str) and `"at"` (timezone-aware datetime: when the hub issued it).
+    `SCHEDULE` events also carry `"port_at"` (timezone-aware datetime: the port window
+    start). Offsets vary between events.
+
+    Ordering rules:
+    - Process each order's events in `seq` order, starting at 1, regardless of list order or
+      `at`.
+    - If the same `(order, seq)` appears more than once, only its first occurrence in the
+      list counts; later copies are ignored entirely.
+    - If a `seq` is missing, stop at the gap: the events after it are not applied and are
+      reported as pending.
+
+    State machine (every order starts in `NEW`):
+    - `SUBMIT`: NEW -> SUBMITTED
+    - `VALIDATE`: SUBMITTED -> VALIDATED
+    - `REJECT`: SUBMITTED or VALIDATED -> REJECTED
+    - `SCHEDULE`: VALIDATED -> SCHEDULED, or SCHEDULED -> SCHEDULED (a reschedule). The new
+      `port_at` must be after the event's `at`, must fall on a working day, and must be
+      within the PAC's validity. A reschedule must also be before the cutoff of the
+      currently scheduled window.
+    - `CANCEL`: SUBMITTED or VALIDATED -> CANCELLED; SCHEDULED -> CANCELLED only before the
+      cutoff of the currently scheduled window.
+    - `COMPLETE`: SCHEDULED -> PORTED, only if `at` is at or after `port_at`.
+    - PORTED, CANCELLED and REJECTED are terminal.
+
+    Dates and times: "UK local" means `zoneinfo.ZoneInfo("Europe/London")`. A working day
+    is a Monday to Friday UK local date that is not in `bank_holidays`. The customer's PAC
+    (porting authorisation code) is issued by the SUBMIT that the order accepts, and is
+    valid up to and including the 30th day after that SUBMIT's UK local date; a port
+    window's UK local date must not be later than that.
+
+    The cutoff of a window is 17:00 UK local time on the last working day before the
+    window's UK local date. "Before the cutoff" means `at` is strictly earlier.
+
+    Any event that doesn't fit these rules (wrong state, terminal state, a broken rule,
+    missing `port_at`, unknown type) is rejected: the state and `port_at` stay as they were,
+    and processing continues with the next `seq`.
+
+    Return a dict keyed by every order id that appears in `events`, each value:
+    `{"state": str, "port_at": datetime | None, "rejected": list[int], "pending": list[int]}`
+    where `port_at` is the most recently accepted window start (kept after the order
+    ends), converted to UTC (`datetime.timezone.utc`), or `None` if never scheduled, and
+    `rejected` / `pending` are sorted lists of seq numbers. Standard library only.
+
+    Return only the code in a ```python block.
+  grader:
+    type: python_tests
+    tests: |
+      from datetime import date, datetime, timedelta, timezone
+
+      def U(y, mo, d, h, mi=0):
+          return datetime(y, mo, d, h, mi, tzinfo=timezone.utc)
+
+      BST = timezone(timedelta(hours=1))
+
+      def ev(order, seq, kind, at, port_at=None):
+          e = {"order": order, "seq": seq, "type": kind, "at": at}
+          if port_at is not None:
+              e["port_at"] = port_at
+          return e
+
+      def start(order, port_at, t0=U(2026, 6, 1, 9)):
+          return [ev(order, 1, "SUBMIT", t0), ev(order, 2, "VALIDATE", t0 + timedelta(hours=1)),
+                  ev(order, 3, "SCHEDULE", t0 + timedelta(hours=2), port_at)]
+
+      # Happy path, shuffled input, port_at given at +01:00 and returned in UTC
+      p1 = start("P1", datetime(2026, 6, 4, 8, 0, tzinfo=BST)) + [ev("P1", 4, "COMPLETE", U(2026, 6, 4, 7, 5))]
+      r = replay_port_events([p1[3], p1[1], p1[0], p1[2]])
+      assert r == {"P1": {"state": "PORTED", "port_at": U(2026, 6, 4, 7), "rejected": [], "pending": []}}, r
+      assert r["P1"]["port_at"].utcoffset() == timedelta(0)
+      # Completing exactly at the window start is accepted
+      r = replay_port_events(start("E1", U(2026, 6, 4, 7)) + [ev("E1", 4, "COMPLETE", U(2026, 6, 4, 7))])
+      assert r["E1"]["state"] == "PORTED" and r["E1"]["rejected"] == [], r
+      # Window and PAC dates are UK local dates (Sun 23:30Z is Mon 00:30 BST; 1 Jul 23:30Z is 2 Jul)
+      assert replay_port_events(start("M1", U(2026, 6, 7, 23, 30)))["M1"]["state"] == "SCHEDULED"
+      assert replay_port_events(start("K5", U(2026, 7, 1, 23, 30), U(2026, 6, 1, 10)))["K5"]["rejected"] == [3]
+      # Completing before the window is rejected
+      r = replay_port_events(start("P2", U(2026, 6, 4, 7)) + [ev("P2", 4, "COMPLETE", U(2026, 6, 4, 6, 59))])
+      assert r["P2"]["state"] == "SCHEDULED" and r["P2"]["rejected"] == [4]
+      # Cancel cutoff skips the weekend: port Mon 8 Jun 08:00 BST -> cutoff Fri 5 Jun 17:00 BST (16:00Z)
+      mon = datetime(2026, 6, 8, 8, 0, tzinfo=BST)
+      ok = replay_port_events(start("C1", mon) + [ev("C1", 4, "CANCEL", U(2026, 6, 5, 15, 59))])
+      assert ok["C1"]["state"] == "CANCELLED" and ok["C1"]["rejected"] == []
+      late = replay_port_events(start("C2", mon) + [ev("C2", 4, "CANCEL", U(2026, 6, 5, 16))]
+                                + start("C3", mon) + [ev("C3", 4, "CANCEL", U(2026, 6, 6, 10))])
+      assert late["C2"]["state"] == "SCHEDULED" and late["C2"]["rejected"] == [4]
+      assert late["C3"]["state"] == "SCHEDULED" and late["C3"]["rejected"] == [4]
+      # Cutoff in local time across the clock change (25 Oct 2026)
+      t0 = U(2026, 10, 19, 9)
+      g = replay_port_events(start("G1", U(2026, 10, 27, 9), t0) + [ev("G1", 4, "CANCEL", U(2026, 10, 26, 16, 30))]
+                             + start("G2", U(2026, 10, 26, 9), t0) + [ev("G2", 4, "CANCEL", U(2026, 10, 23, 16, 30))])
+      assert g["G1"]["state"] == "CANCELLED", g
+      assert g["G2"]["state"] == "SCHEDULED" and g["G2"]["rejected"] == [4], g
+      # Cutoff uses the window's UK date: Mon 8 Jun 23:30Z is Tue 9 Jun 00:30 BST -> cutoff Mon 8 Jun 17:00 BST
+      w = start("W1", U(2026, 6, 8, 23, 30)) + [ev("W1", 4, "CANCEL", U(2026, 6, 8, 10))]
+      r = replay_port_events(w)
+      assert r["W1"]["state"] == "CANCELLED" and r["W1"]["rejected"] == [], r
+      # Reschedules: allowed before the current window's cutoff, never onto a weekend
+      rs = start("R1", U(2026, 6, 10, 8)) + [
+          ev("R1", 4, "SCHEDULE", U(2026, 6, 2, 9), U(2026, 6, 13, 8)),      # Saturday: rejected
+          ev("R1", 5, "SCHEDULE", U(2026, 6, 2, 10), U(2026, 6, 3, 8)),      # moved earlier: ok
+          ev("R1", 6, "SCHEDULE", U(2026, 6, 2, 16, 30), U(2026, 6, 12, 8)), # after cutoff of 3 Jun window
+          ev("R1", 7, "CANCEL", U(2026, 6, 2, 15)),                         # before cutoff of 3 Jun window
+      ]
+      r = replay_port_events(rs)["R1"]
+      assert r == {"state": "CANCELLED", "port_at": U(2026, 6, 3, 8), "rejected": [4, 6], "pending": []}, r
+      # Duplicates: first occurrence wins; gaps leave later events pending
+      d = [ev("D1", 1, "SUBMIT", U(2026, 6, 1, 9)), ev("D1", 2, "VALIDATE", U(2026, 6, 1, 10)),
+           ev("D1", 2, "REJECT", U(2026, 6, 1, 10)), ev("D1", 3, "VALIDATE", U(2026, 6, 1, 11)),
+           ev("D1", 5, "CANCEL", U(2026, 6, 1, 12)), ev("D1", 7, "CANCEL", U(2026, 6, 1, 13))]
+      assert replay_port_events(d) == {"D1": {"state": "VALIDATED", "port_at": None, "rejected": [3], "pending": [5, 7]}}
+      # Missing first event: nothing applied
+      assert replay_port_events([ev("N1", 3, "SUBMIT", U(2026, 6, 1, 9)), ev("N1", 2, "SUBMIT", U(2026, 6, 1, 9))]) == {
+          "N1": {"state": "NEW", "port_at": None, "rejected": [], "pending": [2, 3]}}
+      # Terminal states absorb; bad schedules and unknown types are rejected
+      t = [ev("T1", 1, "SUBMIT", U(2026, 6, 1, 9)), ev("T1", 2, "VALIDATE", U(2026, 6, 1, 10)),
+           ev("T1", 3, "SCHEDULE", U(2026, 6, 1, 11)),
+           ev("T1", 4, "SCHEDULE", U(2026, 6, 1, 11), U(2026, 6, 1, 11)),
+           ev("T1", 5, "HOLD", U(2026, 6, 1, 12)), ev("T1", 6, "REJECT", U(2026, 6, 1, 13)),
+           ev("T1", 7, "VALIDATE", U(2026, 6, 1, 14)), ev("T1", 8, "SUBMIT", U(2026, 6, 1, 15))]
+      assert replay_port_events(t) == {"T1": {"state": "REJECTED", "port_at": None, "rejected": [3, 4, 5, 7, 8], "pending": []}}
+      assert replay_port_events([]) == {}
+      # PAC valid to the 30th day after the SUBMIT's UK local date (23:30Z on 1 Jun is 2 Jun in the UK)
+      def pac(order, submit_at, port_at):
+          return [ev(order, 1, "SUBMIT", submit_at), ev(order, 2, "VALIDATE", submit_at + timedelta(hours=1)),
+                  ev(order, 3, "SCHEDULE", submit_at + timedelta(hours=2), port_at)]
+      r = replay_port_events(pac("K1", U(2026, 6, 1, 23, 30), U(2026, 7, 2, 8))
+                             + pac("K2", U(2026, 6, 1, 23, 30), U(2026, 7, 3, 7))
+                             + pac("K3", U(2026, 6, 1, 10), U(2026, 7, 2, 8)))
+      assert r["K1"]["state"] == "SCHEDULED" and r["K1"]["rejected"] == [], r
+      assert r["K2"]["state"] == "VALIDATED" and r["K2"]["rejected"] == [3], r
+      assert r["K3"]["state"] == "VALIDATED" and r["K3"]["rejected"] == [3], r
+      # A rejected second SUBMIT does not renew the PAC
+      k4 = [ev("K4", 1, "SUBMIT", U(2026, 6, 1, 10)), ev("K4", 2, "SUBMIT", U(2026, 6, 20, 10)),
+            ev("K4", 3, "VALIDATE", U(2026, 6, 20, 11)), ev("K4", 4, "SCHEDULE", U(2026, 6, 20, 12), U(2026, 7, 15, 8))]
+      assert replay_port_events(k4)["K4"] == {"state": "VALIDATED", "port_at": None, "rejected": [2, 4], "pending": []}
+      # Bank holidays are not working days: no windows on them, and cutoffs skip them
+      hol = frozenset({date(2026, 8, 31)})
+      t0 = U(2026, 8, 20, 9)
+      b = (start("B1", datetime(2026, 9, 1, 8, 0, tzinfo=BST), t0) + [ev("B1", 4, "CANCEL", U(2026, 8, 31, 10))]
+           + start("B2", datetime(2026, 9, 1, 8, 0, tzinfo=BST), t0) + [ev("B2", 4, "CANCEL", U(2026, 8, 28, 15, 59))]
+           + start("B3", U(2026, 8, 31, 9), t0))
+      r = replay_port_events(b, hol)
+      assert r["B1"]["state"] == "SCHEDULED" and r["B1"]["rejected"] == [4], r
+      assert r["B2"]["state"] == "CANCELLED", r
+      assert r["B3"]["state"] == "VALIDATED" and r["B3"]["rejected"] == [3], r
+      assert replay_port_events(b)["B1"]["state"] == "CANCELLED"
+      assert replay_port_events(b)["B3"]["state"] == "SCHEDULED"
+  reference: |
+    from datetime import date, datetime, time, timedelta, timezone
+    from zoneinfo import ZoneInfo
+
+    LONDON = ZoneInfo("Europe/London")
+    TERMINAL = {"PORTED", "CANCELLED", "REJECTED"}
+
+
+    def replay_port_events(events: list[dict],
+                           bank_holidays: frozenset[date] = frozenset()) -> dict[str, dict]:
+        def working(d: date) -> bool:
+            return d.weekday() < 5 and d not in bank_holidays
+
+        def cutoff(port_at: datetime) -> datetime:
+            d = port_at.astimezone(LONDON).date() - timedelta(days=1)
+            while not working(d):
+                d -= timedelta(days=1)
+            return datetime.combine(d, time(17), tzinfo=LONDON)
+
+        by_order: dict[str, dict[int, dict]] = {}
+        for e in events:
+            by_order.setdefault(e["order"], {}).setdefault(e["seq"], e)  # first copy wins
+
+        result = {}
+        for order, seqs in by_order.items():
+            state, port_at, pac_last_day = "NEW", None, None
+            rejected, pending = [], []
+            expected = 1
+            for seq in sorted(seqs):
+                if seq != expected:
+                    pending = [s for s in sorted(seqs) if s >= seq]
+                    break
+                expected += 1
+                e = seqs[seq]
+                kind, at = e["type"], e["at"]
+                new_state, new_port = None, port_at
+                if state in TERMINAL:
+                    pass
+                elif kind == "SUBMIT" and state == "NEW":
+                    new_state = "SUBMITTED"
+                elif kind == "VALIDATE" and state == "SUBMITTED":
+                    new_state = "VALIDATED"
+                elif kind == "REJECT" and state in ("SUBMITTED", "VALIDATED"):
+                    new_state = "REJECTED"
+                elif kind == "SCHEDULE" and state in ("VALIDATED", "SCHEDULED"):
+                    p = e.get("port_at")
+                    ok = (p is not None and p > at
+                          and working(p.astimezone(LONDON).date())
+                          and p.astimezone(LONDON).date() <= pac_last_day)
+                    if state == "SCHEDULED" and at >= cutoff(port_at):
+                        ok = False
+                    if ok:
+                        new_state, new_port = "SCHEDULED", p
+                elif kind == "CANCEL" and state in ("SUBMITTED", "VALIDATED"):
+                    new_state = "CANCELLED"
+                elif kind == "CANCEL" and state == "SCHEDULED":
+                    if at < cutoff(port_at):
+                        new_state = "CANCELLED"
+                elif kind == "COMPLETE" and state == "SCHEDULED":
+                    if at >= port_at:
+                        new_state = "PORTED"
+                if new_state is None:
+                    rejected.append(seq)
+                    continue
+                if kind == "SUBMIT":
+                    pac_last_day = at.astimezone(LONDON).date() + timedelta(days=30)
+                state, port_at = new_state, new_port
+            result[order] = {
+                "state": state,
+                "port_at": port_at.astimezone(timezone.utc) if port_at else None,
+                "rejected": rejected,
+                "pending": pending,
+            }
+        return result

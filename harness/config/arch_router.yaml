@@ -21,3 +21,24 @@ routes:
     description: Answering a question using only the provided documents or context
   - name: code_explanation
     description: Explaining what existing code does or how it works
+  # SDLC set (data/sdlc.yaml)
+  - name: stories_and_backlog
+    description: Writing or splitting epics, user stories, acceptance criteria and subtasks for a backlog
+  - name: requirements_review
+    description: Reviewing a requirements document or specification for ambiguities, gaps, conflicts or missing cases
+  - name: architecture_decision
+    description: Choosing between architecture options under constraints and recording the decision and its trade-offs
+  - name: data_api_design
+    description: Designing a database schema or API contract from requirements
+  - name: bug_fix
+    description: Finding and fixing a bug in given code from a symptom, error or failing behaviour
+  - name: refactoring
+    description: Restructuring existing code without changing its behaviour, to meet a constraint such as readability or performance
+  - name: code_and_pr_review
+    description: Reviewing a code change or pull request, or deciding which review comments to act on
+  - name: incident_and_logs
+    description: Analysing logs or a production incident to find the root cause, impact and next steps
+  - name: devops_and_dependencies
+    description: Docker, CI pipelines, Kubernetes, Terraform, dependency upgrades or security-scan findings
+  - name: quick_facts
+    description: A short factual question about a technology, standard or tool

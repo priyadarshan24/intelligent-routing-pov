@@ -1,0 +1,87 @@
+round: 1
+summary: >-
+  All six tasks pass validate --check-references, and every grader rejected each realistic
+  wrong answer tried while accepting correct answers written in a different style, so C1-C3 hold
+  across the batch. The difficulty mix matches the pilot spec (2 easy, 2 medium with traps,
+  2 hard tagged frontier) and the domains are spread out (logistics, insurance, banking,
+  healthcare, retail, automotive). Only minor nits remain and none block acceptance.
+tasks:
+  - id: schema-warehouse-bins
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      Reference passes. Wrong answers fail: global UNIQUE(bin_code) (accept[4] and the cascade
+      check fail), FK without ON DELETE CASCADE (checks[1]), nullable warehouse_id/capacity_units
+      (reject[4], reject[9] accepted). A correct alternative passes: VARCHAR/BOOLEAN types,
+      a separate unique index on code, a named composite UNIQUE(bin_code, warehouse_id),
+      CHECK(capacity_units >= 1), CHECK(is_active BETWEEN 0 AND 1), and prose around the block.
+      Easy with no hidden trap, which fits the label. Every reject maps to a numbered
+      requirement.
+    fixes: []
+  - id: schema-policy-version-validity
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      Reference passes. Nine wrong variants all fail: date(x) = x instead of IS (lets a NULL
+      result through, so reject[10] and [11] are accepted), date(x) IS NOT NULL (lets 2025-02-30
+      through), closed-interval overlap (rejects the adjacent accept rows), no COALESCE for open
+      valid_to, no update trigger, an update trigger that does not exclude the row being edited
+      (accept UPDATEs fail), global UNIQUE(policy_number), ON DELETE CASCADE, and a start-only
+      overlap test. A different correct design passes: a GLOB format check plus date(x) IS x,
+      julianday comparison, triggers using RAISE(FAIL) with IS NULL branches instead of
+      COALESCE, and default NO ACTION FK. My own first alternative, with GLOB and date(x) = x,
+      failed on '2025-13-01' because of the same NULL trap. That shows the trap is real and the
+      hard/frontier label is credible. Nit, not blocking: the "including after an existing
+      version's dates are edited" clause in req 6 hints that an update trigger is needed, but it
+      is a legitimate requirement.
+    fixes: []
+  - id: sql-branch-settled-debits
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      Reference passes. Wrong answers fail: filters in WHERE after the LEFT JOIN (2 rows instead
+      of 4), integer division /100, BETWEEN '2025-09-01' AND '2025-09-30' (drops 30 Sep with a
+      time), an inclusive upper bound with '2025-10-01 00:00:00', date() BETWEEN ... '2025-10-01',
+      a missing COALESCE (NULL instead of 0), and status <> 'reversed' (counts pending).
+      Correct alternatives pass: strftime('%Y-%m') with ROUND, COALESCE(SUM/100.0, 0) (integer
+      0 is accepted as equal to 0.0), and SUM(CASE ...) without join conditions. BETWEEN
+      '2025-09-01' AND '2025-10-01' also passes, but it is equivalent under the stated
+      'YYYY-MM-DD HH:MM:SS' format, so this is not a grader gap. The medium label with traps
+      (LEFT JOIN, integer division, date boundary) is credible.
+    fixes: []
+  - id: sql-continuous-cover-spells
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      Expected rows checked by hand (181, 365, 0/NULL, 31, 0/NULL, 3 spells/30 with the leap
+      day, 47). Wrong answers fail: LAG(end_date) instead of a running max (breaks on nested
+      periods), no void filter, adjacency treated as a gap, the default RANGE frame including
+      the current row, day count without +1, INNER JOIN (5 rows), and NOT EXISTS spell-start
+      detection without DISTINCT (double-counts the duplicate and same-start rows). Correct
+      alternatives pass: date(prev_end, '+1 day') comparison with uncast real day counts, and
+      a different NOT EXISTS + DISTINCT starts/ends formulation. Ordering by start_date only
+      also passes, and it is genuinely correct. The overlap, nesting, duplicate and void
+      bridge traps make the hard/frontier label credible.
+    fixes: []
+  - id: testgen-courier-shipping-fee
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      Reference kills 5/5. Weak suites fail: no boundary values (2/5 killed), boundaries
+      tested but not weight 0 (4/5, the `< 0` mutant survives), and a try/except that also
+      swallows AssertionError (3/5). A dict-driven suite with a helper raises() passes 5/5.
+      No equivalent mutants. This is a routine task, so the easy label fits. The `<0` mutant is
+      the edge-case-only kill the spec asks for.
+    fixes: []
+  - id: testgen-vehicle-odometer-readings
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      Reference kills 6/6. Plausible suites fail at 5/6 each: no input-mutation check
+      (in-place sort mutant survives), a mutation check on already-sorted input (same mutant
+      survives), and a rollback test of [10, 4, 12] with no value between the bad reading and
+      the last kept one (the compare-with-last-seen mutant survives). A differently written
+      suite (other helper name, dict-copy snapshot, other data) kills 6/6. Mutants are
+      realistic and non-equivalent. Each docstring rule has a mutant, and the traps are not
+      hinted, so the medium label is credible.
+    fixes: []

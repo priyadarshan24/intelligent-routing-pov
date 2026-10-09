@@ -1,0 +1,93 @@
+round: 1
+summary: >-
+  Five clean, realistic bug_fix tasks; validate --check-references passes, every
+  reference passes its tests, and all 20 plausible wrong answers I wrote fail while
+  differently written correct fixes pass. The one blocking issue is in
+  bugfix-territory-rights-checks: its last assert needs a snapshot of the windows at build
+  time, which the prompt never asks for, so a valid fix of both bugs fails. At batch level
+  the mix is 1 easy and 4 medium with no hard task, because Haiku 5.5 passed both probed
+  tasks. The relabels are honest, but this batch adds nothing to the ~30% hard target,
+  so later bug_fix chunks need to make up for it.
+tasks:
+  - id: bugfix-council-postcode-format
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      Reference passes. Wrong answers fail: fixed split s[:3] fails "M1 1AE"; special-casing
+      len==5 and keeping s[:4] otherwise fails "B33 8TH" (6 chars). A correct alternative
+      ("".join(raw.split()), compact[:-3]/[-3:], prose around the block) passes. The easy
+      label fits: one clear bug, no hidden trap, and the ticket gives the failing input.
+      Not a duplicate of the pilot bugfix-statement-page-count (floor vs ceil division)
+      despite both being index/count slips.
+    fixes: []
+  - id: bugfix-itinerary-shared-warnings
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      Reference passes. The trap is real and tested: `warnings = warnings or []` fails
+      (a caller's empty list is not returned: `r is w`). Copying the caller's list fails too.
+      Changing `<` to `<=` fails on the exactly-45-minute connection. A correct alternative
+      (Optional typing, index loop, different local name) passes. The medium + trap/edge_case
+      labels are right, and the concurrency tag matches the spec's "shared mutable default"
+      example. It differs from the pilot generator-exhaustion task and from the
+      late-binding task in this batch.
+    fixes: []
+  - id: bugfix-territory-rights-checks
+    verdict: revise
+    failed_checks: [C3]
+    evidence: >-
+      Reference passes, and the grader catches both planted bugs: default-arg binding that
+      keeps `< end` fails "end date is inclusive", and `<=` that keeps late binding fails
+      IE 15 June. Default-arg lambdas and functools.partial both pass. But a fix that
+      binds only the territory key and reads the dict lazily
+      (`lambda day, t=territory: windows[t][0] <= day <= windows[t][1]`) fixes both
+      reported bugs and meets every documented rule, yet fails the final assert
+      ("checks must not change when the feed dict is reused"). Nothing in the prompt or
+      docstring says the windows are snapshotted or that the caller mutates the dict
+      later. The difficulty (medium, one reported bug plus one hidden inclusive-end bug)
+      is credible.
+    fixes:
+      - >-
+        Either delete the last two test lines (`w["GB"] = ...` and its assert), or state
+        the requirement in the prompt. For example, add to the docstring: "The checks use
+        the windows as they are when build_rights_checks is called; the caller reuses
+        `windows` for the next feed refresh." Then keep the assert.
+  - id: bugfix-benefit-payment-dates
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      Reference passes. I checked the 2027-28 UK bank-holiday dates (Easter 28 Mar 2027,
+      12 Jul Mon, St Andrew's 30 Nov Tue, the Christmas/New Year substitute days, Scottish
+      summer holiday on 2 Aug) and the expected payment dates in the asserts; all correct.
+      Each planted bug is killed by its own wrong answer:
+      - ISO strings kept: fails the isinstance/membership assert.
+      - NI left unmapped (raises): fails at load.
+      - `.get(..., "england-and-wales")` fallback kept: fails on 'ireland'.
+      - Lower-casing the nation: fails on 'England' (the docstring says other values raise).
+      - One-shot step-back: fails the Leeds Easter Monday -> 25 Mar case.
+      - Month drift from the previous start: fails the 31 Jan series.
+      A differently structured correct module (strptime, divmod month arithmetic,
+      while-True step back) passes. The medium relabel after two Haiku passes is consistent
+      with the spec. Prompt is 3.4k chars, within limits. "DEF-1" and "DEF-2" are invented
+      labels, not real ticket keys.
+    fixes: []
+  - id: bugfix-subtitle-ad-retime
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      Reference passes, and I hand-checked the tick arithmetic: 2,702,745/90 = 30030.5 rounds
+      to 30031; two breaks of 1,351,305 add to 30029.0 in total, but 30030 when each is
+      rounded separately. Every wrong variant fails:
+      - Python round(): fails r1 (rounds the half to even).
+      - Floor: fails r1.
+      - Rounding each break separately: fails r2.
+      - `<` instead of `<=`: fails the reported cue.
+      - No final re-sort: fails the overlap test.
+      - out.sort() on the full tuple: fails the stated tie rule.
+      - In-place breaks.sort(): fails the input-mutation check.
+      - The original walking loop with only the rounding fixed: fails back-to-back ads.
+      A Decimal ROUND_HALF_UP version with a different structure, and int(x/90 + 0.5),
+      both pass. The docstring states the rounding rule exactly, and the SCTE-35 90 kHz
+      break_duration detail is realistic (C8 ok). The medium relabel and removing the
+      frontier tag after two Haiku passes is consistent with the spec.
+    fixes: []

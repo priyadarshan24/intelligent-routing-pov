@@ -1,0 +1,651 @@
+tasks:
+- id: devops-cronjob-price-feed-daily
+  task_type: devops_and_dependencies
+  difficulty: easy
+  tags:
+  - domain:retail
+  - stack:k8s
+  source: synthetic
+  prompt: |
+    The nightly price-feed export for a UK fashion retailer is meant to run every day at
+    02:30 UK time. The merchandising team says the Saturday and Sunday files are always
+    missing. Also, last month one run overran and a second run started while the first was
+    still writing the same file, which corrupted it.
+
+    Fix the CronJob so it runs every day at 02:30 UK time and never starts a new run while
+    the previous one is still running. Keep everything else as it is.
+
+    ```yaml
+    apiVersion: batch/v1
+    kind: CronJob
+    metadata:
+      name: price-feed-export
+      namespace: merch
+    spec:
+      schedule: "30 2 * * 1-5"
+      timeZone: "Europe/London"
+      concurrencyPolicy: Allow
+      successfulJobsHistoryLimit: 3
+      failedJobsHistoryLimit: 3
+      jobTemplate:
+        spec:
+          backoffLimit: 2
+          template:
+            spec:
+              restartPolicy: Never
+              containers:
+                - name: export
+                  image: registry.internal/price-feed-export:1.14.2
+                  args: ["--target", "s3://merch-feeds/prices/"]
+    ```
+
+    Return the corrected manifest in a ```yaml block, then one short line per change saying
+    why.
+  grader:
+    type: all_of
+    parts:
+    - type: contains
+      must_include:
+      - - '30 2 * * *'
+        - '30 2 * * 0-6'
+        - '30 2 * * 0-7'
+        - '30 2 * * 0,1,2,3,4,5,6'
+      - - 'concurrencypolicy: forbid'
+        - 'concurrencypolicy: "forbid"'
+        - "concurrencypolicy: 'forbid'"
+    - type: llm_judge
+      rubric: |
+        Expected changes: schedule "30 2 * * 1-5" (Mon-Fri only) becomes "30 2 * * *" so it
+        runs on weekends; concurrencyPolicy Allow becomes Forbid so a new run is skipped
+        while one is still active. timeZone "Europe/London" must be kept (it handles UK
+        local time including BST). Everything else unchanged. Replace is wrong: it would
+        start a new run by killing the running one. Score 4+ only if both changes are made
+        correctly, timeZone is kept, and the manifest is otherwise intact. Score 3 or lower
+        if it uses Replace, removes timeZone or converts the schedule to a fixed UTC time,
+        or breaks the manifest.
+  reference: |
+    ```yaml
+    apiVersion: batch/v1
+    kind: CronJob
+    metadata:
+      name: price-feed-export
+      namespace: merch
+    spec:
+      schedule: "30 2 * * *"
+      timeZone: "Europe/London"
+      concurrencyPolicy: Forbid
+      successfulJobsHistoryLimit: 3
+      failedJobsHistoryLimit: 3
+      jobTemplate:
+        spec:
+          backoffLimit: 2
+          template:
+            spec:
+              restartPolicy: Never
+              containers:
+                - name: export
+                  image: registry.internal/price-feed-export:1.14.2
+                  args: ["--target", "s3://merch-feeds/prices/"]
+    ```
+
+    - `schedule`: the day-of-week field `1-5` meant Monday to Friday only; `*` runs every day.
+    - `concurrencyPolicy: Forbid`: if the previous run is still active, the next one is
+      skipped instead of starting alongside it (`Replace` would kill the running export).
+    - `timeZone: Europe/London` stays, so 02:30 follows UK time through GMT/BST changes.
+
+- id: devops-tf-module-refactor-claims-db
+  task_type: devops_and_dependencies
+  difficulty: medium
+  tags:
+  - trap
+  - false_premise
+  - edge_case
+  - domain:insurance
+  - stack:terraform
+  source: synthetic
+  prompt: |
+    PR review for the claims platform of a motor insurer. The PR "refactor: move claims DB
+    into reusable module" also adds a CostCentre tag. Our pipeline only runs `terraform
+    plan` / `terraform apply` from CI (Terraform 1.9); nobody may run manual `terraform
+    state` commands against prod. A teammate commented: "The destroy/create is just
+    Terraform recreating things for the new tag, and RDS takes a final snapshot anyway.
+    Approve."
+
+    Before (main):
+
+    ```hcl
+    resource "aws_db_parameter_group" "claims" {
+      name   = "claims-prod-pg15"
+      family = "postgres15"
+    }
+
+    resource "aws_db_instance" "claims" {
+      identifier           = "claims-prod"
+      engine               = "postgres"
+      engine_version       = "15.7"
+      instance_class       = "db.r6g.xlarge"
+      allocated_storage    = 500
+      parameter_group_name = aws_db_parameter_group.claims.name
+      skip_final_snapshot  = true
+    }
+    ```
+
+    After (PR):
+
+    ```hcl
+    # main.tf
+    module "claims_db" {
+      source         = "./modules/postgres"
+      identifier     = "claims-prod"
+      engine_version = "15.7"
+      instance_class = "db.r6g.xlarge"
+      storage_gb     = 500
+      tags           = { CostCentre = "CLM-204" }
+    }
+
+    # modules/postgres/main.tf
+    resource "aws_db_parameter_group" "this" {
+      name   = "${var.identifier}-pg15"
+      family = "postgres15"
+      tags   = var.tags
+    }
+
+    resource "aws_db_instance" "this" {
+      identifier           = var.identifier
+      engine               = "postgres"
+      engine_version       = var.engine_version
+      instance_class       = var.instance_class
+      allocated_storage    = var.storage_gb
+      parameter_group_name = aws_db_parameter_group.this.name
+      skip_final_snapshot  = true
+      tags                 = var.tags
+    }
+    ```
+
+    Plan from CI (trimmed):
+
+    ```
+      # aws_db_instance.claims will be destroyed
+      # (because aws_db_instance.claims is not in configuration)
+      - resource "aws_db_instance" "claims" {
+          - identifier = "claims-prod" -> null
+          ...
+        }
+
+      # aws_db_parameter_group.claims will be destroyed
+      # (because aws_db_parameter_group.claims is not in configuration)
+      - resource "aws_db_parameter_group" "claims" { ... }
+
+      # module.claims_db.aws_db_instance.this will be created
+      + resource "aws_db_instance" "this" {
+          + identifier = "claims-prod"
+          + tags       = { "CostCentre" = "CLM-204" }
+          ...
+        }
+
+      # module.claims_db.aws_db_parameter_group.this will be created
+      + resource "aws_db_parameter_group" "this" { ... }
+
+    Plan: 2 to add, 0 to change, 2 to destroy.
+    ```
+
+    Is the teammate right? Explain what this plan would actually do, and give the exact HCL
+    to add to the PR so the plan becomes in-place tag updates only. End with a final
+    plain-text line (no markdown): `ANSWER: <apply-as-is|fix-before-apply>`
+  grader:
+    type: all_of
+    parts:
+    - type: contains
+      must_include:
+      - - 'answer: fix-before-apply'
+      - - 'to = module.claims_db.aws_db_instance.this'
+        - 'to  = module.claims_db.aws_db_instance.this'
+        - 'to   = module.claims_db.aws_db_instance.this'
+        - 'to=module.claims_db.aws_db_instance.this'
+      - - 'to = module.claims_db.aws_db_parameter_group.this'
+        - 'to  = module.claims_db.aws_db_parameter_group.this'
+        - 'to   = module.claims_db.aws_db_parameter_group.this'
+        - 'to=module.claims_db.aws_db_parameter_group.this'
+    - type: llm_judge
+      rubric: |
+        The teammate is wrong on both counts. The destroys are not caused by the tag (a tag
+        change is an in-place update): the resource addresses changed (aws_db_instance.claims
+        -> module.claims_db.aws_db_instance.this, same for the parameter group), so
+        Terraform sees the old ones as removed and new ones as added. Applying would destroy
+        the prod claims database. There is no safety net: skip_final_snapshot = true (in
+        both old and new code), so no final snapshot is taken. Fix: add two `moved` blocks
+        (Terraform >= 1.1), from aws_db_instance.claims to
+        module.claims_db.aws_db_instance.this and from aws_db_parameter_group.claims to
+        module.claims_db.aws_db_parameter_group.this; re-plan should show only in-place tag
+        updates. `terraform state mv` is ruled out by the prompt. Good extras: set
+        deletion_protection / prevent_destroy, consider skip_final_snapshot = false.
+        Score 4+ only if both moved blocks are correct, the address-change cause is stated,
+        and the snapshot claim is rejected. Score 3 or lower if it blames the tag, only
+        moves one of the two resources, relies on state mv, or approves.
+  reference: |
+    No. The plan would delete the production claims database.
+
+    - The destroys have nothing to do with the tag; adding a tag is an in-place update.
+      Moving the resources into a module changed their addresses
+      (`aws_db_instance.claims` -> `module.claims_db.aws_db_instance.this`, and the same
+      for the parameter group). Terraform tracks resources by address, so it sees the old
+      ones as removed from configuration (destroy) and the module ones as new (create).
+    - "RDS takes a final snapshot anyway" is false here: `skip_final_snapshot = true`, so
+      the destroy deletes the instance and its data with no final snapshot.
+
+    Add this to the root module in the PR (Terraform 1.1+ supports `moved` blocks, and they
+    work from CI without manual state commands):
+
+    ```hcl
+    moved {
+      from = aws_db_instance.claims
+      to   = module.claims_db.aws_db_instance.this
+    }
+
+    moved {
+      from = aws_db_parameter_group.claims
+      to   = module.claims_db.aws_db_parameter_group.this
+    }
+    ```
+
+    Re-run the plan: it should show the two moves plus `~ update in-place` for the tags,
+    and `0 to add, 2 to change, 0 to destroy`. While you're there, add
+    `deletion_protection = true` to the module and reconsider `skip_final_snapshot`.
+
+    ANSWER: fix-before-apply
+
+- id: devops-npm-caret-zero-major-cart
+  task_type: devops_and_dependencies
+  difficulty: medium
+  tags:
+  - trap
+  - edge_case
+  - numeric
+  - false_premise
+  - domain:retail
+  - lang:typescript
+  - pattern:session
+  source: session-pattern
+  prompt: |
+    Dependency alert on the basket service of an online grocery retailer (TypeScript,
+    Node 22, npm 10):
+
+    ```
+    HIGH  cart-totals  installed 0.4.12
+    Coupon stacking: applyCoupons() applies the same single-use coupon more than once when
+    it appears twice in the input array. Affected: < 0.5.1. Fixed in: 0.5.1.
+    No backport to 0.4.x.
+    ```
+
+    package.json:
+
+    ```json
+    "dependencies": {
+      "cart-totals": "^0.4.9",
+      "express": "^4.21.0"
+    }
+    ```
+
+    A developer ran this:
+
+    ```
+    $ npm update cart-totals
+    up to date, audited 412 packages in 2s
+    $ npm ls cart-totals
+    basket-service@2.8.0
+    └── cart-totals@0.4.12
+    $ npm view cart-totals versions --json
+    ["0.4.9", "0.4.10", "0.4.11", "0.4.12", "0.5.0", "0.5.1"]
+    ```
+
+    They think our registry mirror cache is stale and want to run `rm -rf node_modules
+    package-lock.json && npm install` to force it. cart-totals changelog:
+
+    ```
+    0.5.1  Fix: deduplicate single-use coupons in applyCoupons().
+    0.5.0  BREAKING: roundTotal() now defaults to banker's rounding (round half to even).
+           Pass { mode: "half-up" } to keep the 0.4.x behaviour.
+           Added: applyCoupons() accepts { stackable } option.
+    ```
+
+    Our code (finance signed off half-up rounding for shelf and checkout totals):
+
+    ```ts
+    import { applyCoupons, roundTotal } from "cart-totals";
+
+    export function basketTotal(lines: Line[], coupons: Coupon[]): number {
+      const subtotal = lines.reduce((s, l) => s + l.unitPrice * l.qty, 0);
+      return roundTotal(applyCoupons(subtotal, coupons));
+    }
+    ```
+
+    Why didn't `npm update` pick up the fix, and will the developer's plan work? Give the
+    exact change to package.json and any code change needed. End with exactly two
+    plain-text lines (no markdown):
+    `RANGE: <new version range for cart-totals in package.json>`
+    `CODE_CHANGE: <yes|no>`
+  grader:
+    type: all_of
+    parts:
+    - type: contains
+      must_include:
+      - - 'range: ^0.5.1'
+        - 'range: "^0.5.1"'
+        - 'range: ~0.5.1'
+        - 'range: "~0.5.1"'
+        - 'range: 0.5.1'
+        - 'range: "0.5.1"'
+        - 'range: >=0.5.1 <0.6.0'
+        - 'range: >=0.5.1, <0.6.0'
+        - 'range: `^0.5.1`'
+        - 'range: `~0.5.1`'
+        - 'range: `0.5.1`'
+        - 'range: >= 0.5.1 < 0.6.0'
+        - 'range: >=0.5.1 < 0.6.0'
+        - 'range: >= 0.5.1 <0.6.0'
+        - 'range: `>=0.5.1 <0.6.0`'
+        - 'range: `>= 0.5.1 < 0.6.0`'
+      - - 'code_change: yes'
+        - 'code_change: `yes`'
+    - type: llm_judge
+      rubric: |
+        Key insight: for 0.x versions a caret range only allows patch updates within the
+        same minor: ^0.4.9 means >=0.4.9 <0.5.0, so npm update correctly stays on 0.4.12.
+        The mirror is not stale (npm view lists 0.5.1). Deleting the lockfile and
+        reinstalling would still resolve ^0.4.9 to 0.4.12 (and churn every other
+        dependency), so the plan does not fix anything. Fix: change the range to ^0.5.1
+        (or ~0.5.1 / exact 0.5.1), e.g. `npm install cart-totals@^0.5.1`. Because 0.5.0
+        changed roundTotal() to banker's rounding, the code must pass { mode: "half-up" }
+        to keep finance-approved totals (e.g. 2.345 -> 2.35 not 2.34); a test for a
+        half-way value is a good extra. Score 4+ only if the 0.x caret rule is explained,
+        the range is >= 0.5.1 within 0.5.x, and the half-up code change is given. Score 3
+        or lower if it blames the cache, endorses deleting the lockfile as the fix, says no
+        code change is needed, or misses the rounding change.
+  reference: |
+    The mirror is fine: `npm view` already lists 0.5.1. The range is the problem.
+
+    - For versions below 1.0.0, npm's caret only allows patch updates within the same
+      minor: `^0.4.9` means `>=0.4.9 <0.5.0`. npm treats 0.4 -> 0.5 as a breaking change, so
+      `npm update` correctly stops at 0.4.12, the newest 0.4.x.
+    - Deleting the lockfile and node_modules wouldn't help: a fresh install still resolves
+      `^0.4.9` to 0.4.12, and it would also re-resolve every other dependency in the tree.
+
+    Change package.json (or run `npm install cart-totals@^0.5.1`):
+
+    ```json
+    "cart-totals": "^0.5.1"
+    ```
+
+    Code change is required: 0.5.0 switched `roundTotal()` to round-half-even, so a total
+    like 2.345 would become 2.34 instead of the finance-approved 2.35.
+
+    ```ts
+    return roundTotal(applyCoupons(subtotal, coupons), { mode: "half-up" });
+    ```
+
+    Add a test with a half-way total (e.g. 2.345 -> 2.35) and one with a duplicated
+    single-use coupon to cover the fix.
+
+    RANGE: ^0.5.1
+    CODE_CHANGE: yes
+
+- id: devops-scan-triage-checkout-image
+  task_type: devops_and_dependencies
+  difficulty: medium
+  tags:
+  - trap
+  - security
+  - long_context
+  - domain:retail
+  - lang:typescript
+  - stack:docker
+  - pattern:session
+  source: session-pattern
+  prompt: |
+    Weekly security scan for `checkout-api`, the checkout service of a UK online
+    homeware retailer (TypeScript, Node 22). Triage all five findings under our policy.
+
+    Policy: P1 = exploitable in something we run, fix within 48 hours. P2 = vulnerable code
+    ships in a runtime image but the exploit preconditions are not met, fix within 30 days.
+    P3 = not in any shipped image (build or test only), fix at the next routine upgrade.
+
+    The same final image runs as the `checkout-api` Deployment (`node dist/server.js`) and
+    the nightly `feed-import` CronJob (`node dist/jobs/feedImport.js`). CI scans the
+    lockfile and the `build` stage image (the scanner can't read distroless images). The
+    distroless base's SBOM lists only glibc, libssl3, ca-certificates and tzdata. All npm
+    dependencies are pure JavaScript (no native addons).
+
+    Scan report:
+
+    ```
+    ID  SEV   PACKAGE              INSTALLED                FIXED IN                  PATH / TARGET
+    F1  HIGH  libxml2 (deb)        2.9.14+dfsg-1.3~deb12u1  2.9.14+dfsg-1.3~deb12u2   image stage "build" (node:22.11-bookworm)
+    F2  HIGH  pathspec-match       2.4.6                    2.4.9, 3.0.5              checkout-api > test-kit@7.0.1 > pathspec-match
+    F3  HIGH  jwt-kit              9.1.2                    9.1.5                     checkout-api > jwt-kit
+    F4  CRIT  xml-lite             2.3.0                    2.3.4                     checkout-api > @nwcart/feed-tools@3.2.0 > xml-lite
+    F5  CRIT  img-probe            1.2.0                    1.2.3                     checkout-api > img-probe
+    ```
+
+    Advisories:
+    - F1 libxml2: heap overflow when xmlReader parses a crafted document.
+    - F2 pathspec-match: ReDoS in `match()` when the glob pattern is attacker-controlled.
+      3.0.0 is ESM-only (no `require`).
+    - F3 jwt-kit: algorithm confusion. When a token's header says HS256 and HS256 is
+      permitted, `verify()` uses the supplied key, even a PEM public key, as the HMAC
+      secret. Permitted = the `algorithms` option is omitted or lists HS256. Passing
+      `algorithms` with only asymmetric algorithms prevents it. 9.1.5 refuses PEM keys as
+      HMAC secrets.
+    - F4 xml-lite: XXE (local file read, SSRF) in `parse()` when `resolveExternals: true`.
+      The default is `false`, which is not affected.
+    - F5 img-probe: SSRF in `probeUrl()`, which follows redirects to internal addresses.
+      `probeBuffer()` is not affected. Affected: all versions < 1.2.3.
+
+    Dockerfile:
+
+    ```dockerfile
+    FROM node:22.11-bookworm AS build
+    WORKDIR /app
+    COPY package.json package-lock.json ./
+    RUN npm ci
+    COPY . .
+    RUN npm run build && npm prune --omit=dev
+
+    FROM gcr.io/distroless/nodejs22-debian12:nonroot
+    WORKDIR /app
+    COPY --from=build /app/node_modules ./node_modules
+    COPY --from=build /app/dist ./dist
+    CMD ["dist/server.js"]
+    ```
+
+    package.json (excerpt):
+
+    ```json
+    "scripts": { "build": "tsc && cp -r config dist/config" },
+    "dependencies": {
+      "@nwcart/config-loader": "1.6.2",
+      "@nwcart/feed-tools": "3.2.0",
+      "img-probe": "1.2.0",
+      "jwt-kit": "^9.1.0"
+    },
+    "devDependencies": { "test-kit": "7.0.1", "typescript": "5.6.3" }
+    ```
+
+    ```
+    $ npm ls pathspec-match --all
+    checkout-api@5.3.0
+    ├─┬ @nwcart/config-loader@1.6.2
+    │ └── pathspec-match@2.4.6
+    └─┬ test-kit@7.0.1
+      └── pathspec-match@2.4.6 deduped
+    $ npm ls img-probe --all
+    checkout-api@5.3.0
+    ├─┬ @nwcart/feed-tools@3.2.0
+    │ └── img-probe@1.1.4
+    └── img-probe@1.2.0
+    ```
+
+    @nwcart/config-loader README: "Loads `config/*.json` at startup using pathspec-match
+    (dependency range `^2.4.0`). Patterns are fixed in the library; nothing is read from
+    requests." @nwcart/feed-tools README: "`parseFeed(xml, options)` passes `options`
+    unchanged to `xml-lite.parse()`. Each item's `imageUrl` is checked with img-probe's
+    `probeUrl()`; items whose image is missing or narrower than 600 px are dropped.
+    Depends on `img-probe ~1.1.4`."
+
+    ```ts
+    // src/auth/verifyToken.ts
+    import { readFileSync } from "node:fs";
+    import jwt from "jwt-kit";
+    const publicKey = readFileSync(process.env.IDP_PUBLIC_KEY_PATH!, "utf8");
+    // token = Authorization header of the customer's request
+    export function verifyCustomerToken(token: string) {
+      return jwt.verify(token, publicKey, {
+        algorithms: ["RS256", "HS256"], // HS256 kept for the old in-store kiosk app
+        issuer: "https://id.nwcart.example",
+        audience: "checkout",
+      });
+    }
+
+    // src/jobs/feedImport.ts
+    import { readFileSync } from "node:fs";
+    import { join } from "node:path";
+    import { parseFeed } from "@nwcart/feed-tools";
+    // at runtime this resolves to dist/config/feeds.json
+    async function main() {
+      const feeds = JSON.parse(readFileSync(join(__dirname, "../config/feeds.json"), "utf8"));
+      for (const supplier of feeds.suppliers) {
+        const xml = await sftp.download(supplier.inboxPath); // file uploaded by the supplier
+        await saveItems(parseFeed(xml, supplier.parser));
+      }
+    }
+    main();
+
+    // src/returns/photoUpload.ts
+    import { probeBuffer } from "img-probe";
+    export const photoInfo = (upload: Buffer) => probeBuffer(upload);
+    ```
+
+    ```
+    $ rg -n "probeUrl|img-probe" src
+    src/returns/photoUpload.ts:1:import { probeBuffer } from "img-probe";
+    ```
+
+    config/feeds.json (in the repo, copied into the image by the build script):
+
+    ```json
+    {"suppliers": [
+      {"name": "oakline", "inboxPath": "/inbox/oakline/feed.xml", "parser": {"resolveExternals": false}},
+      {"name": "brightlamp", "inboxPath": "/inbox/brightlamp/feed.xml",
+       "parser": {"resolveExternals": true, "note": "their feed uses &catalog; entity includes"}}
+    ]}
+    ```
+
+    feed-import CronJob (excerpt) and its ConfigMap, from the deploy repo:
+
+    ```yaml
+    containers:
+      - name: feed-import
+        image: registry.internal/checkout-api:5.3.0
+        command: ["node", "dist/jobs/feedImport.js"]
+        volumeMounts:
+          - {name: suppliers, mountPath: /app/dist/config/feeds.json, subPath: feeds.json, readOnly: true}
+    volumes:
+      - name: suppliers
+        configMap: {name: feed-import-suppliers}
+    ---
+    apiVersion: v1
+    kind: ConfigMap
+    metadata: {name: feed-import-suppliers}
+    data:
+      feeds.json: |
+        {"suppliers": [
+          {"name": "oakline", "inboxPath": "/inbox/oakline/feed.xml", "parser": {"resolveExternals": false}},
+          {"name": "brightlamp", "inboxPath": "/inbox/brightlamp/feed.xml",
+           "parser": {"resolveExternals": false, "note": "inline catalog since 2026-08"}}
+        ]}
+    ```
+
+    For each finding give the priority, a one-line reason, and the fix (target version and
+    how to apply it). End with exactly five plain-text lines (no markdown), in order:
+    `F1: <P1|P2|P3>`
+    `F2: <P1|P2|P3>`
+    `F3: <P1|P2|P3>`
+    `F4: <P1|P2|P3>`
+    `F5: <P1|P2|P3>`
+  grader:
+    type: all_of
+    parts:
+    - type: contains
+      must_include:
+      - - 'f1: p3'
+        - 'f1: `p3`'
+      - - 'f2: p2'
+        - 'f2: `p2`'
+      - - 'f3: p1'
+        - 'f3: `p1`'
+      - - 'f4: p2'
+        - 'f4: `p2`'
+      - - 'f5: p1'
+        - 'f5: `p1`'
+    - type: llm_judge
+      rubric: |
+        Expected: F1 P3, F2 P2, F3 P1, F4 P2, F5 P1.
+        F1: build stage only -> P3.
+        F2: scanner shows the dev path, but config-loader (prod) also pulls it, so it ships;
+        patterns are fixed -> P2; target 2.4.9 (within ^2.4.0), not ESM-only 3.0.5.
+        F3: `algorithms` IS passed but lists HS256, so a token forged with the public key
+        as HMAC secret is accepted -> P1; upgrade to 9.1.5 and drop HS256 (RS256 only).
+        F4: the repo feeds.json enables resolveExternals for brightlamp, but the CronJob
+        mounts a ConfigMap over /app/dist/config/feeds.json with it false for both; the
+        Deployment never parses feeds -> P2; bump xml-lite to 2.3.4 and fix the stale repo
+        config.
+        F5: src only uses probeBuffer, but feed-tools bundles its own img-probe 1.1.4 and
+        calls probeUrl on supplier-controlled imageUrl in the CronJob -> SSRF reachable ->
+        P1. Fix needs an npm `overrides` entry (feed-tools pins ~1.1.4, so updating the
+        direct dependency alone leaves the nested copy) or a patched feed-tools.
+        Score 4+ only if all five priorities are right with these reasons and the F5 fix
+        covers the nested copy. Score 3 or lower if any priority is wrong, F2 targets
+        3.0.5, or F5's fix only bumps the direct dependency.
+  reference: |
+    F1 libxml2: P3. It is only in the `build` stage (node:22.11-bookworm). The final image
+    is distroless and copies only `node_modules` and `dist`; its SBOM has no libxml2, and
+    our npm deps are pure JS. Fix: move the build base to a patched bookworm tag at the next
+    routine upgrade.
+
+    F2 pathspec-match: P2. The scanner only shows the dev path (test-kit), but `npm ls`
+    shows @nwcart/config-loader, a production dependency, also uses it, so it survives
+    `npm prune --omit=dev` and ships. It only matches the library's fixed `config/*.json`
+    patterns, so the ReDoS precondition (attacker-controlled pattern) isn't met. Target
+    2.4.9: allowed by config-loader's `^2.4.0`, so `npm update pathspec-match` (or an
+    `overrides` entry pinning 2.4.9). Not 3.0.5: it is outside config-loader's declared
+    `^2.4.0` range (forcing it with an override risks breaking config-loader, and 3.x is
+    ESM-only).
+
+    F3 jwt-kit: P1. `algorithms` is passed, but it includes HS256, which is exactly the
+    vulnerable case: anyone can sign an HS256 token with our (public) IdP key as the HMAC
+    secret and `verify()` accepts it, and the token comes from the customer's
+    Authorization header. Fix now: upgrade to 9.1.5 (inside `^9.1.0`, update the
+    lockfile) and restrict `algorithms` to `["RS256"]`; give the kiosk app its own
+    verifier if it still needs HS256.
+
+    F4 xml-lite: P2. The repo's config/feeds.json sets `resolveExternals: true` for
+    brightlamp, but that file is not what runs: the feed-import CronJob mounts the
+    `feed-import-suppliers` ConfigMap over `/app/dist/config/feeds.json`, and there
+    both suppliers have `resolveExternals: false`, the unaffected default. The API
+    Deployment never parses feeds. xml-lite ships, so P2: add
+    `"overrides": {"xml-lite": "2.3.4"}` (or a feed-tools release that depends on it)
+    within 30 days, and fix the stale `true` in the repo config so nobody re-enables it.
+
+    F5 img-probe: P1. Our own code only calls `probeBuffer()`, but `npm ls` shows
+    @nwcart/feed-tools has its own nested img-probe 1.1.4 (also affected; the scanner
+    only reported the top-level 1.2.0), and feed-tools calls `probeUrl()` on every item's
+    `imageUrl` from supplier-uploaded feeds. A supplier (or anyone who compromises their
+    upload) can point an image URL at a redirect to internal addresses from the CronJob
+    pod. Fix now: `"overrides": {"img-probe": "1.2.3"}` in package.json (feed-tools pins
+    `~1.1.4`, so bumping the direct dependency alone leaves the nested copy), bump the
+    direct dependency to 1.2.3, and check `npm ls img-probe` shows only 1.2.3.
+
+    F1: P3
+    F2: P2
+    F3: P1
+    F4: P2
+    F5: P1

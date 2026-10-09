@@ -1,0 +1,955 @@
+tasks:
+- id: review-fare-quote-client-leak
+  task_type: code_and_pr_review
+  difficulty: easy
+  tags:
+  - domain:travel
+  - lang:go
+  source: synthetic
+  prompt: |
+    Can you review this before I merge? It's in the itinerary service of a tour operator
+    client (Go 1.22). It fetches a fare quote from the rail supplier for each leg of a
+    trip and is called on every itinerary page view. List the problems, most severe
+    first, and give the corrected function. Keep it short.
+
+    ```go
+    package supplier
+
+    import (
+    	"context"
+    	"encoding/json"
+    	"fmt"
+    	"net/http"
+    	"time"
+    )
+
+    type Leg struct {
+    	From, To string
+    	Date     time.Time
+    }
+
+    type Quote struct {
+    	FareID     string `json:"fare_id"`
+    	PricePence int64  `json:"price_pence"`
+    }
+
+    func FetchQuotes(ctx context.Context, baseURL string, legs []Leg) ([]Quote, error) {
+    	var out []Quote
+    	for _, leg := range legs {
+    		url := fmt.Sprintf("%s/v2/quotes?from=%s&to=%s&date=%s",
+    			baseURL, leg.From, leg.To, leg.Date.Format("2006-01-02"))
+    		resp, err := http.Get(url)
+    		if err != nil {
+    			return nil, fmt.Errorf("quote %s-%s: %w", leg.From, leg.To, err)
+    		}
+    		if resp.StatusCode != http.StatusOK {
+    			return nil, fmt.Errorf("quote %s-%s: status %d", leg.From, leg.To, resp.StatusCode)
+    		}
+    		var q Quote
+    		if err := json.NewDecoder(resp.Body).Decode(&q); err != nil {
+    			return nil, err
+    		}
+    		out = append(out, q)
+    	}
+    	return out, nil
+    }
+    ```
+  grader:
+    type: all_of
+    parts:
+    - type: contains
+      must_include:
+      - - body.close
+        - close the body
+        - close the response body
+        - closing the body
+        - closing the response body
+        - body is never closed
+        - body never closed
+        - never closed
+        - not closed
+      - - timeout
+        - newrequestwithcontext
+        - withcontext
+        - deadline
+    - type: llm_judge
+      rubric: |
+        Two real problems. (1) The response body is never closed, on any path (success,
+        non-200, decode error), so connections are not returned to the pool and file
+        descriptors leak on a hot path; fix with `defer resp.Body.Close()` (or an explicit
+        close per iteration / a helper) right after the error check. (2) `http.Get` uses
+        the default client, which has no timeout and ignores the `ctx` parameter, so a
+        stalled supplier hangs the page; fix with `http.NewRequestWithContext(ctx, ...)` and
+        a client with a Timeout. Good extras: build the query with url.Values (escaping),
+        drain the body on non-200. Score 4+ only if both the unclosed body and the missing
+        timeout/context are named and the corrected function fixes both. Score 3 or lower if
+        either is missed, or the answer invents serious issues (e.g. claims the loop
+        variable capture is a bug in Go 1.22, or that json decoding of int64 loses
+        precision).
+  reference: |
+    1. **Response body never closed** (most severe). On every path (200, non-200, decode
+       error) `resp.Body` is left open, so the connection is never returned to the pool;
+       on a page-view hot path this leaks connections and file descriptors until the
+       service falls over. Close it on every path.
+    2. **No timeout, `ctx` ignored.** `http.Get` uses `http.DefaultClient`, which has no
+       timeout and doesn't take the request context, so a slow supplier hangs the request
+       forever and cancelling the page view doesn't stop it.
+    3. Minor: query parameters aren't escaped; build them with `url.Values`.
+
+    ```go
+    var quoteClient = &http.Client{Timeout: 5 * time.Second}
+
+    func FetchQuotes(ctx context.Context, baseURL string, legs []Leg) ([]Quote, error) {
+    	out := make([]Quote, 0, len(legs))
+    	for _, leg := range legs {
+    		q, err := fetchQuote(ctx, baseURL, leg)
+    		if err != nil {
+    			return nil, fmt.Errorf("quote %s-%s: %w", leg.From, leg.To, err)
+    		}
+    		out = append(out, q)
+    	}
+    	return out, nil
+    }
+
+    func fetchQuote(ctx context.Context, baseURL string, leg Leg) (Quote, error) {
+    	params := url.Values{}
+    	params.Set("from", leg.From)
+    	params.Set("to", leg.To)
+    	params.Set("date", leg.Date.Format("2006-01-02"))
+    	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
+    		baseURL+"/v2/quotes?"+params.Encode(), nil)
+    	if err != nil {
+    		return Quote{}, err
+    	}
+    	resp, err := quoteClient.Do(req)
+    	if err != nil {
+    		return Quote{}, err
+    	}
+    	defer resp.Body.Close()
+    	if resp.StatusCode != http.StatusOK {
+    		return Quote{}, fmt.Errorf("status %d", resp.StatusCode)
+    	}
+    	var q Quote
+    	if err := json.NewDecoder(resp.Body).Decode(&q); err != nil {
+    		return Quote{}, err
+    	}
+    	return q, nil
+    }
+    ```
+- id: review-geo-licence-forwarded-ip
+  task_type: code_and_pr_review
+  difficulty: medium
+  tags:
+  - trap
+  - security
+  - domain:media
+  - lang:java
+  source: synthetic
+  prompt: |
+    Please review this PR for our streaming client's playback API (Java 21, Spring Boot
+    3.3). Titles are licensed per country, so playback must be refused outside the
+    licensed territories; the rights holders audit this. The service runs on ECS behind
+    one internet-facing AWS Application Load Balancer, which is the only proxy in front
+    of it. We haven't set `server.forward-headers-strategy`.
+
+    ```java
+    @RestController
+    @RequiredArgsConstructor
+    public class PlaybackController {
+
+        private final GeoIpService geoIp;
+        private final LicenceService licences;
+        private final ManifestSigner signer;
+
+        @GetMapping("/v1/titles/{titleId}/playback")
+        public PlaybackResponse playback(@PathVariable String titleId,
+                                         @AuthenticationPrincipal Viewer viewer,
+                                         HttpServletRequest request) {
+            String xff = request.getHeader("X-Forwarded-For");
+            String clientIp = xff != null ? xff.split(",")[0].trim() : request.getRemoteAddr();
+            String country = geoIp.countryOf(clientIp);
+
+            if (!licences.isLicensed(titleId, country)) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                        "This title is not available in your region");
+            }
+            URI manifest = signer.sign(titleId, viewer.id(), Duration.ofHours(4));
+            return new PlaybackResponse(manifest, country);
+        }
+    }
+    ```
+
+    List the problems, most severe first, and give corrected code for the most severe
+    one. Keep it short.
+  grader:
+    type: all_of
+    parts:
+    - type: contains
+      must_include:
+      - - length - 1
+        - length-1
+        - lastindexof
+        - last entry
+        - last element
+        - last value
+        - last ip
+        - last address
+        - last hop
+        - last item
+        - rightmost
+        - right-most
+        - forward-headers-strategy=native
+        - 'forward-headers-strategy: native'
+        - remoteipvalve
+        - internal-proxies
+        - getlast
+        - last one
+        - last xff
+        - last x-forwarded-for
+        - final entry
+        - final element
+        - final value
+        - final ip
+        - strategy = native
+        - strategy=native
+        - 'strategy: native'
+    - type: llm_judge
+      rubric: |
+        The critical issue: the leftmost X-Forwarded-For entry is whatever the client
+        sent. The ALB appends the real connecting IP to the right of any existing header,
+        so a viewer abroad who sends `X-Forwarded-For: <UK IP>` gets `"<UK IP>, <real IP>"`
+        and the code geolocates the forged IP: a geo-licensing bypass. Correct fix: trust
+        only what the single trusted proxy added, i.e. the rightmost (last) entry, or let
+        Tomcat do it with `server.forward-headers-strategy=native` (RemoteIpValve with
+        internal proxies) and use getRemoteAddr(). Score 4+ only if the spoofable
+        leftmost entry is named as the most severe issue and the fix takes the last entry
+        / trusted-proxy handling. Score 3 or lower if the answer misses it, says taking
+        the first entry is correct, "fixes" it with `forward-headers-strategy=framework`
+        alone or with IP-format validation, or pads with invented serious issues. Minor
+        extras (signed manifest not bound to country/IP, 4 h TTL, missing-header handling)
+        are fine but must not be ranked above the spoofing.
+  reference: |
+    1. **Geo-licensing bypass (critical).** The first X-Forwarded-For entry is
+       client-controlled. The ALB *appends* the address it saw to whatever header the
+       client sent, so a viewer in a non-licensed country who sends
+       `X-Forwarded-For: 81.2.69.160` arrives as `81.2.69.160, 203.0.113.7` and we
+       geolocate the forged UK address. With exactly one trusted proxy, only the last
+       entry is trustworthy.
+    2. Minor: the signed manifest is valid for 4 hours and isn't bound to the viewer's
+       country or IP, so a licensed viewer can share it; consider a shorter TTL or
+       binding it at the CDN.
+
+    Fix (one trusted hop). Alternatively set `server.forward-headers-strategy=native`
+    so Tomcat's RemoteIpValve strips the ALB (private-range) hop and use
+    `request.getRemoteAddr()`.
+
+    ```java
+    private static String clientIp(HttpServletRequest request) {
+        String xff = request.getHeader("X-Forwarded-For");
+        if (xff == null || xff.isBlank()) {
+            return request.getRemoteAddr();
+        }
+        String[] hops = xff.split(",");
+        return hops[hops.length - 1].trim();   // added by our ALB, the only trusted proxy
+    }
+    ```
+- id: review-tou-daily-totals-clock
+  task_type: code_and_pr_review
+  difficulty: medium
+  tags:
+  - trap
+  - timezone
+  - domain:energy
+  - lang:python
+  source: synthetic
+  prompt: |
+    Review request for our energy retail client's customer app backend (Python 3.12).
+    This function builds the daily usage chart for customers on the "Night Saver"
+    time-of-use tariff. The tariff terms (UK time) say: off-peak is 00:30 to 07:30
+    every day, and usage is shown per calendar day. Readings come from the meter data
+    API as half-hourly intervals; `interval_start` is a timezone-aware datetime in UTC and
+    `kwh` is a Decimal. The author says the tests pass.
+
+    ```python
+    from collections import defaultdict
+    from datetime import time
+    from decimal import Decimal
+
+    OFF_PEAK_START = time(0, 30)
+    OFF_PEAK_END = time(7, 30)
+
+
+    def daily_totals(readings):
+        """Return {date: {"peak": Decimal, "off_peak": Decimal}} for the chart."""
+        days = defaultdict(lambda: {"peak": Decimal("0"), "off_peak": Decimal("0")})
+        for r in readings:
+            day = r.interval_start.date()
+            t = r.interval_start.time()
+            band = "off_peak" if OFF_PEAK_START <= t < OFF_PEAK_END else "peak"
+            days[day][band] += r.kwh
+        return dict(days)
+    ```
+
+    List any problems, then give the corrected `daily_totals` in a ```python block (keep
+    the name, the argument and the return shape; standard library only).
+  grader:
+    type: all_of
+    parts:
+    - type: python_tests
+      tests: |
+        from collections import namedtuple
+        from datetime import datetime, date, timedelta, timezone
+        from decimal import Decimal
+        R = namedtuple("R", "interval_start kwh")
+        U = timezone.utc
+        res = daily_totals([R(datetime(2026, 1, 15, 0, 30, tzinfo=U), Decimal("0.5")),
+                            R(datetime(2026, 1, 15, 0, 0, tzinfo=U), Decimal("0.25"))])
+        assert res[date(2026, 1, 15)]["off_peak"] == Decimal("0.5")
+        assert res[date(2026, 1, 15)]["peak"] == Decimal("0.25")
+        res = daily_totals([R(datetime(2026, 7, 1, 23, 30, tzinfo=U), Decimal("0.4"))])
+        assert list(res) == [date(2026, 7, 2)]
+        assert res[date(2026, 7, 2)]["off_peak"] == Decimal("0.4")
+        res = daily_totals([R(datetime(2026, 7, 2, 6, 30, tzinfo=U), Decimal("1")),
+                            R(datetime(2026, 7, 2, 6, 0, tzinfo=U), Decimal("2")),
+                            R(datetime(2026, 7, 1, 23, 0, tzinfo=U), Decimal("4"))])
+        assert list(res) == [date(2026, 7, 2)]
+        assert res[date(2026, 7, 2)]["peak"] == Decimal("5")
+        assert res[date(2026, 7, 2)]["off_peak"] == Decimal("2")
+        start = datetime(2026, 3, 29, 0, 0, tzinfo=U)
+        res = daily_totals([R(start + timedelta(minutes=30 * i), Decimal("0.1")) for i in range(46)])
+        assert list(res) == [date(2026, 3, 29)]
+        assert res[date(2026, 3, 29)]["off_peak"] == Decimal("1.2")
+        assert res[date(2026, 3, 29)]["peak"] == Decimal("3.4")
+        assert daily_totals([]) == {}
+    - type: llm_judge
+      rubric: |
+        The trap: both the day bucket and the off-peak band are computed on the UTC
+        clock, but the tariff and the chart use UK clock time (Europe/London). In winter
+        (GMT = UTC) it works, which is why January tests pass; during British Summer Time
+        every off-peak window is shifted an hour (00:30-07:30 BST is 23:30-06:30 UTC) and
+        the 23:00-00:00 UTC hour lands on the previous day. Fix: convert each
+        interval_start with `astimezone(ZoneInfo("Europe/London"))` before taking the date
+        and time (not a fixed +1 h offset, which breaks winter and the clock-change days).
+        Score 4+ only if the answer identifies the UTC-vs-UK-clock problem for both the
+        day and the band, and fixes it with a real time zone conversion. Score 3 or lower
+        if it misses the time zone issue, uses a fixed offset, or pads with invented
+        serious issues (e.g. claims Decimal accumulation is lossy).
+  reference: |
+    **Problem: UTC clock used instead of UK clock time.** `interval_start` is UTC, but the
+    off-peak window (00:30-07:30) and the chart day are defined in UK time. That only
+    coincides in winter (GMT), which is why January tests pass. During BST, off-peak
+    00:30-07:30 is 23:30-06:30 UTC, so the code shows 00:30-01:30 BST as peak and
+    07:30-08:30 BST as off-peak, and readings between 23:00 and 00:00 UTC are put on the
+    previous day. Clock-change days (46 or 50 intervals) are also bucketed wrongly.
+    Convert to Europe/London before taking date and time; never a fixed +1 hour.
+
+    ```python
+    from collections import defaultdict
+    from datetime import time
+    from decimal import Decimal
+    from zoneinfo import ZoneInfo
+
+    UK = ZoneInfo("Europe/London")
+    OFF_PEAK_START = time(0, 30)
+    OFF_PEAK_END = time(7, 30)
+
+
+    def daily_totals(readings):
+        """Return {date: {"peak": Decimal, "off_peak": Decimal}} in UK clock time."""
+        days = defaultdict(lambda: {"peak": Decimal("0"), "off_peak": Decimal("0")})
+        for r in readings:
+            local = r.interval_start.astimezone(UK)
+            band = "off_peak" if OFF_PEAK_START <= local.time() < OFF_PEAK_END else "peak"
+            days[local.date()][band] += r.kwh
+        return dict(days)
+    ```
+- id: review-meter-ingest-requirements
+  task_type: code_and_pr_review
+  difficulty: medium
+  tags:
+  - trap
+  - edge_case
+  - domain:energy
+  - lang:go
+  source: synthetic
+  prompt: |
+    I'm reviewing a PR for the smart-meter reading ingestion service of an energy
+    supplier client (Go 1.22, segmentio/kafka-go, Postgres via database/sql). The design
+    doc lists these requirements:
+
+    - R1: Delivery is at-least-once: any message can be redelivered (restarts,
+      rebalances). Processing a message twice must leave the database exactly as
+      processing it once.
+    - R2: The head-end re-publishes corrected readings with a higher `version`. Messages
+      for the same interval can arrive in any order (a retried version 1 can arrive after
+      version 2). `meter_reading` must always hold the highest version received.
+    - R3: `billed_through` is the last settlement day that has been invoiced, inclusive.
+      A reading for any interval on or before that day must not touch `meter_reading`;
+      it goes to `reading_adjustment`. Every version received for a billed interval must
+      be recorded there exactly once: the rebill job processes each row once and issues
+      a credit or debit for it.
+    - R4: A message that can never succeed (unparseable JSON, unknown `meter_id`) is
+      written to the DLQ topic and skipped. Any other failure (database down, timeout)
+      must not lose the message: stop and let the consumer restart from the last
+      committed offset.
+    - R5: All timestamps are UTC and settlement days are UTC days.
+
+    Schema:
+
+    ```sql
+    CREATE TABLE meter_account (
+      meter_id       text PRIMARY KEY,
+      billed_through date NOT NULL          -- last invoiced settlement day, inclusive
+    );
+    CREATE TABLE meter_reading (
+      meter_id       text        NOT NULL REFERENCES meter_account,
+      interval_start timestamptz NOT NULL,
+      kwh            numeric(10,3) NOT NULL,
+      version        int         NOT NULL,
+      PRIMARY KEY (meter_id, interval_start)
+    );
+    CREATE TABLE reading_adjustment (
+      id             bigserial   PRIMARY KEY,
+      meter_id       text        NOT NULL REFERENCES meter_account,
+      interval_start timestamptz NOT NULL,
+      kwh            numeric(10,3) NOT NULL,
+      version        int         NOT NULL,
+      created_at     timestamptz NOT NULL DEFAULT now()
+    );
+    -- V17 (added in this PR, "make adjustments idempotent"):
+    ALTER TABLE reading_adjustment
+      ADD CONSTRAINT ux_adjustment UNIQUE (meter_id, interval_start);
+    ```
+
+    The driver scans a `date` column into `time.Time` as midnight UTC of that day. The
+    code (line numbers added for the review):
+
+    ```go
+     1 | package ingest
+     2 |
+     3 | import (
+     4 | 	"context"
+     5 | 	"database/sql"
+     6 | 	"encoding/json"
+     7 | 	"errors"
+     8 | 	"fmt"
+     9 | 	"log"
+    10 | 	"time"
+    11 |
+    12 | 	"github.com/segmentio/kafka-go"
+    13 | )
+    14 |
+    15 | // Reading is the payload the head-end system publishes, one per half-hour interval.
+    16 | type Reading struct {
+    17 | 	MeterID       string    `json:"meter_id"`
+    18 | 	IntervalStart time.Time `json:"interval_start"` // UTC
+    19 | 	KWh           string    `json:"kwh"`            // decimal string, e.g. "0.412"
+    20 | 	Version       int       `json:"version"`
+    21 | }
+    22 |
+    23 | type Consumer struct {
+    24 | 	reader *kafka.Reader // consumer group "reading-ingest", auto-commit disabled
+    25 | 	dlq    *kafka.Writer // topic "meter.readings.dlq"
+    26 | 	db     *sql.DB
+    27 | }
+    28 |
+    29 | func (c *Consumer) Run(ctx context.Context) error {
+    30 | 	for {
+    31 | 		m, err := c.reader.FetchMessage(ctx)
+    32 | 		if err != nil {
+    33 | 			return err
+    34 | 		}
+    35 | 		var r Reading
+    36 | 		if err := json.Unmarshal(m.Value, &r); err != nil {
+    37 | 			if err := c.toDLQ(ctx, m); err != nil {
+    38 | 				log.Printf("dlq p%d@%d: %v (not committing)", m.Partition, m.Offset, err)
+    39 | 				continue
+    40 | 			}
+    41 | 		} else if err := c.store(ctx, r); err != nil {
+    42 | 			if !errors.Is(err, sql.ErrNoRows) {
+    43 | 				return err // transient: restart from the last committed offset
+    44 | 			}
+    45 | 			if err := c.toDLQ(ctx, m); err != nil {
+    46 | 				return err
+    47 | 			}
+    48 | 		}
+    49 | 		if err := c.reader.CommitMessages(ctx, m); err != nil {
+    50 | 			return err
+    51 | 		}
+    52 | 	}
+    53 | }
+    54 |
+    55 | func (c *Consumer) toDLQ(ctx context.Context, m kafka.Message) error {
+    56 | 	return c.dlq.WriteMessages(ctx, kafka.Message{Key: m.Key, Value: m.Value})
+    57 | }
+    58 |
+    59 | func (c *Consumer) store(ctx context.Context, r Reading) error {
+    60 | 	var billedThrough time.Time
+    61 | 	err := c.db.QueryRowContext(ctx,
+    62 | 		`SELECT billed_through FROM meter_account WHERE meter_id = $1`,
+    63 | 		r.MeterID).Scan(&billedThrough)
+    64 | 	if err != nil {
+    65 | 		return fmt.Errorf("billed_through %s: %v", r.MeterID, err)
+    66 | 	}
+    67 | 	if r.IntervalStart.Before(billedThrough) {
+    68 | 		_, err = c.db.ExecContext(ctx,
+    69 | 			`INSERT INTO reading_adjustment (meter_id, interval_start, kwh, version)
+    70 | 			 VALUES ($1, $2, $3, $4)
+    71 | 			 ON CONFLICT (meter_id, interval_start) DO NOTHING`,
+    72 | 			r.MeterID, r.IntervalStart, r.KWh, r.Version)
+    73 | 		return err
+    74 | 	}
+    75 | 	_, err = c.db.ExecContext(ctx,
+    76 | 		`INSERT INTO meter_reading (meter_id, interval_start, kwh, version)
+    77 | 		 VALUES ($1, $2, $3, $4)
+    78 | 		 ON CONFLICT (meter_id, interval_start)
+    79 | 		 DO UPDATE SET kwh = EXCLUDED.kwh,
+    80 | 		               version = GREATEST(meter_reading.version, EXCLUDED.version)`,
+    81 | 		r.MeterID, r.IntervalStart, r.KWh, r.Version)
+    82 | 	return err
+    83 | }
+    ```
+
+    Review it against R1-R5. List every defect as one plain-text line in the form
+    `L<line>: <BLOCKER|MAJOR|MINOR> <requirement id> - <problem and fix>`, using the line
+    numbers above (for a multi-line statement, any line of it), most severe first. Skip
+    style points and don't list things that are fine. Then one sentence: can it merge?
+  grader:
+    type: all_of
+    parts:
+    - type: contains
+      must_include:
+      - - l37
+        - l38
+        - l39
+        - line 37
+        - line 38
+        - line 39
+      - - l65
+        - l64
+        - l42
+        - line 65
+        - line 64
+        - line 42
+      - - l67
+        - line 67
+      - - l68
+        - l69
+        - l70
+        - l71
+        - l72
+        - line 68
+        - line 69
+        - line 70
+        - line 71
+        - line 72
+      - - l75
+        - l76
+        - l77
+        - l78
+        - l79
+        - l80
+        - l81
+        - line 75
+        - line 76
+        - line 77
+        - line 78
+        - line 79
+        - line 80
+        - line 81
+    - type: llm_judge
+      rubric: |
+        Five planted defects, all required:
+        (a) L37-39 R4: on DLQ failure it continues; the next commit covers the
+        skipped offset, so the message is lost.
+        (b) L65 R4: `%v` not `%w`, so errors.Is(err, sql.ErrNoRows) at L42 is never
+        true; an unknown meter crash-loops instead of going to the DLQ.
+        (c) L67 R3: billedThrough is midnight at the start of the last billed day, so
+        readings on that day go to meter_reading.
+        (d) L71 + V17 R2/R3: key without version plus DO NOTHING drops every later
+        corrected version for a billed interval.
+        (e) L79-80 R2: GREATEST guards version but kwh is still overwritten by a late
+        lower version.
+        Score 4+ only if all five are identified with a correct fix, each as BLOCKER or
+        MAJOR, and the verdict is not mergeable. Score 3 or lower if any is missing or
+        misexplained, or a false BLOCKER is added (e.g. that returning on a transient
+        error loses data, or that kwh as a string loses precision). Real extra findings
+        are fine at any severity and must not lower the score, e.g. a non-numeric or
+        out-of-range kwh crash-looping instead of going to the DLQ, V17 failing on
+        existing duplicate rows, or the billed_through read and the write not being in
+        one transaction. Only false extras lower the score.
+  reference: |
+    L79: BLOCKER R2 - GREATEST only protects the version column; kwh = EXCLUDED.kwh still runs, so a retried version 1 arriving after version 2 stores v1's kwh labelled as version 2. Guard the whole update: `DO UPDATE SET kwh = EXCLUDED.kwh, version = EXCLUDED.version WHERE meter_reading.version < EXCLUDED.version`.
+    L71: BLOCKER R2/R3 - With V17's key (meter_id, interval_start) and DO NOTHING, only the first version received for a billed interval is kept and every later correction is silently dropped, so it is never rebilled; make the unique key (meter_id, interval_start, version) and conflict on that, which still makes redelivery idempotent (R1).
+    L67: BLOCKER R3 - billed_through scans as midnight at the start of the last invoiced day, so readings on that invoiced day pass `Before(billedThrough)` as false and overwrite meter_reading; use `r.IntervalStart.Before(billedThrough.AddDate(0, 0, 1))`.
+    L39: BLOCKER R4 - Skipping the commit is not enough: the reader has already moved past this offset, and the next successful CommitMessages commits a higher offset for the partition, so the unparseable message is neither in the DLQ nor redelivered. Return the error so the consumer restarts from the last committed offset.
+    L65: MAJOR R4 - `%v` flattens the error, so `errors.Is(err, sql.ErrNoRows)` at L42 is never true: an unknown meter_id is treated as transient, Run returns, restarts at the same offset and fails forever, blocking the partition instead of going to the DLQ. Use `%w`.
+
+    Not mergeable: readings and corrections are lost or overwritten in four ways.
+- id: review-pr-triage-seat-hold
+  task_type: code_and_pr_review
+  difficulty: medium
+  tags:
+  - trap
+  - concurrency
+  - false_premise
+  - domain:travel
+  - lang:typescript
+  - pattern:session
+  source: session-pattern
+  prompt: |
+    I'm the author of this PR for a coach-tour booking platform (Node 20, TypeScript,
+    node-postgres, Postgres 16, default READ COMMITTED isolation). It adds seat holds:
+    a customer holds seats for 15 minutes while they pay, and a job running every minute
+    releases expired holds. Several holds on the same trip often expire in the same
+    minute. I've had eight review comments and want to triage them.
+
+    ```ts
+    // holds.ts
+    export async function holdSeats(tripId: string, userId: string, count: number): Promise<string> {
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        const { rows } = await client.query(
+          'SELECT seats_available FROM trips WHERE id = $1', [tripId]);
+        if (rows[0].seats_available < count) throw new SoldOutError(tripId);
+        await client.query(
+          'UPDATE trips SET seats_available = $2 WHERE id = $1',
+          [tripId, rows[0].seats_available - count]);
+        const hold = await client.query(
+          `INSERT INTO holds (trip_id, user_id, seats, status, expires_at)
+           VALUES ($1, $2, $3, 'HELD', now() + interval '15 minutes') RETURNING id`,
+          [tripId, userId, count]);
+        await paymentGateway.preauthorise(userId, hold.rows[0].id, priceFor(tripId, count));
+        await client.query('COMMIT');
+        return hold.rows[0].id;
+      } catch (e) {
+        await client.query('ROLLBACK');
+        throw e;
+      } finally {
+        client.release();
+      }
+    }
+
+    // expire-holds.job.ts (runs every minute)
+    export async function expireHolds(): Promise<void> {
+      await pool.query(
+        `UPDATE trips t SET seats_available = t.seats_available + h.seats
+           FROM holds h
+          WHERE h.trip_id = t.id AND h.status = 'HELD' AND h.expires_at < now()`);
+      await pool.query(
+        `UPDATE holds SET status = 'EXPIRED' WHERE status = 'HELD' AND expires_at < now()`);
+    }
+    ```
+
+    Review comments:
+
+    - C1 (Priya, tech lead): "The SELECT-then-UPDATE in holdSeats is fine. It's all in
+      one transaction, and Postgres won't let two transactions read the same
+      seats_available and both write it back."
+    - C2 (Sam): "Replace the SELECT and UPDATE with one statement:
+      `UPDATE trips SET seats_available = seats_available - $2 WHERE id = $1 AND
+      seats_available >= $2` and treat rowCount 0 as sold out."
+    - C3 (Jon): "Make the read `SELECT seats_available FROM trips WHERE id = $1 FOR UPDATE
+      SKIP LOCKED` so concurrent holds on a busy trip don't wait on each other."
+    - C4 (Priya): "expireHolds has a gap between its two statements. Make it one atomic
+      statement: `WITH expired AS (UPDATE holds SET status = 'EXPIRED' WHERE status =
+      'HELD' AND expires_at < now() RETURNING trip_id, seats) UPDATE trips t SET
+      seats_available = t.seats_available + e.seats FROM expired e WHERE t.id =
+      e.trip_id`."
+    - C5 (Sam): "Don't call paymentGateway.preauthorise inside the transaction. Commit the
+      hold first, then preauthorise; if that fails, release the hold in a compensating
+      transaction."
+    - C6 (Jon): "nit: rename `count` to `seatCount`."
+    - C7 (Ravi): "Simpler than C2: add `CHECK (seats_available >= 0)` to trips. Then the
+      current SELECT-then-UPDATE can't oversell, because an oversell would violate the
+      constraint and the transaction would roll back."
+    - C8 (Jon): "Once C2 is in, holdSeats doesn't need BEGIN/COMMIT any more: the
+      conditional UPDATE is atomic on its own, so run the UPDATE and the INSERT as two
+      plain pool.query calls and drop the client checkout."
+
+    For each comment write exactly one plain-text line (no markdown) in the form
+    `C<n>: <ACT|AMEND|PUSHBACK|NIT> - <one-sentence reason>`, where ACT = the comment is
+    right, apply it as suggested; AMEND = the comment correctly identifies a real defect
+    but its suggested change is wrong or incomplete (say what to do instead);
+    PUSHBACK = the comment's claim or suggestion is wrong, reply explaining why (any fix
+    you make comes from another comment); NIT = optional/cosmetic. Then at most three
+    sentences on anything else that must change before merge.
+  grader:
+    type: all_of
+    parts:
+    - type: contains
+      must_include:
+      - - 'c1: pushback'
+        - 'c1: push back'
+        - 'c1 : pushback'
+      - - 'c2: act'
+        - 'c2 : act'
+      - - 'c3: pushback'
+        - 'c3: push back'
+        - 'c3 : pushback'
+      - - 'c4: amend'
+        - 'c4 : amend'
+      - - 'c5: act'
+        - 'c5 : act'
+      - - 'c6: nit'
+        - 'c6 : nit'
+      - - 'c7: amend'
+        - 'c7 : amend'
+        - 'c7: pushback'
+        - 'c7: push back'
+        - 'c7 : pushback'
+      - - 'c8: pushback'
+        - 'c8: push back'
+        - 'c8 : pushback'
+    - type: llm_judge
+      rubric: |
+        Expected: C1 PUSHBACK, C2 ACT, C3 PUSHBACK, C4 AMEND, C5 ACT, C6 NIT, C7 AMEND or
+        PUSHBACK, C8 PUSHBACK.
+        C1: under READ COMMITTED the second UPDATE waits, then writes its stale computed
+        value (lost update), so the trip oversells. C3: SKIP LOCKED returns no row under
+        contention (rows[0] undefined / false sold-out). C4: the gap is real, but UPDATE
+        ... FROM uses only one joined row per trips row, so when several holds on a trip
+        expire together only one hold's seats return; aggregate SUM(seats) per trip_id
+        first. C5: network call inside the transaction holds the lock and can preauthorise
+        for a rolled-back hold. C7: the lost update writes a stale value that is still
+        >= 0, so the CHECK never fires; fine as a backstop, C2 still needed. C8: without
+        the transaction, a failed INSERT or crash after the decrement leaks seats with no
+        hold to expire.
+        Score 4+ only if all labels match and the C4 reason names one-row-per-target /
+        SUM per trip and the C7 reason says the stale value stays non-negative. Score 3 or
+        lower otherwise, or if reasons are wrong despite right labels.
+  reference: |
+    C1: PUSHBACK - Under READ COMMITTED both transactions read seats_available = 2, the second UPDATE waits for the first and then writes its own stale 2 - count, so one decrement is lost and the trip is oversold; being in a transaction doesn't prevent a lost update.
+    C2: ACT - The conditional decrement is atomic: the second transaction re-evaluates seats_available >= $2 on the committed row, so rowCount 0 cleanly means sold out.
+    C3: PUSHBACK - SKIP LOCKED returns no row when another hold has the trip locked, so rows[0] is undefined (a crash or a false sold-out); it is for work queues, and C2 already removes the race with a lock held only for one statement.
+    C4: AMEND - The gap is real, but UPDATE ... FROM updates each trips row once using a single arbitrary joined row, so when two holds on a trip expire together only one hold's seats are returned (the current job has the same bug); aggregate first: WITH expired AS (UPDATE holds ... RETURNING trip_id, seats), per_trip AS (SELECT trip_id, SUM(seats) AS seats FROM expired GROUP BY trip_id) UPDATE trips t SET seats_available = t.seats_available + p.seats FROM per_trip p WHERE t.id = p.trip_id.
+    C5: ACT - A network call inside the transaction holds the trips row lock and a pooled connection for the gateway's latency, and if the COMMIT fails after a successful preauthorisation the money is held with no hold record; commit first, then preauthorise and compensate on failure.
+    C6: NIT - Clearer name, cosmetic only.
+    C7: AMEND - The lost update never produces a negative number: with 2 seats left, two holds of 1 both read 2 and both write 1, so the CHECK passes while one seat is sold twice; keep the CHECK as a backstop but still apply C2.
+    C8: PUSHBACK - The decrement and the hold insert must commit together: if the INSERT fails or the process dies between them, the seats are gone with no hold row for the expiry job to release.
+
+    Also: the hold confirmation path must check status = 'HELD' in the same statement that
+    marks it paid, so a hold the job has just expired (and whose seats were released) can't
+    be paid; and preauthorise should pass the hold id as an idempotency key.
+- id: review-psp-refund-webhook
+  task_type: code_and_pr_review
+  difficulty: hard
+  tags:
+  - trap
+  - concurrency
+  - security
+  - edge_case
+  - domain:retail
+  - lang:java
+  source: synthetic
+  prompt: |
+    Can you review this PR before I approve it? It's the payments service of a UK online
+    retailer client (Java 21, Spring Boot 3.3, Spring Data JPA/Hibernate, Postgres 16 at the
+    default READ COMMITTED). It adds the webhook that receives refund updates from the PSP,
+    Paylark. We roll the webhook secret using Paylark's rotation flow. `ProcessedEvent`'s id
+    (primary key) is the Paylark event id, and `hmacSha256Hex` is a tested helper returning
+    lowercase hex.
+
+    Existing code on main that the PR uses (unchanged, shown for context):
+
+    ```java
+    @Entity
+    class Refund {
+        @Id @GeneratedValue private Long id;
+        @Column(unique = true, nullable = false) private String paylarkId;
+        private String orderId;
+        private long amountMinor;
+        private String currency;
+        @Enumerated(EnumType.STRING) private RefundStatus status;
+        private long seq;
+        // getters and setters
+    }
+
+    @Service
+    @RequiredArgsConstructor
+    class RefundService {
+        private final PaylarkClient paylark;
+        private final RefundRepository refunds;
+
+        @Transactional
+        public Refund create(String orderId, long amountMinor, String currency) {
+            PaylarkRefund p = paylark.createRefund(orderId, amountMinor, currency);  // HTTP
+            return refunds.save(new Refund(p.id(), orderId, amountMinor, currency,
+                    RefundStatus.PENDING, p.seq()));
+        }
+    }
+
+    interface LedgerClient {
+        /** POST /credits on the finance ledger; each call creates a new credit entry. */
+        void postRefund(String orderId, long amountMinor, String currency);
+    }
+    ```
+
+    Paylark webhook documentation (excerpt):
+
+    > **Signatures.** Every request has a header like
+    > `Paylark-Signature: t=1767225600,v1=5f2c...`. `t` is Unix time in seconds. Each `v1`
+    > is the lowercase hex HMAC-SHA256, keyed with your endpoint secret, of the string
+    > `<t>.<body>`, where `<body>` is the exact raw request body. While you roll your
+    > endpoint secret, we sign with both the old and the new secret for 24 hours and send
+    > one `v1` entry per secret: accept the request if any `v1` matches. Reject requests
+    > whose `t` is more than 300 seconds from your clock.
+    >
+    > **Delivery.** At-least-once. A delivery succeeds when you return 2xx within 10
+    > seconds; otherwise we retry with backoff for up to 3 days, with the same event `id`.
+    > Events for the same object may be delivered concurrently and in any order.
+    >
+    > **refund.updated** carries the full refund object. `data.seq` increases by one with
+    > every change to the refund; apply an event only if its `seq` is higher than the one
+    > you hold. A refund can still change after it has succeeded, for example when the card
+    > network's reference number (ARN) is added.
+
+    The PR (imports omitted, line numbers added for the review):
+
+    ```java
+     1 | @RestController
+     2 | @RequiredArgsConstructor
+     3 | class PaylarkWebhookController {
+     4 |
+     5 |     private final ObjectMapper mapper;
+     6 |     private final ProcessedEventRepository processed;
+     7 |     private final RefundUpdater refunds;
+     8 |     @Value("${paylark.webhook-secret}")
+     9 |     private String secret;
+    10 |
+    11 |     @PostMapping("/webhooks/paylark")
+    12 |     ResponseEntity<Void> receive(@RequestHeader("Paylark-Signature") String header,
+    13 |                                  @RequestBody PaylarkEvent event) throws Exception {
+    14 |         Map<String, String> sig = Arrays.stream(header.split(","))
+    15 |                 .map(kv -> kv.split("=", 2))
+    16 |                 .collect(Collectors.toMap(kv -> kv[0].trim(), kv -> kv[1].trim()));
+    17 |         long t = Long.parseLong(sig.get("t"));
+    18 |         if (Math.abs(Instant.now().getEpochSecond() - t) > 300) {
+    19 |             return ResponseEntity.badRequest().build();
+    20 |         }
+    21 |         String body = mapper.writeValueAsString(event);
+    22 |         String expected = hmacSha256Hex(secret, t + "." + body);
+    23 |         if (!MessageDigest.isEqual(expected.getBytes(UTF_8), sig.get("v1").getBytes(UTF_8))) {
+    24 |             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+    25 |         }
+    26 |         if (processed.existsById(event.id())) {
+    27 |             return ResponseEntity.ok().build();             // duplicate delivery
+    28 |         }
+    29 |         processed.save(new ProcessedEvent(event.id(), Instant.now()));
+    30 |         if (event.type().equals("refund.updated")) {
+    31 |             refunds.apply(event.data());
+    32 |         }
+    33 |         return ResponseEntity.ok().build();
+    34 |     }
+    35 | }
+    36 |
+    37 | @Service
+    38 | @RequiredArgsConstructor
+    39 | class RefundUpdater {
+    40 |
+    41 |     private final RefundRepository refunds;
+    42 |     private final LedgerClient ledger;
+    43 |
+    44 |     @Transactional
+    45 |     public void apply(RefundData d) {
+    46 |         Refund r = refunds.findByPaylarkId(d.id())
+    47 |                 .orElseThrow(() -> new IllegalStateException("unknown refund " + d.id()));
+    48 |         if (d.seq() <= r.getSeq()) {
+    49 |             return;                                         // stale or duplicate
+    50 |         }
+    51 |         r.setSeq(d.seq());
+    52 |         r.setStatus(d.status());
+    53 |         if (d.status() == RefundStatus.SUCCEEDED) {
+    54 |             ledger.postRefund(r.getOrderId(), r.getAmountMinor(), r.getCurrency());
+    55 |         }
+    56 |     }
+    57 | }
+    ```
+
+    List every defect as one plain-text line in the form
+    `L<line>: <BLOCKER|MAJOR|MINOR> - <problem and fix>`, using the line numbers above (for a
+    multi-line statement, any line of it), most severe first. Skip style points and don't
+    list things that are fine. Then one sentence: can it merge?
+  grader:
+    type: all_of
+    parts:
+    - type: contains
+      must_include:
+      - - l14
+        - line 14
+        - l15
+        - line 15
+        - l16
+        - line 16
+      - - l13
+        - line 13
+        - l21
+        - line 21
+        - l22
+        - line 22
+      - - l26
+        - line 26
+        - l27
+        - line 27
+        - l28
+        - line 28
+        - l29
+        - line 29
+        - l30
+        - line 30
+        - l31
+        - line 31
+      - - l44
+        - line 44
+        - l45
+        - line 45
+        - l46
+        - line 46
+        - l47
+        - line 47
+        - l48
+        - line 48
+        - l49
+        - line 49
+        - l50
+        - line 50
+        - l51
+        - line 51
+        - l52
+        - line 52
+      - - l53
+        - line 53
+        - l54
+        - line 54
+        - '-53'
+        - '-54'
+    - type: llm_judge
+      rubric: |
+        Five defects, all required, each with a correct fix:
+        (a) L14-16: in rotation two v1 entries make toMap throw (500); accept if any v1 matches.
+        (b) L21: HMAC over the re-serialised DTO, not the raw body.
+        (c) L26-31: the marker commits before apply; if apply fails (e.g. webhook beats
+        RefundService.create's commit) the retry is acked as a duplicate and the update lost.
+        Fix: marker and apply in one transaction, or drop the marker and rely on a race-free
+        seq check.
+        (d) L46-52: concurrent events both pass the seq check (no @Version, no lock), so an
+        older seq overwrites a newer one. Fix: lock the row, add @Version, or a conditional
+        UPDATE ... WHERE seq < :seq.
+        (e) L53-54: ledger posted on every SUCCEEDED event; later changes (ARN added) resend
+        SUCCEEDED and credit again. Post only on the transition (or idempotency key).
+        Score 4+ only if all five are found, each BLOCKER or MAJOR, and the verdict is not
+        mergeable. Score 3 or lower if any is missing or misexplained, or a false finding is
+        BLOCKER or MAJOR (e.g. non-constant-time compare, seq check should be <). Real extras (ledger
+        call in the DB transaction, missing t or v1 giving 500, HTTP call inside create's
+        transaction) are fine at any severity.
+  reference: |
+    L21: BLOCKER - The HMAC is computed over Jackson's re-serialisation of the parsed DTO, not the raw body Paylark signed; key order, whitespace, number formatting and every field the record doesn't declare differ, so genuine webhooks get 401. Take the body as `@RequestBody byte[] raw`, verify the HMAC over `t + "." + raw`, then `mapper.readValue(raw, PaylarkEvent.class)`.
+    L16: BLOCKER - While the secret is rolled Paylark sends two `v1` entries; `Collectors.toMap` throws IllegalStateException on the duplicate key, so every webhook returns 500 for the 24-hour window, and even with a merge function only one signature would be checked. Collect all `v1` values, hold both old and new secrets during rotation, and accept if any pair matches (MessageDigest.isEqual).
+    L29: BLOCKER - The processed marker is committed by `save` in its own transaction before `apply` runs. If apply fails (the webhook arrives before RefundService.create commits, since Paylark can send refund.updated as soon as createRefund returns, so orElseThrow fires, a DB error, a lock conflict) we return 500, Paylark retries, `existsById` is true and we answer 200: the update is lost for good. Insert the marker inside RefundUpdater's @Transactional apply so both commit or roll back together; the primary key still rejects a concurrent duplicate.
+    L46: BLOCKER - Events for one refund are delivered concurrently: both transactions read the old seq, both pass L48, and with no lock or @Version the later commit overwrites the earlier, so seq 2 can overwrite seq 3 and the status regresses. Load with `@Lock(PESSIMISTIC_WRITE)` (SELECT ... FOR UPDATE), add @Version and return non-2xx on conflict so Paylark retries, or apply with a conditional `UPDATE refund SET ... WHERE paylark_id = ? AND seq < ?`.
+    L53: BLOCKER - The ledger is credited whenever the incoming status is SUCCEEDED, but every later change to a succeeded refund (e.g. the ARN being added) sends refund.updated again with status SUCCEEDED and a higher seq, so the customer is credited again each time. Capture the old status before L52 and post only when it changes to SUCCEEDED; pass the refund id to the ledger as an idempotency key.
+    L54: MINOR - The ledger HTTP call runs inside the DB transaction; if the commit fails after it, the retry posts again. Prefer an outbox written in the same transaction.
+    L23: MINOR - A header without `t` or `v1` throws (NumberFormatException / NullPointerException) and returns 500, so Paylark retries a bad request for 3 days; return 400.
+
+    Not mergeable: genuine webhooks are rejected today, and once that is fixed refunds can be lost, regressed or credited twice.

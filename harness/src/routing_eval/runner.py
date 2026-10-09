@@ -16,7 +16,7 @@ from typing import Callable
 
 from .config import Catalog, ModelSpec, Setup
 from .dataset import Task
-from .graders import grade
+from .graders import grade, grade_quality, quality_dims
 from .providers import Completion, Provider
 
 ProviderFor = Callable[[str], Provider]  # provider name -> Provider
@@ -46,7 +46,7 @@ def _model_used(setup: Setup, catalog: Catalog, provider_name: str,
 
 
 def run_task(task: Task, setup: Setup, catalog: Catalog, provider_for: ProviderFor,
-             judge_model: str) -> dict:
+             judge_model: str, quality: bool = True) -> dict:
     provider_name, model_id = call_target(setup, catalog)
     record: dict = {
         "setup": setup.name,
@@ -70,22 +70,86 @@ def run_task(task: Task, setup: Setup, catalog: Catalog, provider_for: ProviderF
         if used is None:
             record["warning"] = f"unpriced model {completion.invoked_model_id}"
 
-        judge_spec = catalog[judge_model]
-
-        def judge(prompt: str) -> Completion:
-            return provider_for(judge_spec.provider).complete(judge_spec.model_id, prompt,
-                                                              max_tokens=4000)
-
-        result = grade(task, completion.text, judge)
-        record.update(score=result.score, passed=result.passed, grade_detail=result.detail)
-        if result.judge_completion:
-            jc = result.judge_completion
-            record["judge_model"] = judge_model
-            record["judge_cost_usd"] = judge_spec.cost(jc.input_tokens, jc.output_tokens)
+        record.update(judge_answer(task, completion.text, catalog, provider_for, judge_model,
+                                   quality))
     except Exception as exc:  # recorded and retried on the next run
         record["error"] = f"{type(exc).__name__}: {exc}"
         record["traceback"] = traceback.format_exc(limit=5)
     return record
+
+
+JUDGE_MAX_TOKENS = 16000  # room for a reasoning judge to think before it answers
+
+
+def judge_answer(task: Task, output: str, catalog: Catalog, provider_for: ProviderFor,
+                 judge_model: str, quality: bool = True) -> dict:
+    """Grade fields for one answer: correctness, plus quality for quality-scored categories.
+
+    When the correctness grader calls the judge, the same call rates quality; otherwise
+    (objective graders, or a judge skipped because an objective part failed) a separate
+    quality-only call is made."""
+    judge_spec = catalog[judge_model]
+
+    def judge(prompt: str) -> Completion:
+        return provider_for(judge_spec.provider).complete(judge_spec.model_id, prompt,
+                                                          max_tokens=JUDGE_MAX_TOKENS)
+
+    dims = quality_dims(task.task_type) if quality else None
+    result = grade(task, output, judge, dims)
+    fields: dict = {"score": result.score, "passed": result.passed,
+                    "grade_detail": result.detail}
+    calls = [result.judge_completion] if result.judge_completion else []
+    rated = result.quality
+    if dims and rated is None:
+        rated, qc = grade_quality(task, output, judge, dims)
+        calls.append(qc)
+    if rated:
+        fields.update(quality=rated["score"], quality_dims=rated["dims"],
+                      quality_reason=rated["reason"])
+    if calls:
+        fields["judge_model"] = judge_model
+        fields["judge_cost_usd"] = sum(judge_spec.cost(c.input_tokens, c.output_tokens,
+                                                       c.cache_read_tokens) for c in calls)
+    return fields
+
+
+GRADE_FIELDS = ("score", "passed", "grade_detail", "quality", "quality_dims",
+                "quality_reason", "judge_model", "judge_cost_usd")
+
+
+def rejudge_setup(tasks: list[Task], src: Path, out_dir: Path, catalog: Catalog,
+                  provider_for: ProviderFor, judge_model: str, *, concurrency: int = 4,
+                  quality: bool = True, on_record: Callable[[dict], None] | None = None) -> Path:
+    """Re-grade saved answers (no answering-model calls) into ``out_dir``, keeping the
+    answers and their costs. Resumable like ``run_setup``."""
+    by_id = {t.id: t for t in tasks}
+    saved = [r for r in latest_records(src).values() if not r.get("error") and r["task_id"] in by_id]
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out_path = out_dir / src.name
+    done = {r["task_id"] for r in load_results(out_path) if not r.get("error")}
+    lock = threading.Lock()
+
+    def one(r: dict) -> dict:
+        record = {k: v for k, v in r.items() if k not in GRADE_FIELDS}
+        record.update(error=None, rejudged_from=str(src))
+        record.pop("traceback", None)
+        try:
+            record.update(judge_answer(by_id[r["task_id"]], r["output_text"], catalog,
+                                       provider_for, judge_model, quality))
+        except Exception as exc:
+            record["error"] = f"{type(exc).__name__}: {exc}"
+        return record
+
+    with ThreadPoolExecutor(max_workers=concurrency) as pool, out_path.open("a") as out:
+        futures = [pool.submit(one, r) for r in saved if r["task_id"] not in done]
+        for future in as_completed(futures):
+            record = future.result()
+            with lock:
+                out.write(json.dumps(record) + "\n")
+                out.flush()
+            if on_record:
+                on_record(record)
+    return out_path
 
 
 def _completion_fields(c: Completion) -> dict:
@@ -96,6 +160,7 @@ def _completion_fields(c: Completion) -> dict:
 
 def run_setup(tasks: list[Task], setup: Setup, catalog: Catalog, provider_for: ProviderFor,
               out_dir: Path, *, judge_model: str | None = None, concurrency: int = 4,
+              quality: bool = True,
               on_record: Callable[[dict], None] | None = None) -> Path:
     out_dir.mkdir(parents=True, exist_ok=True)
     out_path = out_dir / f"{setup.name}.jsonl"
@@ -105,7 +170,8 @@ def run_setup(tasks: list[Task], setup: Setup, catalog: Catalog, provider_for: P
 
     with ThreadPoolExecutor(max_workers=concurrency) as pool, out_path.open("a") as out:
         futures = [pool.submit(run_task, t, setup, catalog, provider_for,
-                               judge_model or catalog.judge_model) for t in pending]
+                               judge_model or catalog.judge_model, quality)
+                   for t in pending]
         for future in as_completed(futures):
             record = future.result()
             with lock:

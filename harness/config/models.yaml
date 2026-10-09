@@ -42,7 +42,19 @@ models:
     cache_write_per_mtok: 5.00
 
   # Same Claude models via the Anthropic API (key from ANTHROPIC_API_KEY).
-  # Anthropic first-party list prices, USD per 1M tokens (checked 2026-09-25).
+  # Anthropic first-party list prices, USD per 1M tokens (checked 2026-09-25; Haiku 5.5 and
+  # Sonnet 5.5 cache reads re-checked 2026-10-09 on platform.claude.com pricing page).
+  # Haiku 5.5: prices below are for prompts up to 100k tokens (over that: 0.50 / 2.50);
+  # every task here is far below that.
+  api-claude-haiku-5-5:
+    provider: anthropic
+    model_id: claude-haiku-5-5
+    tier: cheapest
+    input_per_mtok: 0.10
+    output_per_mtok: 0.50
+    cache_read_per_mtok: 0.01
+    cache_write_per_mtok: 0.125
+
   api-claude-haiku-4-5:
     provider: anthropic
     model_id: claude-haiku-4-5
@@ -58,7 +70,7 @@ models:
     tier: mid
     input_per_mtok: 2.00
     output_per_mtok: 10.00
-    cache_read_per_mtok: 0.20
+    cache_read_per_mtok: 0.10
     cache_write_per_mtok: 2.50
 
   api-claude-opus-5-5:
@@ -69,6 +81,17 @@ models:
     output_per_mtok: 20.00
     cache_read_per_mtok: 0.20
     cache_write_per_mtok: 5.00
+
+  # LLM judge (OpenAI, Responses API; key from OPENAI_API_KEY). A judge from another vendor
+  # avoids Claude grading Claude. Prices: developers.openai.com/api/docs/pricing, 2026-10-09.
+  # Reasoning tokens are billed as output.
+  openai-gpt-6-1-sol:
+    provider: openai
+    model_id: gpt-6.1-sol
+    tier: judge
+    input_per_mtok: 2.00
+    output_per_mtok: 10.00
+    cache_read_per_mtok: 0.10
 
   # The two models behind Bedrock's default Anthropic prompt router
   # (default-prompt-router/anthropic.claude:1). Legacy list prices; verify on Bedrock pricing.
@@ -101,8 +124,10 @@ models:
     input_per_mtok: 4.00
     output_per_mtok: 20.00
 
-# Model used by the llm_judge grader. Keep it fixed for the whole PoV so scores are comparable.
-# Same model either way; switched to the Anthropic API on 2026-10-07 because Bedrock model
-# access is blocked by a billing issue. Use claude-opus-5-5 for the Bedrock route.
+# Model used by the llm_judge grader and the quality rating. Keep it fixed so scores compare.
+# History: Opus 5.5 (Bedrock, then the Anthropic API from 2026-10-07) graded runs up to and
+# including sdlc-pilot. From 2026-10-09 the judge is OpenAI gpt-6.1-sol, so Claude answers
+# aren't graded by a Claude model (self-preference) and judging costs about half.
+# Re-grade older runs with `routing-eval rejudge` to compare like with like.
 judge:
-  model: api-claude-opus-5-5
+  model: openai-gpt-6-1-sol
