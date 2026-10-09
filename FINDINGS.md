@@ -5,6 +5,46 @@ reproduced. Treat early entries as directional: the dataset is still small.
 
 ---
 
+## 2026-10-09 — OpenRouter Auto Router picks by cost tier, not by prompt
+
+**Setup:** OpenRouter Auto (`openrouter/auto`), limited with `allowed_models` to our exact
+baseline models (`anthropic/claude-haiku-4.5`, `claude-sonnet-5.5`, `claude-opus-5.5`), so no
+stand-ins. It answers the prompt itself, so each request asked for 1 output token to read
+the pick from the response `model`, then replayed our saved answer. Router metadata gives the
+task type it classified. Prompts were sent to OpenRouter and the picked provider. Total spend
+for all six settings: $0.10. Offline replay on run `w1-api`. Reproduce (needs
+`OPENROUTER_API_KEY`):
+`cd harness && uv run routing-eval replay --run-name w1-api --router openrouter-auto`
+
+| Setting | Picks (Haiku / Sonnet / Opus) | Matches oracle | Correct | Cost |
+|---|---|---|---|---|
+| default (no tier) | 2 / 22 / 0 | 9 / 24 | 83% | $0.441 |
+| `low`, `medium` | 0 / 24 / 0 | 9 / 24 | 88% | $0.463 (= always Sonnet) |
+| `high` | 0 / 3 / 21 | 1 / 24 | 96% | $0.896 |
+| `xhigh`, `max` | 0 / 0 / 24 | 0 / 24 | 96% | $0.906 (= always Opus) |
+
+Reference: always Haiku 62% / $0.084, oracle 100% / $0.296.
+
+### Observations
+
+1. **Among our three models it is a tier switch, not a per-prompt router.** It classifies each
+   prompt well enough (`code:debugging`, `code:sql_database`, `content_writing`, ...), but the
+   most-spent-on model is the same for every task type: Sonnet at `low` / `medium`, Opus at
+   `high` and above (except SQL, which stays on Sonnet at `high`). The prompt's difficulty
+   doesn't change the pick.
+2. **It never picks Haiku on purpose.** The only two Haiku picks (default setting) had no task
+   type: classification was unavailable and it fell back to a default. Market spend favours
+   Sonnet even for routine tasks Haiku handles.
+3. **"Popular" isn't "needed".** Routing by what other users spend on reproduces the market's
+   default model; it can't capture the saving from sending easy tasks to a cheaper model.
+   It may do more with a wider pool (other vendors), but that wasn't our question.
+4. **Tier is a band, not a ceiling:** `low` excludes models cheaper than the band, which is why
+   `low` picks Sonnet over Haiku.
+5. **Gotcha:** OpenRouter also lists `anthropic/claude-haiku-5.5` at $0.10 / $0.50 per million
+   tokens (10x cheaper than Haiku 4.5). Not in our baseline; worth adding as a cheap tier.
+
+---
+
 ## 2026-10-09 — Jev (TypeSafe) is the first router that ranks difficulty better than random
 
 **Setup:** TypeSafe's Jev (`jev-1.13`, called through OpenRouter's System One API, prompts

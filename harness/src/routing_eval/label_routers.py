@@ -171,6 +171,67 @@ class NotDiamondPicker:
         return self.to_setup[result.providers[0].model]
 
 
+class OpenRouterAutoPicker:
+    """OpenRouter's Auto Router, limited to our models. Its label is the model it picked.
+
+    The router answers the prompt itself, so each request asks for one output token: enough to
+    read ``model`` from the response at the cost of the prompt's input tokens. ``cost_tier``
+    is OpenRouter's band (low / medium / high / xhigh / max; none behaves roughly like low).
+    """
+
+    direct = True
+
+    def __init__(self, cost_tier: str | None = None,
+                 config_path: Path = CONFIG_DIR / "openrouter_auto.yaml", fetch=None):
+        key = os.environ.get("OPENROUTER_API_KEY")
+        if not key:
+            raise ProviderConfigError(
+                "OpenRouter Auto needs OPENROUTER_API_KEY (prompts are sent to OpenRouter)")
+        from .jev import _urllib_fetch
+
+        self.config = yaml.safe_load(config_path.read_text())
+        self.to_setup = self.config["models"]
+        self.cost_tier = cost_tier
+        self.name = self.cache_name = "openrouter-auto" + (f"-{cost_tier}" if cost_tier else "")
+        self._key, self._fetch = key, fetch or _urllib_fetch
+        self.last_extra: dict = {}
+
+    def label(self, task: Task) -> str:
+        plugin = {"id": "auto-router", "allowed_models": list(self.to_setup)}
+        if self.cost_tier:
+            plugin["cost_tier"] = self.cost_tier
+        messages = ([{"role": "system", "content": task.system}] if task.system else []) + [
+            {"role": "user", "content": task.prompt}]
+        body = json.dumps({"model": "openrouter/auto", "max_tokens": 1, "messages": messages,
+                           "plugins": [plugin]}).encode()
+        headers = {"Authorization": f"Bearer {self._key}", "Content-Type": "application/json",
+                   "X-OpenRouter-Metadata": "enabled"}   # adds the task type it classified
+        status, raw = self._fetch(self.config["url"], headers, body, self.config["timeout_s"])
+        if status != 200:
+            raise RuntimeError(f"OpenRouter error {status}: {raw[:300]!r}")
+        reply = json.loads(raw)
+        picked = reply["model"]
+        if picked not in self.to_setup:   # allowed_models ignored: don't guess, stop
+            raise RuntimeError(f"OpenRouter Auto picked {picked}, outside our models")
+        self.last_extra = {"or_task_type": _find_key(reply.get("openrouter_metadata"), "task_type"),
+                           "or_cost_usd": (reply.get("usage") or {}).get("cost")}
+        return self.to_setup[picked]
+
+
+def _find_key(node, key: str):
+    """First value under ``key`` anywhere in nested dicts/lists (None if absent)."""
+    if isinstance(node, dict):
+        if key in node:
+            return node[key]
+        node = list(node.values())
+    if isinstance(node, list):
+        for item in node:
+            found = _find_key(item, key)
+            if found is not None:
+                return found
+    return None
+
+
 def make_labeller(name: str) -> Labeller | None:
     """A label router by name, or None if ``name`` is a score router.
 
@@ -184,6 +245,10 @@ def make_labeller(name: str) -> Labeller | None:
     if name == "jev":
         from .jev import JevPicker
         return JevPicker()
+    if name == "openrouter-auto":
+        return OpenRouterAutoPicker()
+    if name.startswith("openrouter-auto-"):
+        return OpenRouterAutoPicker(name.removeprefix("openrouter-auto-"))
     if name == "notdiamond":
         return NotDiamondPicker()
     if name.startswith("notdiamond-"):
@@ -205,7 +270,8 @@ def label_tasks(tasks: list[Task], labeller: Labeller, cache: Path) -> dict[str,
                 started = time.perf_counter()
                 route = labeller.label(task)
                 record = {"task_id": task.id, "route": route,
-                          "label_ms": (time.perf_counter() - started) * 1000}
+                          "label_ms": (time.perf_counter() - started) * 1000,
+                          **getattr(labeller, "last_extra", {})}
                 labels[task.id] = record
                 out.write(json.dumps(record) + "\n")
     return labels

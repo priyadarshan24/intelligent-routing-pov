@@ -54,8 +54,10 @@ plan in [PLAN.md](PLAN.md).
   - [x] **Jev (TypeSafe AI)** via OpenRouter: score AUC 0.65 (first above random); at 80% to
         Sonnet, 96% correct at $0.447 vs always-Sonnet 88% at $0.463. Choice question weaker
         (71%). Re-check on the larger dataset (FINDINGS.md)
-  - [ ] OpenRouter Auto Router (popularity-based; read the pick with a tiny max output, then replay;
-        same OPENROUTER_API_KEY as Jev)
+  - [x] OpenRouter Auto Router: a cost-tier switch among our models (Sonnet at low/medium, Opus
+        at high+), never Haiku by choice (FINDINGS.md)
+  - [ ] Add Claude Haiku 5.5 (on OpenRouter at $0.10 / $0.50 per million tokens) to the
+        baseline as a cheaper tier, and re-run the oracle
   - [ ] Label routers with difficulty-aware routes (e.g. "complex SQL with window functions" → Sonnet)
   - [ ] Re-run RouteLLM replays on the larger dataset, and for Haiku vs Sonnet
   - Non-router alternatives: effort sweep, Anthropic advisor tool, prompt caching

@@ -27,7 +27,7 @@ git clone git@github.com:sahajsoft/intelligent-routing-pov.git
 cd intelligent-routing-pov/harness
 
 uv sync --extra plots --extra routellm --extra arch --extra notdiamond   # Python 3.12 from .python-version
-uv run pytest -q                                      # expect: 71 passed (offline, no keys)
+uv run pytest -q                                      # expect: 74 passed (offline, no keys)
 uv run routing-eval validate --check-references   # dataset sane? reference answers pass?
 ```
 
@@ -132,7 +132,7 @@ the recommended model, so **no Claude calls are made**. There are two kinds of r
 | Kind | Picks between | Routers |
 |---|---|---|
 | **Score routers** | Two models (`--weak`, `--strong`) | `random`, `routellm-bert`, `routellm-mf`, `jev-score` |
-| **Label routers** | Any number (`--models`, default Haiku, Sonnet, Opus) | `task-type`, `arch-router`, `notdiamond`, `jev` |
+| **Label routers** | Any number (`--models`, default Haiku, Sonnet, Opus) | `task-type`, `arch-router`, `notdiamond`, `jev`, `openrouter-auto` |
 
 ### 6a. Score routers (two models)
 
@@ -202,6 +202,18 @@ uv run routing-eval replay --run-name w1-api --router jev
 Model descriptions, the "how demanding" levels and the instructions are in `config/jev.yaml`.
 The call goes straight to Jev's API (no jev-router / LiteLLM needed) with the full prompt.
 
+**OpenRouter Auto** answers the prompt itself, so the harness asks for a 1-token answer to read
+its pick, then replays our saved answer. Same `OPENROUTER_API_KEY` as Jev; about $0.02 per run
+of 24 prompts:
+
+```bash
+uv run routing-eval replay --run-name w1-api --router openrouter-auto          # its default
+uv run routing-eval replay --run-name w1-api --router openrouter-auto-high     # cost tier: low | medium | high | xhigh | max
+```
+
+Allowed models (our exact baseline models) are in `config/openrouter_auto.yaml`. The task type
+OpenRouter classified is saved with each label in `results/<run>/router_labels/`.
+
 ### Reading the output
 
 0. **Labels** (label routers only): how often the guessed task type was right.
@@ -235,6 +247,8 @@ score or label again.
 | Jev score (0.5 threshold) | Haiku / Sonnet | 58% | 75% | $0.358 |
 | Jev score, 80% to Sonnet | Haiku / Sonnet | | 96% | $0.447 |
 | Jev choice | Haiku / Sonnet / Opus | 58% | 71% | $0.350 |
+| OpenRouter Auto (default) | Haiku / Sonnet / Opus | 38% | 83% | $0.441 |
+| OpenRouter Auto `high` | Haiku / Sonnet / Opus | 4% | 96% | $0.896 |
 
 ## 7. Record the results
 
@@ -257,6 +271,7 @@ wasted money, wrong answers, and bottom line vs the oracle, plus the command to 
 | Not Diamond `400 Provider ... not recognized` | Model name it doesn't support, or wrong spelling (`claude-sonnet-4.6` uses a dot) | Check its supported-models page; update `config/notdiamond.yaml` |
 | `Cannot start: Not Diamond needs NOT_DIAMOND_API_KEY` | Key not set in this shell | Step 2 |
 | `Cannot start: Jev needs OPENROUTER_API_KEY or TYPESAFE_API_KEY` | Key not set in this shell | Step 2 |
+| `OpenRouter Auto picked ..., outside our models` | `allowed_models` not applied (e.g. wrong plugin id or model ID) | Check the IDs in `config/openrouter_auto.yaml` against openrouter.ai/models |
 | `Can't read level probabilities from Jev answer` | Jev's reply format differs from what the parser expects | Share the printed answer; adjust `level_probabilities` in `src/routing_eval/jev.py` |
 | `Cannot start: router 'random' picks between two models` | Score router run without a model pair | Add `--weak` and `--strong` |
 | Torch or transformers fail to install | Wrong Python version | Keep Python 3.12 (`.python-version`); run `uv sync` again |
@@ -273,6 +288,7 @@ wasted money, wrong answers, and bottom line vs the oracle, plus the command to 
 | 6: MF | Under 1 cent (OpenAI embeddings) |
 | 6: Not Diamond | Under 1 cent per run ($0.05 per million tokens routed) |
 | 6: Jev | Input tokens only; each reply reports its cost (see the `typesafe/jev-1.13` page on OpenRouter) |
+| 6: OpenRouter Auto | About $0.01–0.03 per setting (prompt input tokens + 1 output token) |
 
 Costs grow roughly in line with the number of tasks. A 300-task dataset would be about $27
 for the baseline.

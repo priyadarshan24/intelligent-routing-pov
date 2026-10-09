@@ -1,0 +1,11 @@
+# OpenRouter Auto Router: picks a model per prompt from what OpenRouter users spend on for that
+# task type (~30 types, trailing 7 days), within a cost band. It calls the model itself, so we
+# ask for a 1-token answer just to read its pick, then replay our saved answer for that model.
+# Prompts are sent to OpenRouter (and the picked provider). Key: OPENROUTER_API_KEY.
+url: https://openrouter.ai/api/v1/chat/completions
+timeout_s: 60
+# Restricts the router to our baseline models (exact OpenRouter IDs), so there are no stand-ins.
+models:
+  anthropic/claude-haiku-4.5: api-cheap
+  anthropic/claude-sonnet-5.5: api-mid
+  anthropic/claude-opus-5.5: api-strong

@@ -41,6 +41,7 @@ into a decision framework for clients.
 | RouteLLM BERT / MF (pretrained) | Rank prompts worse than random on engineering tasks |
 | Task-type rule / Arch-Router 1.5B | Arch-Router labels 24/24 task types right, but "task type → model" only reaches 79% correct, below Sonnet-only |
 | Not Diamond (commercial) | Default mode: Sonnet-level correctness (88%) at 56% more cost than always-Sonnet; no setting beats always-Sonnet |
+| OpenRouter Auto | Limited to our models, the cost tier picks the model (Sonnet or Opus for every task); never Haiku by choice |
 | Jev (TypeSafe, emerging) | First router to rank difficulty better than random (AUC 0.65); its best setting matches Sonnet-level quality but saves little |
 
 The potential saving is real, but none of the off-the-shelf routers captures it yet.

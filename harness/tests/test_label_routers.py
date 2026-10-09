@@ -166,3 +166,45 @@ def test_direct_picks_are_used_as_is(run_dir):
     easy = {t.id for t in TASKS if t.difficulty == "easy"}
     assert set(v.picks.values()) == {"fake-cheap"}
     assert v.agree == len(easy) and len(v.wrong) == 24 - len(easy)
+
+
+def test_openrouter_auto_reads_pick_with_one_token(monkeypatch):
+    from routing_eval.label_routers import OpenRouterAutoPicker, make_labeller
+
+    monkeypatch.setenv("OPENROUTER_API_KEY", "or-key")
+    sent = []
+
+    def fetch(url, headers, body, timeout):
+        sent.append({"url": url, "headers": headers, "body": json.loads(body)})
+        reply = {"model": "anthropic/claude-opus-5.5", "usage": {"cost": 0.0001},
+                 "openrouter_metadata": {"pipeline": [{"stage": "router",
+                                                       "data": {"task_type": "code:debugging"}}]}}
+        return 200, json.dumps(reply).encode()
+
+    picker = OpenRouterAutoPicker("high", fetch=fetch)
+    assert picker.label(TASKS[0]) == "api-strong"
+    body = sent[0]["body"]
+    assert body["model"] == "openrouter/auto" and body["max_tokens"] == 1
+    assert body["plugins"] == [{"id": "auto-router", "cost_tier": "high", "allowed_models": [
+        "anthropic/claude-haiku-4.5", "anthropic/claude-sonnet-5.5", "anthropic/claude-opus-5.5"]}]
+    assert sent[0]["headers"]["X-OpenRouter-Metadata"] == "enabled"
+    assert picker.last_extra == {"or_task_type": "code:debugging", "or_cost_usd": 0.0001}
+    assert make_labeller("openrouter-auto").cost_tier is None
+    assert make_labeller("openrouter-auto-max").name == "openrouter-auto-max"
+
+
+def test_openrouter_auto_stops_on_a_model_outside_ours(monkeypatch):
+    from routing_eval.label_routers import OpenRouterAutoPicker
+
+    monkeypatch.setenv("OPENROUTER_API_KEY", "or-key")
+    picker = OpenRouterAutoPicker(fetch=lambda *a: (200, b'{"model": "openai/gpt-5.1"}'))
+    with pytest.raises(RuntimeError, match="outside our models"):
+        picker.label(TASKS[0])
+
+
+def test_extra_fields_are_cached_with_labels(tmp_path):
+    class WithExtra(TaskTypeLabeller):
+        last_extra = {"note": "x"}
+
+    labels = label_tasks(TASKS[:1], WithExtra(), tmp_path / "l.jsonl")
+    assert labels[TASKS[0].id]["note"] == "x"

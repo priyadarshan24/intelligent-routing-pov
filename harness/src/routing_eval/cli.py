@@ -338,7 +338,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--router", required=True,
                    help="two models: random | routellm-bert | routellm-mf | jev-score; "
                         "any number of models: task-type | arch-router | jev | notdiamond"
-                        "[-cost|-latency|-0..10]")
+                        "[-cost|-latency|-0..10] | openrouter-auto[-low|-medium|-high|-xhigh|-max]")
     p.add_argument("--weak", help="two-model routers: weak setup, e.g. api-cheap")
     p.add_argument("--strong", help="two-model routers: strong setup, e.g. api-strong")
     p.add_argument("--models", nargs="+", default=["api-cheap", "api-mid", "api-strong"],

@@ -111,6 +111,7 @@ Output adds a line on label accuracy; per-task labels and picks go to `picks.csv
 |---|---|
 | `task-type` | The true task type (a perfect labeller): the simple DIY rule |
 | `jev` | TypeSafe's Jev picks among our models from their descriptions in `config/jev.yaml` (no stand-ins). Needs `OPENROUTER_API_KEY` or `TYPESAFE_API_KEY`; **sends every prompt to OpenRouter / TypeSafe** |
+| `openrouter-auto[-low\|-medium\|-high\|-xhigh\|-max]` | OpenRouter's Auto Router, limited to our models in `config/openrouter_auto.yaml` (suffix = cost tier). Asks for 1 output token to read the pick. Needs `OPENROUTER_API_KEY`; **sends every prompt to OpenRouter** |
 | `notdiamond[-cost\|-latency\|-0..10]` | Not Diamond's pre-trained router picks the model itself (suffix = its tradeoff setting). Needs `NOT_DIAMOND_API_KEY` and `uv sync --extra notdiamond`; **sends every prompt to Not Diamond**. Model mapping in `config/notdiamond.yaml` |
 | `arch-router` | Katanemo Arch-Router 1.5B guesses the type from the prompt; routes in `config/arch_router.yaml`. Needs `uv sync --extra arch`; downloads ~3 GB once, runs locally. Licence needs a commercial agreement for commercial use |
 
