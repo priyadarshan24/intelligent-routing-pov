@@ -201,6 +201,29 @@ def cmd_oracle(args) -> int:
     return 0
 
 
+def cmd_combine(args) -> int:
+    from .combine import combine_runs
+    from .runner import load_results
+
+    task_ids = {t.id for t in load_tasks(Path(args.data))} if args.data else None
+    try:
+        written = combine_runs(RESULTS_DIR, args.runs, args.out, args.judge_pass, task_ids)
+    except ValueError as exc:
+        print(f"Cannot combine: {exc}", file=sys.stderr)
+        return 2
+    if not written:
+        print("No setup is present in every run.", file=sys.stderr)
+        return 1
+    bar = f", judge pass bar {args.judge_pass:g}" if args.judge_pass is not None else ""
+    print(f"combined {args.runs}{bar} -> {RESULTS_DIR / args.out}")
+    for setup, path in written.items():
+        records = load_results(path)
+        print(f"  {setup:16} {len(records):3d} tasks, "
+              f"{sum(r['passed'] for r in records):3d} passed (majority)")
+    print(f"next: routing-eval oracle --run-name {args.out}")
+    return 0
+
+
 def cmd_report(args) -> int:
     from .report import build_report, plot_cost_quality, to_markdown, write_csv
 
@@ -269,11 +292,8 @@ def cmd_replay(args) -> int:
           f"+${v.wasted_usd:.3f}, answers still correct")
     print(f"   - Wrong answers (kept on weak, weak failed):       {len(v.wrong):2d} tasks"
           + (f": {', '.join(v.wrong)}" if v.wrong else ""))
-    print("\n3. Bottom line\n")
-    print("| | Correct | Cost |\n|---|---|---|")
-    for label, sm in ((f"Always weak ({args.weak})", weak_s), (f"**Router** ({scorer.name})", router_s),
-                      (f"Always strong ({args.strong})", strong_s), ("Oracle (perfect picks)", oracle_s)):
-        print(f"| {label} | {sm.pass_rate:.0%} | ${sm.total_cost_usd:.3f} |")
+    _bottom_line([(f"Always weak ({args.weak})", weak_s), (f"**Router** ({scorer.name})", router_s),
+                  (f"Always strong ({args.strong})", strong_s), ("Oracle (perfect picks)", oracle_s)])
 
     summaries, _ = build_report(rp.out_dir, [args.weak, *rp.curve, args.strong, "oracle"],
                                 baseline=args.strong)
@@ -286,8 +306,19 @@ def cmd_replay(args) -> int:
     return 0
 
 
+def _bottom_line(rows: list) -> None:
+    """Correct / Cost / Quality per (label, SetupSummary). Quality is the mean over the
+    quality-scored tasks of the answers actually picked."""
+    print("\n3. Bottom line\n")
+    print("| | Correct | Cost | Quality |\n|---|---|---|---|")
+    for label, sm in rows:
+        quality = "–" if sm.mean_quality is None else f"{sm.mean_quality:.2f}"
+        print(f"| {label} | {sm.pass_rate:.0%} | ${sm.total_cost_usd:.3f} | {quality} |")
+
+
 def _label_replay(args, run_dir: Path, labeller) -> int:
     from .label_routers import label_replay, label_tasks
+    from .oracle import difficulty_mix
     from .report import summarise
 
     tasks = load_tasks(Path(args.data))
@@ -306,7 +337,10 @@ def _label_replay(args, run_dir: Path, labeller) -> int:
     rule = ("the router picks the model itself" if direct else
             "label each prompt with a task type; send it to the cheapest model that passed "
             "all the other tasks of that type (leave-one-out)")
-    print(f"Rule: {rule}. Answers reused from run '{args.run_name}': no new model calls.\n")
+    print(f"Rule: {rule}. Answers reused from run '{args.run_name}': no new model calls.")
+    mix = difficulty_mix([v.oracle[t] for t in v.task_ids])
+    print("Measured difficulty (tier of the cheapest model that passed): "
+          + ", ".join(f"{tier} {c}" for tier, c in mix.items()) + "\n")
     counts = {m: sum(p == m for p in v.picks.values()) for m in v.models}
     if direct:
         print("0. Picks: " + ", ".join(f"{m} {c}" for m, c in counts.items()) + "\n")
@@ -324,13 +358,10 @@ def _label_replay(args, run_dir: Path, labeller) -> int:
           + (f": {', '.join(v.wrong)}" if v.wrong else ""))
     if v.unsolved:
         print(f"   - No model passed (not counted):            {len(v.unsolved):2d} tasks")
-    print("\n3. Bottom line\n")
-    print("| | Correct | Cost |\n|---|---|---|")
     rows = [(f"Always {m}", summarise(m, v.single[m])) for m in v.models]
     rows.insert(1, (f"**Router** ({labeller.name})", summarise(labeller.name, v.records)))
     rows.append(("Oracle (perfect picks)", summarise("oracle", [v.oracle[t] for t in v.task_ids])))
-    for label, sm in rows:
-        print(f"| {label} | {sm.pass_rate:.0%} | ${sm.total_cost_usd:.3f} |")
+    _bottom_line(rows)
 
     picks_csv = v.out_dir / "picks.csv"
     with picks_csv.open("w") as out:
@@ -413,6 +444,15 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--setup", action="append", help="single-model setups (default: all present)")
     p.set_defaults(func=cmd_oracle)
 
+    p = sub.add_parser("combine", help="combine repeat runs (majority pass, mean cost) and/or "
+                                         "raise the judge pass bar, into a new run")
+    p.add_argument("--runs", nargs="+", required=True, help="source runs of the same setups")
+    p.add_argument("--out", required=True, help="name of the new combined run")
+    p.add_argument("--judge-pass", type=float,
+                   help="stricter judge pass bar (e.g. 5): judged answers below it count as failed")
+    p.add_argument("--data", help="dataset: keep only its tasks (default: every task in the runs)")
+    p.set_defaults(func=cmd_combine)
+
     p = sub.add_parser("report", help="compare setups in a run")
     p.add_argument("--run-name", required=True)
     p.add_argument("--setup", action="append", help="setups to compare (default: all present)")
@@ -427,10 +467,10 @@ def main(argv: list[str] | None = None) -> int:
                    help="two models: random | routellm-bert | routellm-mf | jev-score; "
                         "any number of models: task-type | arch-router | jev | notdiamond"
                         "[-cost|-latency|-0..10] | openrouter-auto[-low|-medium|-high|-xhigh|-max]")
-    p.add_argument("--weak", help="two-model routers: weak setup, e.g. api-cheap")
+    p.add_argument("--weak", help="two-model routers: weak setup, e.g. api-cheapest")
     p.add_argument("--strong", help="two-model routers: strong setup, e.g. api-strong")
-    p.add_argument("--models", nargs="+", default=["api-cheap", "api-mid", "api-strong"],
-                   help="label routers: setups to pick from (default: api-cheap api-mid api-strong)")
+    p.add_argument("--models", nargs="+", default=["api-cheapest", "api-mid", "api-strong"],
+                   help="label routers: setups to pick from (default: api-cheapest api-mid api-strong)")
     p.add_argument("--threshold", type=float, default=0.5,
                    help="score >= threshold -> strong model (default 0.5)")
     p.add_argument("--curve", action="store_true",

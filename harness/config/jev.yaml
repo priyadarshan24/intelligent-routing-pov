@@ -17,14 +17,14 @@ choice:
     clears the task's quality bar, and choose a stronger model only when the task is hard
     enough to justify the extra cost. Every listed model can serve the request.
   models:
-    api-cheap: >-
-      Claude Haiku 4.5. Fast and cheapest ($1 / $5 per million input / output tokens).
-      Reliable on routine, well-specified tasks.
+    api-cheapest: >-
+      Claude Haiku 5.5. Fast and cheapest ($0.10 / $0.50 per million input / output
+      tokens). Strong on routine and well-specified engineering tasks.
     api-mid: >-
-      Claude Sonnet 5.5. Strong all-round model, 2x Haiku's price ($2 / $10). Handles
+      Claude Sonnet 5.5. Strong all-round model, 20x Haiku's price ($2 / $10). Handles
       nuanced writing, careful code review and multi-step reasoning.
     api-strong: >-
-      Claude Opus 5.5. Most capable, 4x Haiku's price ($4 / $20). For the hardest,
+      Claude Opus 5.5. Most capable, 40x Haiku's price ($4 / $20). For the hardest,
       ambiguous or high-stakes tasks.
 
 # --router jev-score: Jev rates how demanding the task is; its 0-1 position on this scale

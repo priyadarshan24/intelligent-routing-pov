@@ -1,11 +1,12 @@
 # Not Diamond (SaaS router): recommends one model per prompt; we never call through it.
 # Prompts (and system prompts) are sent to Not Diamond. Key: NOT_DIAMOND_API_KEY.
 #
-# Not Diamond doesn't know Sonnet 5.5 / Opus 5.5 yet (checked 2026-10-08), so it routes
+# Not Diamond doesn't know Haiku 5.5 / Sonnet 5.5 / Opus 5.5 yet (checked 2026-10-08 and
+# 2026-10-09), so it routes
 # between the newest Claude versions it supports, and each pick is mapped to the model of
 # the same tier in our baseline run. This tests its sense of how hard a prompt is, not its
 # knowledge of the newest models.
 models:
-  claude-haiku-4-5-20251001: api-cheap     # same model
+  claude-haiku-4-5-20251001: api-cheapest  # stands in for Haiku 5.5 (cheapest tier, from 2026-10-09)
   claude-sonnet-4.6: api-mid               # stands in for Sonnet 5.5
   claude-opus-4.7: api-strong              # stands in for Opus 5.5

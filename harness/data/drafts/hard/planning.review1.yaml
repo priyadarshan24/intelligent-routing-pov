@@ -1,0 +1,103 @@
+round: 1
+summary: >-
+  All three references are correct, and for the two code_explanation tasks I confirmed this by
+  running the embedded code: the Python reprice job and the TypeScript requote script reproduce
+  every expected amount exactly, and the TypeScript result is the same under four process time
+  zones. All the objective graders fail the realistic wrong answers (a run with no cross-session
+  leak, one wrong classification, a missed DPO email) and pass correct answers written in other
+  formats, and the acceptance rule is met for all three. The story task needs small clean-ups:
+  the prompt says "two names" but asks for three, the audit metadata is scrambled, and the
+  backlog filler reads as mad-libs. Batch note: both explain tasks hinge on the same trap (a
+  shared defaults object mutated in place during a one-process batch run), so outcomes on them
+  will be correlated; don't use that trap again in this slice.
+tasks:
+  - id: story-streaming-audit-dedupe
+    verdict: revise
+    failed_checks: [C6, C8]
+    evidence: >-
+      I checked all 32 findings by hand against the backlog, the refinement notes (09-08, 09-22,
+      10-06), the emails and section D. The reference's COVERED, NEW_STORY_FOR and DEADLINES are
+      all correct, including AF-09 (reopened, so not Done), AF-01 (iOS removed and then restored),
+      AF-08 (the split-out STRM-2302 was closed Won't Do), AF-29 (STRM-2264 is now iOS only),
+      AF-30 ("All apps" excludes Backend, per the glossary), and AF-22/AF-30 (moved to 2027-01-31
+      by the DPO email; AF-16 is app-facing, so it keeps 2026-12-30). I scanned all 196 stories:
+      no filler story offers a second valid match (e.g. STRM-2220, STRM-2087 and STRM-1784 are
+      unrelated). check-answer: a correct answer with lower-case keys, an earlier code block,
+      "None" written as a literal and inline comments passes. Each of these wrong answers fails:
+      AF-09 as new work; AF-29 covered by STRM-2264; AF-30 covered by STRM-2271; AF-22/AF-30 at
+      2026-12-30 (DPO email ignored). The judge rubric is 758 characters with an explicit pass
+      bar, and it does not penalise padding. Acceptance: Haiku passed 1 of 3, Sonnet passed.
+      Note that both Haiku failures were max_tokens hits on a very long required output (a
+      32-row table, about 22 stories with G/W/T, then the code block last), so part of the
+      measured difficulty is output budget rather than reasoning. Problems found: (1) the prompt
+      says "defines exactly two names" and then lists three (COVERED, NEW_STORY_FOR, DEADLINES).
+      (2) The audit metadata looks randomly assigned. AF-04 (contrast) cites WCAG 4.1.2 and
+      AF-03 (audio description) cites 1.4.3. AF-21 (touch targets) cites 1.4.3. AF-18's text
+      says "WCAG 2.2.2" but its Reference says 2.4.3. AF-05 (consent pre-selection) cites GDPR
+      Art. 17 and AF-13/AF-29 cite Art. 15. Web and Backend findings are "Tested on: TV build
+      8.1.0", and Android/iOS findings are "Tested on: web release 2026.08.2". None of these
+      fields decides a classification or a deadline (section D keys on Area, severity and the
+      Studio DRM citation, and those are consistent). But a real audit would not look like this,
+      and a careful model may spend effort on the contradictions. (3) The filler stories are
+      mad-libs: the title prefix contradicts the platform field (e.g. "iOS: deep link handling"
+      on Web/tvOS/Smart TV, "Smart TV: reduce cold start time" on iOS, "Player: 1.5x playback
+      speed on mobile" on Android TV/Roku/Smart TV), and the ACs are random combinations
+      ("Given a new visitor, when the job runs, then p95 latency stays under 300 ms").
+      HARD_SLICE_SPEC asks for realistic filler, not lorem-ipsum-like text, and this also makes
+      the relevant stories easy to tell apart. (4) The task is tagged pattern:session but has
+      source: synthetic, and it carries no trap tags.
+    fixes:
+      - "Change 'defines exactly two names' to 'defines exactly three names'."
+      - "Make the audit metadata consistent. Set each finding's Reference to a criterion that matches its text (AF-04 -> WCAG 2.2 1.4.3; AF-03 -> 1.2.5; AF-21 -> 2.5.8; AF-18 -> 2.2.2; AF-01/AF-32 -> 4.1.2 or 1.2.4 as appropriate; consent findings -> GDPR Art. 6/7 or ePrivacy 5(3); AF-06 -> GDPR Art. 5(1)(e); AF-11 -> Art. 17; AF-22 -> Art. 15). Set 'Tested on' from the affected platform (web release for Web, app 12.4.x for iOS/Android, TV build 8.1.0 for TV platforms, an API/service version or 'n/a' for Backend). Keep the Studio DRM citations on AF-09 and AF-20, and the Territory citations on AF-08 and AF-31, exactly as they are, because section D depends on them."
+      - "In the filler generator, take the title prefix from the platform field (or drop platform-named prefixes), and generate ACs that fit the title (e.g. a pagination story's AC is about page size or next-page tokens). Keep the 31 planted stories unchanged."
+      - "Set source: session-pattern (it is tagged pattern:session). Add tags trap and conflicting_requirements: later notes and emails override the export, and the glossary decides scope."
+      - "After the edits, re-run validate and check-answer (the reference does not change). One confirmation probe each for Haiku and Sonnet is enough, since nothing decisive changes."
+  - id: explain-ev-charging-session-billing
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      I extracted the 24 embedded files and ran jobs/reprice.reprice on the 8 JSON records in one
+      process. It produced exactly the reference totals ({2290: 940, 7715: 7068, 0458: 1073, 3321:
+      621, 6604: 972, 4471: 2533, 1186: 1101, 0932: 1006}), with energy/idle lines matching the
+      walkthrough (e.g. 7715: energy 3490 + idle 2400, net 5890, VAT 1178). Pricing each session
+      with fresh DEFAULTS, i.e. missing the PERF-77 aliasing leak, gives 7715: 5636, 6604: 739,
+      4471: 1523 and 1186: 1245. check-answer fails that answer, and also fails one with a single
+      wrong total (idle VAT applied once). A correct answer in a different layout (spaces around
+      the colons, trailing commas, prose and other code before it) passes. The reference's three
+      divergences from BILLING.md are real: the DEFAULTS leak, idle VAT charged twice for business
+      customers via @with_vat plus invoice VAT, and the band taken from charging start (BILL-301)
+      rather than plug-in. The judge rubric (791 characters) requires only the leak and the double
+      VAT, with an explicit bar, and does not penalise padding. The prompt fixes the run (one
+      fresh process, exactly these 8, the sort comes from the code) and gives the output format,
+      so there is no second reading. The difficulty comes from real multi-file reasoning: the
+      config-aliasing order, site-authoritative keys, DST/local band, meter de-duplication and
+      reboot sequences, the minimum fee before discount, and half-even rounding. Acceptance: Haiku
+      passed 0 of 3 (max_tokens on about 32k mostly-thinking output, consistent with heavy
+      reasoning), and Sonnet passed with judge 5.
+    fixes: []
+  - id: explain-travel-refund-engine
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      I extracted the 17 files, built disputes.json from the 9 bookings and ran `node
+      scripts/requote.ts disputes.json` (Node 26, native type stripping). refundChargeMinor
+      matches the reference exactly for all 9 bookings, and every printed deadline, penalty,
+      admin fee, city tax and rate agrees with the reference walkthrough (e.g. HX-55196 penalty
+      9500, rate 0.853 -> 17444; HX-55241 Sunday UTC day -> Friday CZK rate 0.03318 -> 11009).
+      The output is the same with TZ=UTC, Europe/Prague, America/Los_Angeles and Asia/Tokyo, so
+      the result does not depend on an unstated process time zone. Running each booking in its own
+      process, i.e. missing the Object.assign mutation of supplier.defaultPolicy, gives HX-55139:
+      10900 and HX-55196: 12241, and check-answer fails it. It also fails an answer with only
+      HX-55241 wrong. A correct answer with numeric underscores (46_600), an earlier ts block and
+      prose passes. The rubric (835 characters) requires the aliasing plus 2 of the 3 secondary
+      defects (`||` on 0 hours, promo over plan, string sort), all of which are real in
+      resolve.ts and penalty.ts. It has an explicit bar and no padding penalty. At about 69k input
+      tokens it is under the 90k cap. Acceptance: Haiku passed 0 of 3 (max_tokens), and Sonnet
+      passed with judge 5. Minor wording point, not blocking: the prompt says "Node 22" but runs a
+      .ts file with plain `node`, which works only on 22.18+ (or with a flag). Batch note, not a
+      failed check: the decisive insight is the same as in explain-ev-charging-session-billing (a
+      shared defaults object mutated in place, leaking across an ordered one-process batch of
+      disputes), and both tasks have the same "N disputes -> amounts + divergences from the rules
+      doc" shape. The language, mechanism and secondary traps differ enough to keep both, but no
+      other slice task should reuse this trap.
+    fixes: []

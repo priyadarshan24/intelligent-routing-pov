@@ -6,6 +6,6 @@ url: https://openrouter.ai/api/v1/chat/completions
 timeout_s: 60
 # Restricts the router to our baseline models (exact OpenRouter IDs), so there are no stand-ins.
 models:
-  anthropic/claude-haiku-4.5: api-cheap
+  anthropic/claude-haiku-5.5: api-cheapest   # was Haiku 4.5 (api-cheap) before 2026-10-09
   anthropic/claude-sonnet-5.5: api-mid
   anthropic/claude-opus-5.5: api-strong

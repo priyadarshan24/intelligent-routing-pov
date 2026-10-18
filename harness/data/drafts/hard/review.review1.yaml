@@ -1,0 +1,133 @@
+round: 1
+summary: >-
+  Four large, realistic cross-file PR reviews (24k-39k tokens, about 950-1,200 changed lines,
+  4 planted blockers each). All pass validate and their references pass the graders. The
+  measured Haiku 5.5 failures look real for refund and dispatch. For standing-orders and
+  warehouse they rest entirely on the judge calling Haiku's extra blockers "clearly false",
+  and both diffs contain genuine secondary defects or open ambiguities that match those extras.
+  Two contains groups reject correctly worded answers (dispatch weight, warehouse expired-confirm).
+  Two references or fixtures contradict the prompt (standing-orders "400 days"; the warehouse
+  pg-mem fixture cannot make CI green).
+tasks:
+  - id: review-refund-minor-units-ledger
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      validate --check-references passes. Planted facts are consistent with the filler:
+      MinorUnits uses getDefaultFractionDigits; V47 multiplies every row by 100 and the prompt
+      says JPY/BHD rows exist; sumRefundedMinor filters SETTLED, while RefundStatus and
+      docs/refunds.md show PENDING->SUBMITTED->SETTLED over T+1..T+3; RefundProperties has
+      prefix "refund" but the YAML key is refunds.max-age-days; RefundServiceTest sets 180 by
+      hand; the ledger payload has ignoreUnknown and amount = BigDecimal.ZERO. The V47 test rows
+      are only GBP/EUR, which matches "staging GBP/EUR only". The reference is correct.
+      An alternative correct wording ("hard-codes a factor of 100", "binds `refund.*`, YAML
+      defines `refunds.*`", "excludes PENDING and SUBMITTED") passes contains. Two wrong answers also pass
+      contains: one misreads B3 as a 365-vs-180 default mismatch and passes via "max-age-days"/
+      "maxAgeDays"; one misses B4 entirely and passes via "ledger service". The judge rubric
+      rejects both, so the grader as a whole still discriminates. Probe: Haiku 0/3, Sonnet
+      passed, so it is accepted.
+    fixes: []
+    notes:
+      - "Optional tightening: groups 3 and 4 match prompt identifiers that a wrong answer also uses. Drop bare 'max-age-days'/'maxagedays'/'max_age_days' from group 3 (keep the prefix phrases, add \"`refunds` prefix\", \"prefix \\\"refunds\\\"\", \"refund.*\", \"refunds.*\"). Drop 'ledger-service'/'ledger service' from group 4."
+      - "Real extra issues in the filler that a judge should not count as false: RefundSettlementJob writes 5 values under a 4-column header (currency column added, header unchanged); countByPaymentId counts FAILED refunds toward the 20 cap; the non-concurrent index build and 3.1M-row UPDATE run inside one Flyway transaction."
+      - "Prompt 'Production facts' (JPY/BHD rows exist, settle T+1..T+3) are close to hints but needed for B1/B2 to be decidable. Acceptable."
+  - id: review-dispatch-cutoff-kg-cursor
+    verdict: revise
+    failed_checks: [C3, C1]
+    evidence: >-
+      A correct B2 statement, "ParcelStep sends kg in weight, but the API reads grams: 12 kg
+      rated as 12 g (cheapest band)", fails contains group 2: none of "* 1000", "by 1000",
+      "as grams", "into int" etc. appear in it. My first two test answers failed on exactly
+      this group, even though both described the weight bug correctly. Group 3 accepts only the
+      literal "next_cursor", so "the Go JSON tag is snake_case but the client reads camelCase
+      nextCursor" also fails. Wrong answers that miss B3 (cursor precision instead of key name)
+      or B4 (no proto point) are rejected by the judge, as they should be. Filler contradiction: 2 of 30
+      TestQuoteBands rows disagree with rating/engine.go because they ignore volumetric weight.
+      Weight 3019 at 59x36x22 has billable 9345 g, so TWO_DAY = 756, but the test says 556.
+      Weight 6775 at 46x40x38 has billable 13984 g, so 1116, but the test says 756. A careful
+      reviewer will report "the new pinning test fails", which is a true extra blocker the
+      author did not intend. Reference slip: it says "LHR1 with a 16:00 cut-off", but migration
+      0042 sets LHR1 to 18:00. The example still holds with 18:00 (accepts until 19:00 BST).
+      Everything else checks out: the cutoff test table is consistent (all UTC January); the
+      pagination test round-trips through the same Go struct, so it can't catch the tag
+      mismatch; http.ts says "no key transformation"; the notify consumer decodes field 7 as a
+      string. Probe: Haiku 0/3 (all missed next_cursor), Sonnet passed (judge 4).
+    fixes:
+      - "Widen contains group 2 with answer-side phrasings of the unit mismatch: \"12 g\", \"as 12 g\", \"in grams\", \"expects grams\", \"reads grams\", \"read as grams\", \"treated as grams\", \"kg vs g\", \"kg vs grams\", \"kg instead of g\", \"kilograms instead of grams\", \"unit mismatch\", \"units mismatch\", \"wrong unit\". Then re-run check-answer: the sentence 'ParcelStep sends kg in weight, but the API reads grams: 12 kg rated as 12 g' must pass."
+      - "Widen contains group 3: add \"snake_case\", \"snake case\", \"snake-case\", \"json:\\\"nextcursor\", \"`next_cursor`\". Keep the group free of the bare 'nextCursor' because that string is in the TS code."
+      - "Fix the two TestQuoteBands rows so they match engine.go: Parcel{Weight: 3019, 59x36x22} TWO_DAY -> 756, and Parcel{Weight: 6775, 46x40x38} TWO_DAY -> 1116. Alternatively shrink their dimensions so the actual weight wins. Then check all 30 rows with a script."
+      - "Reference B1: change 'LHR1 with a 16:00 cut-off accepts ... until 17:00' to 'LHR1 (18:00 cut-off) accepts same-day bookings until 19:00 London time in BST'. Change the rubric's 'London 16:00' example to match."
+      - "Cosmetic (optional): handler_test.go case names don't match their postcodes (e.g. 'LHR1' with 'M1 1AE', 'RTM1' with '00-950'); request.go uses rating.Service without importing rating."
+      - "Re-run check-answer on the reference after the changes. The probe result stands, because the failing Haiku runs missed B3 regardless of group 2."
+  - id: review-standing-orders-scheduler-ha
+    verdict: revise
+    failed_checks: [C3, C1]
+    evidence: >-
+      All four planted blockers are real and consistent with the filler. claim_due commits
+      straight after FOR UPDATE SKIP LOCKED. desired_count=2 and maximum_percent=200 are set. The
+      idempotency_key was dropped and BacsClient falls back to uuid4 (its docstring says the
+      bureau dedupes by key). The YAML dates are quoted, so safe_load gives str, and the tests
+      pass a frozenset of date. PATCH uses repo.get, whose docstring says "back-office and
+      scheduler use only". StandingOrder.__repr__ prints sort_code/account, and the new
+      subscription filter targets Datadog. Contains is mostly prompt vocabulary
+      ('idempotency', 'quoted', 'datadog' all appear in the prompt). A wrong answer that calls
+      the quoted dates "fine" passes contains (the judge must catch it). An alternative correct
+      wording passes. Problem 1 (C3): Haiku found all 4 planted issues in 3/3 runs and failed only
+      because the judge scored "clearly false" extra blockers about "anchor-day drift" and
+      "catch-up". The diff contains genuine defects that match those labels. (a) Catch-up: the new
+      back-office reactivate() sets ACTIVE without moving next_run_date. An order suspended in
+      March and reactivated in October is then paid once per 5-minute run until it catches up,
+      about 7 payments in 35 minutes, with no idempotency key. (b) Anchor drift: migration 0019
+      backfills anchor_day = EXTRACT(DAY FROM next_run_date) from dates that drifted under the
+      old +30-day logic, so an order set up on the 31st can get anchor 27, or 28 from a February
+      date, permanently. PATCH also overwrites anchor_day from a one-off date change. Without
+      the Haiku transcripts I cannot tell whether its extras were these true points or real
+      fabrications. If they were these, the acceptance result is a judge artefact. Problem 2
+      (C1): the reference says the log group is kept "for 400 days", but scheduler.tf still shows
+      retention_in_days = 30 and nothing in the diff changes it. The PR description's "longer
+      log retention" is not implemented. Minor points: the reference says "customers are
+      emailed", but execute_one never calls notifications. The standing_orders.suspended alarm
+      metric is never emitted.
+    fixes:
+      - "Re-read the 3 stored Haiku answers. For each extra claim the judge treated as false, check it against (a) reactivate() leaving next_run_date in the past, so repeated catch-up payments follow, and (b) migration 0019 deriving anchor_day from drifted next_run_date / PATCH resetting anchor_day. If any Haiku extra is one of these, it was true, and that run must be re-graded."
+      - "Add one rubric sentence so the judge doesn't punish true extras, e.g.: 'Not false (do not penalise): reactivated or overdue orders paid repeatedly to catch up; anchor_day backfilled from drifted dates or reset by PATCH; suspended metric/email never emitted; rejected orders re-claimed in the same run.' To stay near ~1,200 chars, shorten the four blocker descriptions (the rubric is ~1,300 chars after whitespace collapse)."
+      - "Re-judge the stored Haiku and Sonnet answers with the revised rubric (judge calls only; the author decides whether to spend them). If Haiku then passes 2+/3, harden the task or drop it. Do not accept it on the current evidence."
+      - "Reference B4: delete 'and keeps it for 400 days' (or actually raise retention_in_days in the scheduler.tf hunk if longer retention is meant to be part of the DH-3 exposure, and make the description match)."
+      - "Reference B2: change 'and customers are emailed' to 'and the orders are suspended' (the scheduler never sends the email), or wire render_suspended into execute_one in the diff."
+  - id: review-warehouse-reservations-b2c
+    verdict: revise
+    failed_checks: [C3, C1, C6]
+    evidence: >-
+      B1-B3 are consistent: Helm sets RESERVATION_TTL_SECONDS while the config reads
+      RESERVATION_HOLD_SECONDS; the uom DEFAULT 'CASE' is never set by upsertReservation and
+      PickListBuilder multiplies CASE quantities; confirm() accepts EXPIRED and the expiry job
+      has already added the stock back. PickListBuilderTest mocks agree with the seed catalogue.
+      Problem 1 (C3): a correct B3 line, "confirm() accepts status EXPIRED; the expiry job
+      already put that stock back, so it is sold twice", fails contains group 3. A wrong
+      answer that calls confirming expired reservations "a product decision" passes contains
+      via 'expired reservations' (the judge must catch it). Problem 2 (C1, contradiction
+      between planted fact and filler): test/fixtures/schema.sql, the stale pg-mem schema, has
+      no warehouse_id column in reservations or stock_levels, and stock_levels' PK is sku alone.
+      The new INSERT ... (warehouse_id ...), takeStock's 'AND warehouse_id = $2' and every spec
+      that seeds stock per warehouse would therefore fail under pg-mem. So "CI is green" cannot
+      be true, and the reference/rubric reason for B4 ("CI passed only because pg-mem uses the
+      stale schema") contradicts the fixture. A strong model that notices this may be marked
+      wrong on B4's mechanism. Problem 3 (C6): the unit of stock_levels.available is never
+      stated. Pre-PR reservations were whole cases and takeStock subtracted the reservation
+      quantity, which suggests available is in cases. After the PR, B2C subtracts eaches from
+      the same column, and the expiry job adds CASE quantities back unconverted. "Stock unit
+      mismatch" is therefore a plausible fifth blocker that the judge may score as false or as
+      true. This matters because Haiku found all 4 planted issues in 3/3 runs and failed only on
+      the judge calling its extra blockers "clearly false" (and Sonnet failed on a rollout-plan
+      claim). As with standing-orders, the acceptance result depends on the judge calling extras
+      false while the prompt leaves a genuine ambiguity open.
+    fixes:
+      - "Widen contains group 3 with answer-side phrasings: \"status expired\", \"expired status\", \"accepts expired\", \"includes expired\", \"including expired\", \"also expired\", \"expired rows\", \"expired ones\", \"put back\", \"back to available\", \"returned the stock\", \"stock was released\", \"sold twice\", \"double-sell\", \"double sell\", \"oversold\". Then check that the line 'confirm() accepts status EXPIRED; the expiry job already put that stock back, so it is sold twice' passes."
+      - "Make the fixture consistent with 'CI is green': give test/fixtures/schema.sql the warehouse_id columns (reservations.warehouse_id, stock_levels.warehouse_id with PK (sku, warehouse_id)) but keep CONSTRAINT uq_reservations_order_sku UNIQUE (order_id, sku), as a hand-patched fixture that missed the constraint change. Update the header comment to say so ('patched for warehouse_id 2026-10-10; constraints not updated'). The reference's CI explanation is then true."
+      - "State the stock unit: add a comment in the fixture (`available INTEGER NOT NULL -- eaches`) and one sentence in the PR context (e.g. 'stock_levels.available has always been counted in eaches; the ERP integration converts cases when it writes CASE reservations and does not use stock_levels'). Pick whichever is intended, so 'available is in cases' is clearly false or clearly a planted issue."
+      - "Add one rubric sentence listing true or harmless extras that must not be penalised (e.g. the controller ignores config.defaultWarehouse, findByOrder has no warehouse filter, confirm logs but doesn't fail when 0 rows match). Shorten the blocker text to stay near ~1,200 chars (it is ~1,270 now)."
+      - "Re-check the stored Haiku answers against the revised prompt and rubric: if their 'false' extras were the stock-unit point or the CI/fixture point, re-grade them. If Haiku then passes 2+/3, the task fails acceptance."
+batch_notes:
+  - "Mix: 4/4 code_and_pr_review, all hard, tagged slice:hard + long_context. Stacks: Java/Kotlin/TS, Go/TS/proto, Python/Terraform, TS/Kotlin/SQL. Domains: banking x2, logistics x2. Sizes 24k-39k tokens, within 15k-60k. Changed-line counts match the stated numbers to within 5."
+  - "Planted-issue shapes repeat across the four: a config/name mismatch between two files (Spring prefix, Helm env var, JSON tag; quoted YAML is a cousin), a unit/multiplier mismatch (x100 exponent, kg vs g, CASE pack size), and a consumer contract break (Kafka JSON field, proto field type). These are not near-duplicates (different stacks and mechanisms), but later review tasks should use other kinds of issue (auth/session, transactions, caching, retries) so the slice doesn't reward one pattern."
+  - "Contains groups in all four mostly match identifiers that appear in the prompt, so they act as a weak pre-filter and the judge does the discriminating. That is acceptable for reviews but makes the judge's 'clearly false extra' calls decisive. For the two tasks where Haiku found every planted issue, those calls need the rubric fixes above."

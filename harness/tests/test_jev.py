@@ -40,7 +40,7 @@ def test_needs_a_key(monkeypatch):
 
 def test_openrouter_key_goes_to_openrouter(monkeypatch):
     monkeypatch.setenv("OPENROUTER_API_KEY", "or-key")
-    api = FakeApi({"model": {"choice": "api-cheap"}})
+    api = FakeApi({"model": {"choice": "api-cheapest"}})
     JevPicker(JevClient(fetch=api)).label(TASKS[0])
     req = api.requests[0]
     assert req["url"] == "https://openrouter.ai/api/v1/systemone"
@@ -49,7 +49,7 @@ def test_openrouter_key_goes_to_openrouter(monkeypatch):
 
 
 def test_typesafe_key_goes_to_typesafe():
-    api = FakeApi({"model": {"choice": "api-cheap"}})
+    api = FakeApi({"model": {"choice": "api-cheapest"}})
     JevPicker(JevClient(fetch=api)).label(TASKS[0])
     assert api.requests[0]["url"] == "https://api.typesafe.ai/v1/systemone"
 
@@ -67,11 +67,11 @@ def test_picker_sends_full_prompt_and_our_models():
     assert len(long_task.prompt) > 2000   # jev-router would have cut this at 2,000 characters
     question = req["body"]["questions"]["model"]
     assert question["type"] == "choice"
-    assert list(question["criteria"]) == ["api-cheap", "api-mid", "api-strong"]
+    assert list(question["criteria"]) == ["api-cheapest", "api-mid", "api-strong"]
 
 
 def test_picker_falls_back_to_most_likely_model():
-    api = FakeApi({"model": {"probabilities": {"api-cheap": 0.2, "api-mid": 0.1, "api-strong": 0.7}}})
+    api = FakeApi({"model": {"probabilities": {"api-cheapest": 0.2, "api-mid": 0.1, "api-strong": 0.7}}})
     assert JevPicker(JevClient(fetch=api)).label(TASKS[0]) == "api-strong"
 
 
@@ -114,8 +114,8 @@ def test_unreadable_answer_fails_loudly():
 
 def test_retries_rate_limits_then_raises_on_other_errors(monkeypatch):
     monkeypatch.setattr("routing_eval.jev.time.sleep", lambda s: None)
-    api = FakeApi({"model": {"choice": "api-cheap"}}, statuses=[429, 503, 200])
-    assert JevPicker(JevClient(fetch=api)).label(TASKS[0]) == "api-cheap"
+    api = FakeApi({"model": {"choice": "api-cheapest"}}, statuses=[429, 503, 200])
+    assert JevPicker(JevClient(fetch=api)).label(TASKS[0]) == "api-cheapest"
     assert len(api.requests) == 3
     with pytest.raises(RuntimeError, match="Jev API error 401"):
         JevPicker(JevClient(fetch=FakeApi({}, statuses=[401]))).label(TASKS[0])

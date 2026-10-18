@@ -31,7 +31,9 @@ class SetupSummary:
     total_cost_usd: float
     cost_per_success_usd: float | None
     share_cheap: float
-    bad_misroutes: int          # hard task, cheap model, failed
+    needed_stronger: int        # failed, but a costlier setup in the run passed
+    mean_quality: float | None  # over quality-scored tasks (1-5)
+    mean_pass_rate: float | None  # combined runs only: mean share of repeats that passed
     latency_p50_ms: float
     latency_p95_ms: float
     savings_vs_baseline: float | None = None      # fraction of baseline cost saved
@@ -43,7 +45,28 @@ def _p95(values: list[float]) -> float:
     return statistics.quantiles(values, n=20)[-1] if len(values) >= 2 else values[0]
 
 
-def summarise(name: str, records: list[dict]) -> SetupSummary:
+def mean_of(records: list[dict], key: str) -> float | None:
+    """Mean of ``key`` over the records that have it (None if none do)."""
+    values = [r[key] for r in records if r.get(key) is not None]
+    return statistics.fmean(values) if values else None
+
+
+def stronger_passed(comparable: dict[str, list[dict]]) -> dict[str, set[str]]:
+    """Per setup, the tasks some costlier setup in the run passed.
+
+    A setup's failure on such a task means it needed a stronger model: a measured misroute,
+    unlike the author's difficulty label. "Costlier" is total cost on the compared tasks. The
+    oracle is left out as a reference: it only ever reuses another setup's answer.
+    """
+    totals = {s: sum(r["cost_usd"] for r in recs) for s, recs in comparable.items()}
+    passed = {s: {r["task_id"] for r in recs if r["passed"]} for s, recs in comparable.items()}
+    return {s: set().union(*(passed[o] for o in comparable
+                             if o != ORACLE_SETUP and totals[o] > totals[s]))
+            for s in comparable}
+
+
+def summarise(name: str, records: list[dict],
+              stronger: set[str] = frozenset()) -> SetupSummary:
     passed = sum(r["passed"] for r in records)
     cost = sum(r["cost_usd"] for r in records)
     latencies = [r["latency_ms"] for r in records]
@@ -55,8 +78,9 @@ def summarise(name: str, records: list[dict]) -> SetupSummary:
         total_cost_usd=cost,
         cost_per_success_usd=cost / passed if passed else None,
         share_cheap=sum(r.get("tier_used") in CHEAP_TIERS for r in records) / len(records),
-        bad_misroutes=sum(r["difficulty"] == "hard" and r.get("tier_used") in CHEAP_TIERS
-                          and not r["passed"] for r in records),
+        needed_stronger=sum(not r["passed"] and r["task_id"] in stronger for r in records),
+        mean_quality=mean_of(records, "quality"),
+        mean_pass_rate=mean_of(records, "pass_rate"),
         latency_p50_ms=statistics.median(latencies),
         latency_p95_ms=_p95(latencies),
     )
@@ -76,11 +100,13 @@ def load_comparable(run_dir: Path, setups: list[str]) -> tuple[dict[str, list[di
 def build_report(run_dir: Path, setups: list[str], baseline: str,
                  group_by: str | None = None) -> tuple[list[SetupSummary], int]:
     comparable, excluded = load_comparable(run_dir, setups)
+    stronger = stronger_passed(comparable)
     if group_by:
         comparable = {f"{s} [{key}]": [r for r in recs if r[group_by] == key]
                       for s, recs in comparable.items()
                       for key in sorted({r[group_by] for r in recs})}
-    summaries = {name: summarise(name, recs) for name, recs in comparable.items() if recs}
+    summaries = {name: summarise(name, recs, stronger[name.split(" [")[0]])
+                 for name, recs in comparable.items() if recs}
 
     for name, summary in summaries.items():
         suffix = name[len(name.split(" [")[0]):]  # "" or " [group]"
@@ -111,18 +137,25 @@ def _fmt(value, kind: str) -> str:
 
 COLUMNS = [
     ("setup", "Setup", "str"), ("tasks", "Tasks", "str"), ("pass_rate", "Pass", "pct"),
-    ("mean_score", "Score", "num"), ("total_cost_usd", "Cost", "usd"),
+    ("mean_pass_rate", "Pass rate", "pct"), ("mean_score", "Score", "num"),
+    ("mean_quality", "Quality", "num"), ("total_cost_usd", "Cost", "usd"),
     ("cost_per_success_usd", "$/success", "usd"), ("share_cheap", "→cheap", "pct"),
-    ("bad_misroutes", "Bad misroutes", "str"), ("latency_p50_ms", "p50 ms", "ms"),
+    ("needed_stronger", "Needed stronger", "str"), ("latency_p50_ms", "p50 ms", "ms"),
     ("latency_p95_ms", "p95 ms", "ms"), ("savings_vs_baseline", "Saved", "pct"),
     ("oracle_savings_captured", "% oracle", "pct"), ("quality_delta_vs_baseline", "Δ pass (pts)", "pts"),
 ]
 
 
+# Shown only when some setup has a value (e.g. pass rate exists only for combined runs).
+OPTIONAL_COLUMNS = {"mean_pass_rate"}
+
+
 def to_markdown(summaries: list[SetupSummary]) -> str:
-    header = "| " + " | ".join(title for _, title, _ in COLUMNS) + " |"
-    divider = "|" + "|".join("---" for _ in COLUMNS) + "|"
-    rows = ["| " + " | ".join(_fmt(getattr(s, key), kind) for key, _, kind in COLUMNS) + " |"
+    columns = [c for c in COLUMNS if c[0] not in OPTIONAL_COLUMNS
+               or any(getattr(s, c[0]) is not None for s in summaries)]
+    header = "| " + " | ".join(title for _, title, _ in columns) + " |"
+    divider = "|" + "|".join("---" for _ in columns) + "|"
+    rows = ["| " + " | ".join(_fmt(getattr(s, key), kind) for key, _, kind in columns) + " |"
             for s in summaries]
     return "\n".join([header, divider, *rows])
 

@@ -1,0 +1,124 @@
+round: 1
+summary: >-
+  Four large spec-vs-artifact tasks (about 14k-28k tokens): an OpenAPI contract, a PostgreSQL
+  schema, an AsyncAPI contract, and a nine-option ADR pack. All four pass validate
+  --check-references. I checked every planted fact against the filler and found no
+  contradictions and no second valid answer that the grader would reject. Each reference is
+  correct, and the arithmetic and dates check out (Connect cost of 14,700 GBP, 6.4 vs 7
+  maker-months, 21 Oct + 10 + 10 weeks = about 10 Mar, 4 Jan + 10 weeks = 15 Mar, a policy
+  year 2027-28 containing 29 Feb). The contains gates fail the realistic wrong answers that
+  drop a planted point. The two planted points the gates cannot see (cancellation commission
+  clawback; I rejected for the wrong reason) are named in the judge rubric. All four are
+  accepted. The non-blocking notes cover rubric length (1,359-1,854 characters, above the
+  ~1,200 guideline because each rubric lists 6-9 planted points) and two contains groups that
+  accept only one requirement ID.
+tasks:
+  - id: reqrev-hard-home-claims-api-contract
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      Checked every planted point in the prompt. (a) ClaimStatus enum ends at CLOSED, while
+      HC-LC-001 and HC-CL-014 require REOPENED. (b) HC-DR-004 (purge withdrawn-before-assessment
+      claims after 90 days) and HC-RG-007 (keep withdrawn claims for 6 years after closure) do
+      contradict each other, and nothing in the spec reconciles them. (c) GET /claims/{claimId}
+      allows claims.read.partner and returns "the same representation to every caller", and
+      CustomerSummary embeds VulnerabilityAssessment (indicators and notes). (d) I parsed the
+      YAML anchors: every state-changing POST carries *id003 (Idempotency-Key) except POST
+      /claims/{claimId}/payments, so the reference's "every other POST references it" is
+      accurate. (e) Claim.policyVersion = "PAS version current at the moment the claim is
+      registered", and /policies/{policyNumber}/cover returns only the current version.
+      (f) The settlements description deducts excessAppliedMinor per line. (g) ContactPreference
+      and Communication.channel allow only EMAIL/SMS(/PHONE), with no POST or LETTER.
+      check-answer: the reference passes. A wrong answer that drops REOPENED fails, missing the
+      [CL-014, LC-001] group. Size is about 22k tokens with 7 planted points under a cap of 10
+      defects, so there is room. Probe: Haiku 5.5 failed 2/3 (missed REOPENED), Sonnet passed
+      (judge 5). This meets the acceptance rule, as reported by the author; I made no API calls.
+    fixes: []
+    notes:
+      - "Optional: group [CM-009] is a single ID. An answer that cites only HC-CM-003/HC-CM-004/HC-VC-007 for the missing postal channel fails contains (tested: a1_postal_alt.md). This is unlikely because CM-009 is the requirement that names LETTER, but widening to [CM-009, CM-004, VC-007] costs nothing, since the judge still checks the point."
+      - "Rubric is 1,439 characters (above ~1,200). It is acceptable because it lists 7 planted points. Trim the wording rather than the points if you shorten it."
+      - "Real extra issue in the filler (the reference lists it as lesser): customers reading their own claim also get the vulnerability notes. The judge does not count it against an answer, which is correct."
+
+  - id: reqrev-hard-council-support-schema
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      The schema matches every planted point. UNIQUE (applicant_person_id, scheme_code) is
+      commented "HS-AP-002", while AP-002 and DH-004 allow repeat applications after a decision.
+      person.nino is char(9) NOT NULL UNIQUE, while ID-004 says children have no NINO and ID-001
+      says children are person rows. relationship_type is labelled "complete list for go-live"
+      and has SPOUSE/CIVIL_PARTNER only, with FRIEND_OR_OTHER_ADULT mapped to NON_DEPENDANT,
+      while HH-003 includes cohabiting partners. capital_item.value_gbp is numeric(6,2), which
+      caps at 9,999.99, while IC-006/IC-007 thresholds are 6k/10k/16k. NF-004 makes integer
+      pence the default, so the reference's convention point is grounded. decision_once is
+      UNIQUE (application_id) next to a correction_of_decision_id column, against RA-003,
+      DN-004 and CC-003. audit_event.application_id is ON DELETE CASCADE, so the DP-003
+      retention delete removes audit that AU-002 says must be kept for 7 years. HS-DN-001 (cited
+      by the decision_once comment) does not say an application is decided once, so there is no
+      hidden counter-requirement. check-answer: the reference passes. A wrong answer without the
+      cohabiting point fails on [HH-003]. Size is about 15.5k tokens, at the floor of the
+      target. Probe: Haiku 5.5 failed 2/3 (missed the cohabiting gap), Sonnet passed (judge 5).
+    fixes: []
+    notes:
+      - "Optional: [HH-003] is a single ID. An answer that cites only HS-HH-002 (the relationship-type mapping) for the cohabiting gap fails contains (tested: a2_hh002.md). Consider [HH-003, HH-002, COHABIT]. 'cohabit' is in the prompt only inside HH-003's text, and the judge still checks the point."
+      - "Rubric is 1,359 characters, above guideline, which is acceptable for 6 points."
+
+  - id: reqrev-hard-fleet-policy-event-contract
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      All 9 planted points are in the AsyncAPI. Vehicle and driver messages are keyed by
+      vehicleId/driverId, while the other messages are keyed by policyId. Only PolicyAdjusted has
+      effectiveDate, while RI-001/RI-002/CL-001/CL-002 depend on the vehicle and driver events.
+      iptDeltaMinor has minimum 0 with the description "Return premiums carry no IPT refund".
+      commissionMinor and commissionDeltaMinor are rate x (premium + IPT). PolicySummaryUpdated
+      carries penaltyPoints and convictionCount. The 2.3.0 changelog adds fleetSegment as
+      required on the same v2 topic. eventId is "generated by the outbox relay at the moment it
+      sends". premiumDeltaMinor uses "/ 365", while PM-002 says "(365 or 366)". PolicyCancelled
+      has returnPremiumMinor and iptRefundMinor but no commission. The filler is consistent:
+      retention.ms 1209600000 = 14 days, as DP-005 states. The 2.2.0 enum addition is
+      covered by a stated consumer tolerance, so it is not an accidental breaking change. The
+      leap-year example in the reference is right: 1 Apr 2027-31 Mar 2028 contains 29 Feb 2028.
+      check-answer: the reference passes. Dropping the leap-year point fails on [PM-002].
+      Dropping the cancellation-commission point still passes contains, because PM-006 is
+      already matched by the commission-on-tax point (tested: w3_nocancelcomm.md). Rubric item
+      (i) names that point explicitly, so all_of still discriminates. The planted leap-year
+      defect is a single "/ 365" in a field description against "(365 or 366)" in the spec.
+      Contract reviews really do find this, and in a 28k-token input it is size-and-spread
+      difficulty rather than a trick, so C8 passes. Probe: Haiku 5.5 failed 3/3 (missed leap
+      year), Sonnet passed (judge 4).
+    fixes: []
+    notes:
+      - "9 required points under a cap of 10 defects leaves one spare slot. The filler is clean enough that this held for Sonnet, but any later edit that adds genuine secondary defects would make the cap bite. Keep the filler as is."
+      - "Rubric is 1,833 characters, about 50% over the guideline. To trim, cut the consequence clauses, e.g. '(h) FP-PM-002: / 365 ignores 366-day policy years'. Keep all 9 points."
+
+  - id: adr-hard-care-financial-assessment-platform
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      I worked every option from the pack. A: definition 4.3 (Connect bills users who sign in
+      that month) vs 4.2 (core, 1,650 users) gives (2x500 + 10x250) x 4.20 GBP = 14,700 GBP.
+      The 38k GBP one-off fits. Clause 12 means an Optional Module order is within scope
+      as awarded, so there is no C-12 procurement. 3 months from order gives late January, which
+      leaves February for the ADR-037 IT health check. IG and the Design Authority cleared
+      ADR-015/017/019 in the 23 Sep minutes. B: Digital Development has 0 FTE until March, so
+      5 months ends around August, and contractors at 650+ GBP/day blow the 90k GBP. C: ADR-011
+      is superseded by ADR-024 (a decoy). 26 Oct-Feb gives about 0.4+2+1+1+2 = 6.4 maker-months
+      against the 7 needed, and independently the 5 MB tenant upload limit is below C-08's
+      10 MB. D: 21 Oct + 10 weeks call-off + 10 weeks onboarding = about 10 Mar, after 1 Mar, and
+      the contract would be signed before the 4 Jan UK South date. E, F, G and H each have a
+      clean eliminator in the FAQ, ADR-021 or clause 12.4. I: ADR-015 rejects planned hosting
+      at contract time, UK South starts 4 Jan, and 4 Jan + 70 days = 15 Mar, after 1 Mar.
+      check-answer: the reference passes. A restyled correct answer ('a: choose', 'Decision: A')
+      passes. A wrong answer choosing I fails 3 groups. A wrong answer that chooses A but
+      rejects I for procurement passes contains (tested: w4_iproc.md); the rubric names this
+      failure explicitly ("for I, the ADR-015/date interaction, not procurement"). The
+      nine-line format makes the decision gate robust: a loose 'decision: a' match (e.g.
+      'Decision: adopt...') cannot pass without 'a: choose' and 'd: reject'. Probe: Haiku 5.5
+      failed 2/3 (rejected I without the timing), Sonnet passed (judge 4).
+    fixes: []
+    notes:
+      - "Possible objection on I, which I judge defensible but worth knowing: a model could argue that AssessRight's contractual commitment to UK South from 4 Jan (6a) is 'confirmation of data location' rather than a 'vendor statement of planned future hosting'. On that reading it would sign in early November and onboard on synthetic data (ADR-031) until 4 Jan. ADR-015's wording and the 12 Aug minutes ('the council's position on vendor roadmaps') support the author's reading, and A still wins on cost, so this does not create a second valid decision. It only affects how I must be rejected. To close it, add one sentence to the IG minute, e.g. 'contractual commitments to future hosting are treated as planned hosting under ADR-015'."
+      - "Reference wording nit: 'which Procurement confirmed is not a new award'. The pack has clause 12 ('within the scope of this Contract as awarded') but no Procurement confirmation. Change it to 'which clause 12 makes within the scope of the existing contract'."
+      - "Input is about 14k tokens, slightly below the 15k-60k target. It is acceptable because hardness is measured, but do not trim it further."
+      - "Rubric is 1,854 characters, about 50% over the guideline. Every eliminator is needed, so trim the wording only."

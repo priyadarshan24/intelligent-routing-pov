@@ -1,0 +1,61 @@
+round: 2
+summary: >-
+  Only story-streaming-audit-dedupe was re-reviewed. Every round-1 fix is in: the prompt says
+  "exactly three names", the audit metadata is consistent, the 182 filler stories are now
+  realistic, and source and tags are corrected. The planted facts, the reference and the
+  graders still hold, and nothing in the new filler gives a second valid match. The
+  acceptance rule is met: I regraded the stored probe outputs and Haiku failed 2 of 3 while
+  Sonnet passed. Accept.
+tasks:
+  - id: story-streaming-audit-dedupe
+    verdict: accept
+    failed_checks: []
+    evidence: >-
+      Round-1 fixes. (1) The prompt now says "defines exactly three names". (2) The audit
+      metadata is consistent. Each Reference fits its finding's text (AF-03 1.2.5, AF-04 1.4.3,
+      AF-18 2.2.2 in both the text and the Reference, AF-21 2.5.8, AF-05 Art. 7 + ePrivacy 5(3),
+      AF-06 Art. 5(1)(e), AF-11 Art. 17, AF-22 Art. 15, AF-29 Art. 5(1)(c)). "Tested on" follows
+      the platform (web release for Web, app 12.4.1 for mobile, TV build 8.1.0, the Roku partner
+      build, services release 2026.08 for Backend). The Studio DRM citations (AF-09, AF-20) and
+      the Territory citations (AF-08, AF-31) are unchanged. (3) The filler is realistic: a
+      script check of all 182 stories found no story whose platform-prefixed title disagrees
+      with its platforms field. The ACs fit their titles (the pagination ACs use next-page
+      tokens, deep links land on the named screen), and the squads match the platforms (the
+      only odd one is planted STRM-2181, TV Apps squad on iOS+tvOS, which is harmless).
+      (4) The task now has source: session-pattern and the tags trap and
+      conflicting_requirements.
+      Reference (C1): I re-derived all 32 classifications and 22 deadlines from sections A-E and
+      they match. The decisive points: AF-09 (STRM-2120 reopened on 10-06, so the Done date is
+      cleared); AF-01 (iOS removed on 10-06 and restored on 10-12); AF-07 (STRM-2177 extended to
+      Roku and tvOS); AF-08 (STRM-2302 closed Won't Do on 10-08); AF-29 (STRM-2264 is iOS only
+      from 10-13); AF-27 vs AF-28 (big-screen apps exclude Roku); AF-30 (All apps excludes
+      Backend); AF-22/AF-30 (moved to 2027-01-31 by the DPO email, while AF-11, a High
+      backend finding, keeps 2026-10-31).
+      No second valid answer (C2/C3): keyword scans of the backlog (HDCP, audio description,
+      contrast, focus, caption, consent, retention, voice, geo, erasure, ad SDK, reset, chat,
+      PIN, DSAR, age rating, crash, click, concurrent) hit only the planted stories plus
+      unrelated filler (STRM-2203 voice search on Smart TV, generic crash-fix stories, STRM-2093
+      reset email redesign). There are no trailer, touch-target, TalkBack, jailbreak,
+      audio-language or token-storage stories, which is consistent with AF-18/19/21/23/24/25
+      having no existing story.
+      check-answer: the reference passes, and so does a correct answer in another layout
+      (lower-case keys, set([...]), dict(**{...}) with a literal None, inline comments, an
+      earlier python code block). Seven realistic wrong answers each fail: AF-09 as new work;
+      AF-01 as new work (10-12 email missed); AF-08 covered by STRM-2302; AF-22/AF-30 at
+      2026-12-30 (DPO email ignored); AF-11 moved to 2027-01-31 (DPO email over-applied);
+      AF-27 covered by STRM-2252; AF-03 covered by STRM-2210.
+      Rubric (C4): unchanged, under 1,200 characters, with an explicit pass bar and no padding
+      penalty.
+      Acceptance (C5): the probe file matches the task exactly (same prompt, grader and
+      reference; 25,906 input tokens). I regraded the stored outputs with check-answer.
+      r1-a fails: its code block lists AF-09 under NEW_STORY_FOR even though its table notes
+      the 10-06 reopening, a real reasoning error, and the block is also truncated. r1-b fails:
+      it hit max_tokens with no final python block. r1-c passes and r1-mid (Sonnet) passes.
+      Non-blocking notes. The 10-15 DPO email is listed above the 10-14 delivery email. The
+      prompt says to apply changes in date order, and the 10-14 email changes no scope, so this
+      has no effect. AF-29 has a faint alternative reading (the Android SDK "strips personal
+      data by default", so is Android still affected?), but the de-duplication rule keys on the
+      platforms the audit found affected, and the reference follows that rule. As in round 1,
+      part of Haiku's difficulty is its output budget (r1-a and r1-b used all 32k tokens), but
+      r1-a's misclassification shows a real reasoning failure as well.
+    fixes: []

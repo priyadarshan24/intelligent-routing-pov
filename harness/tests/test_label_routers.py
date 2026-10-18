@@ -186,7 +186,7 @@ def test_openrouter_auto_reads_pick_with_one_token(monkeypatch):
     body = sent[0]["body"]
     assert body["model"] == "openrouter/auto" and body["max_tokens"] == 1
     assert body["plugins"] == [{"id": "auto-router", "cost_tier": "high", "allowed_models": [
-        "anthropic/claude-haiku-4.5", "anthropic/claude-sonnet-5.5", "anthropic/claude-opus-5.5"]}]
+        "anthropic/claude-haiku-5.5", "anthropic/claude-sonnet-5.5", "anthropic/claude-opus-5.5"]}]
     assert sent[0]["headers"]["X-OpenRouter-Metadata"] == "enabled"
     assert picker.last_extra == {"or_task_type": "code:debugging", "or_cost_usd": 0.0001}
     assert make_labeller("openrouter-auto").cost_tier is None

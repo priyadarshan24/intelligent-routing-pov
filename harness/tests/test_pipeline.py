@@ -59,7 +59,8 @@ def test_report_savings_and_oracle_capture(run_dir):
     assert by_name["oracle"].oracle_savings_captured == pytest.approx(1.0)
     assert by_name["oracle"].pass_rate == 1.0
     assert by_name["fake-cheap"].oracle_savings_captured is None  # saved money by failing
-    assert by_name["fake-cheap"].bad_misroutes == 8  # every hard task fails on the cheap model
+    assert by_name["fake-cheap"].needed_stronger == 16  # fails medium + hard; strong passed them
+    assert by_name["fake-strong"].needed_stronger == 0 and by_name["oracle"].needed_stronger == 0
     assert "| oracle |" in to_markdown(summaries)
 
 

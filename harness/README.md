@@ -88,7 +88,8 @@ The output has three parts:
 2. **Mistakes**, split by consequence:
    - *Wasted money*: sent to the strong model when the weak one was enough (answer still right)
    - *Wrong answers*: kept on the weak model, which failed
-3. **Bottom line**: % correct and total cost vs always-weak, always-strong and the oracle.
+3. **Bottom line**: % correct, total cost and mean quality (of the answers actually picked,
+   over quality-scored tasks) vs always-weak, always-strong and the oracle.
 
 The router turns its score into a pick with `score >= --threshold` (default 0.5). Results at
 every threshold are saved to `summary.csv` and `cost_quality.png` in
@@ -105,7 +106,8 @@ every threshold are saved to `summary.csv` and `cost_quality.png` in
 **Label routers** pick from any number of models (`--models`, default `api-cheap api-mid
 api-strong`). They name the task type, then send the task to the cheapest model that passed
 all the *other* tasks of that type (leave-one-out, so no task learns from its own result).
-Output adds a line on label accuracy; per-task labels and picks go to `picks.csv`.
+Output adds a line on label accuracy and the tasks' measured-difficulty mix (tier of the
+cheapest model that passed); per-task labels and picks go to `picks.csv`.
 
 | Router | Notes |
 |---|---|
@@ -149,7 +151,8 @@ retries those that errored.
 | `validate [--check-references]` | Schema check; optionally runs objective graders on each reference answer |
 | `discover --region R` | Lists Bedrock inference profiles and prompt routers |
 | `run --setup S ... --run-name N` | Runs setups → `results/N/<setup>.jsonl`. Filters: `--task-type`, `--difficulty`, `--limit` |
-| `oracle --run-name N` | Builds `oracle.jsonl` from the single-model results in the run |
+| `oracle --run-name N` | Builds `oracle.jsonl` from the single-model results in the run; each task gets `measured_difficulty` (tier of the cheapest passing model, or `none`) |
+| `combine --runs R1 [R2 ...] --out N [--judge-pass 5] [--data D]` | Repeat runs → one run `results/N/`: passed = majority of runs (`pass_rate`, `n_runs`, `runs` added), cost and quality = means. `--judge-pass` re-reads saved judge scores at a stricter bar (works on one run). Then `oracle`, `report`, `replay` as usual |
 | `report --run-name N [--baseline always-strong] [--group-by task_type\|difficulty]` | Comparison table, `summary.csv`, `cost_quality.png` |
 | `replay --run-name N --router R --weak W --strong S [--threshold T] [--curve]` | Evaluate a two-model router offline: accuracy vs oracle, mistakes, bottom line (no model calls) |
 | `replay --run-name N --router task-type\|arch-router [--models A B C]` | Evaluate a label router across any number of models |
@@ -160,9 +163,11 @@ retries those that errored.
 | Column | Meaning |
 |---|---|
 | Pass / Score | Pass rate; mean normalised score (0–1) |
+| Pass rate | Combined runs only: mean share of repeats that passed (Pass counts a majority) |
+| Quality | Mean quality (1–5) over quality-scored tasks (not quick_facts / sql_generation) |
 | Cost, $/success | Total answer cost (judge cost excluded); cost per passed task |
 | →cheap | Share of tasks answered by a `tier: cheap` model |
-| Bad misroutes | Hard tasks answered by a cheap model that failed |
+| Needed stronger | Tasks this setup failed that a costlier setup in the run passed (measured, not the author's difficulty label) |
 | p50 / p95 ms | Wall-clock latency measured by the harness (includes router overhead) |
 | Saved | Cost saved vs the baseline setup |
 | % oracle | Share of the oracle's savings this setup achieved; blank if its pass rate is more than 2 points below the baseline's |

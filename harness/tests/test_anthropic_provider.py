@@ -86,7 +86,7 @@ def test_missing_api_key_raises(monkeypatch):
 def test_run_stops_before_any_call_when_key_missing(monkeypatch, tmp_path, capsys):
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     monkeypatch.setattr("routing_eval.cli.RESULTS_DIR", tmp_path)
-    code = main(["run", "--setup", "api-cheap", "--run-name", "nokey", "--limit", "2"])
+    code = main(["run", "--setup", "api-cheapest", "--run-name", "nokey", "--limit", "2"])
     assert code == 2
     assert "ANTHROPIC_API_KEY is not set" in capsys.readouterr().err
     assert not (tmp_path / "nokey").exists()
