@@ -31,7 +31,7 @@ into a decision framework for clients.
 
 ## Results so far
 
-October 2026, three runs per task. Details and caveats in [`FINDINGS.md`](FINDINGS.md).
+October 2026, three runs per task. The full walkthrough is in [`GUIDE.md`](GUIDE.md); every number and caveat in [`FINDINGS.md`](FINDINGS.md).
 
 **Models.** "Bar 4" is the normal pass mark; "bar 5" requires a perfect judge score.
 
@@ -90,10 +90,11 @@ runs about $35; the hard slice about $24); testing routers is free or nearly fre
 
 | Path | What it is |
 |---|---|
-| [`PLAN.md`](PLAN.md) | The PoV, hypotheses, what we compare, and the 4-week plan |
+| [`GUIDE.md`](GUIDE.md) | **Start here:** methodology, routers, results and what they mean, with links to every file |
+| [`PLAN.md`](PLAN.md) | The original plan and hypotheses (historical) |
 | [`RUNBOOK.md`](RUNBOOK.md) | Step-by-step re-run: setup, keys, baseline, oracle, report, routers |
 | [`FINDINGS.md`](FINDINGS.md) | Dated evidence log, newest first |
-| [`ROUTERS.md`](ROUTERS.md) | Which routers we test, and why |
+| [`ROUTERS.md`](ROUTERS.md) | The original router shortlist and rationale (historical) |
 | [`TODO.md`](TODO.md) | Next steps |
 | [`harness/`](harness/README.md) | The evaluation harness (`routing-eval` CLI): commands, report columns, dataset, graders |
 

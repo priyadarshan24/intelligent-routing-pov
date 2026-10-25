@@ -1,5 +1,7 @@
 # Router shortlist — Intelligent Routing PoV
 
+> **Historical document (written 2026-10-07).** It records the original router shortlist and selection rationale. What we actually did and found is in [GUIDE.md](GUIDE.md) and [FINDINGS.md](FINDINGS.md); open work is in [TODO.md](TODO.md).
+
 Final list of routers to evaluate, with the rationale for each. Decided 2026-10-07 after a
 market scan (sources at the end). Re-check before Week 2: this market changes monthly.
 

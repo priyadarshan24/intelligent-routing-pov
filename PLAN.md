@@ -1,5 +1,7 @@
 # PoV Plan — Intelligent Model Routing for Engineering Workloads
 
+> **Historical document (written 2026-10-05/07).** It records the original plan and hypotheses. What we actually did and found is in [GUIDE.md](GUIDE.md) and [FINDINGS.md](FINDINGS.md); open work is in [TODO.md](TODO.md).
+
 **Owner:** Priyadarshan P (Sahaj — Intelligent Engineering)
 **Started:** 2026-10-05
 **Status:** Week 1 in progress
