@@ -4,16 +4,27 @@ Step-by-step instructions for re-running the whole experiment on a fresh machine
 each command and report column means, see [`harness/README.md`](harness/README.md). For
 results so far, see [`FINDINGS.md`](FINDINGS.md).
 
-**The idea in one line:** answer every task once with each model (the paid part), then test
-routers offline by replaying those saved answers (free, or close to it).
+**The idea in one line:** answer every task with each model, three times (the paid part),
+then test routers offline by replaying those saved answers (free, or close to it).
 
 ```
-Step 3  baseline run    every task × Haiku, Sonnet, Opus   → paid, about $2
-Step 4  oracle          cheapest model that passed, per task → free
-Step 5  report          cost / quality per model             → free
-Step 6  replay routers  router picks a model; reuse the saved answer → free (MF: < 1 cent)
-Step 7  record results  dated entry in FINDINGS.md
+Step 3  baseline runs   every task × 4 models, 3 runs, graded by the judge → paid
+Step 4  combine         3 runs → pass rates; optional stricter pass bar     → free
+Step 5  oracle          cheapest model that passed, per task                → free
+Step 6  report          correctness / quality / cost per model              → free
+Step 7  replay routers  router picks a model; reuse the saved answer        → free or cents
+Step 8  record results  dated entry in FINDINGS.md
 ```
+
+**Datasets** (all in `harness/data/`):
+
+| File | Tasks | Use |
+|---|---|---|
+| `sdlc.yaml` | 99, 15 SDLC categories | **Realistic mix**: how much routing saves on typical work |
+| `sdlc_hard.yaml` | 9, long context (14–33k tokens each) | **Hard slice**: tasks that need a bigger model |
+| `seed.yaml` | 24, the first seed set | Early results only; the default when `--data` is omitted |
+
+Always pass `--data` explicitly for the SDLC sets.
 
 ---
 
@@ -27,12 +38,12 @@ git clone git@github.com:sahajsoft/intelligent-routing-pov.git
 cd intelligent-routing-pov/harness
 
 uv sync --extra plots --extra routellm --extra arch --extra notdiamond   # Python 3.12 from .python-version
-uv run pytest -q                                      # expect: 74 passed (offline, no keys)
-uv run routing-eval validate --check-references   # dataset sane? reference answers pass?
+uv run pytest -q                                                        # expect: 91 passed (offline, no keys)
+uv run routing-eval validate --data data/sdlc.yaml --check-references   # reference answers pass their graders?
 ```
 
 The `routellm` and `arch` extras install torch and transformers (large). Leave them out if
-you only need the baseline (Steps 3–5).
+you only need the baseline (Steps 3–6).
 
 ## 2. API keys (environment variables only)
 
@@ -41,220 +52,236 @@ and never paste them into chat or a ticket.
 
 | Variable | Needed for | Where it goes |
 |---|---|---|
-| `ANTHROPIC_API_KEY` | Baseline run and the LLM judge (Step 3) | Anthropic API |
-| `OPENAI_API_KEY` | Only the RouteLLM MF router (Step 6) | OpenAI embeddings: **task prompts are sent to OpenAI** |
-| `NOT_DIAMOND_API_KEY` | Only the Not Diamond router (Step 6) | Not Diamond: **task prompts are sent to Not Diamond** |
-| `OPENROUTER_API_KEY` (or `TYPESAFE_API_KEY`) | Only the Jev routers (Step 6) | Jev via OpenRouter (or TypeSafe directly): **task prompts are sent there** |
-
-Set them in your shell profile (or a secrets manager that exports them), then open a new
-terminal:
+| `ANTHROPIC_API_KEY` | Baseline runs (Step 3) | Anthropic API |
+| `OPENAI_API_KEY` | **The judge** (Step 3, and `rejudge`), and the RouteLLM MF router | OpenAI: **task prompts and answers are sent to OpenAI** |
+| `NOT_DIAMOND_API_KEY` | Only the Not Diamond router | Not Diamond: **task prompts are sent there** |
+| `OPENROUTER_API_KEY` (or `TYPESAFE_API_KEY`) | Only the Jev and OpenRouter Auto routers | OpenRouter (or TypeSafe): **task prompts are sent there** |
 
 ```bash
 export ANTHROPIC_API_KEY='sk-ant-...'
-export OPENAI_API_KEY='sk-proj-...'       # optional, MF router only
-export NOT_DIAMOND_API_KEY='...'          # optional, Not Diamond router only
-export OPENROUTER_API_KEY='sk-or-...'     # optional, Jev routers (or TYPESAFE_API_KEY)
+export OPENAI_API_KEY='sk-proj-...'
+export NOT_DIAMOND_API_KEY='...'          # optional
+export OPENROUTER_API_KEY='sk-or-...'     # optional
+echo "anthropic len=${#ANTHROPIC_API_KEY}  openai len=${#OPENAI_API_KEY}"   # check without printing
 ```
 
-Check they're set without printing them:
+Every account needs **billing credit**. OpenAI without credit fails with
+`429 ... credit_balance_exhausted`; OpenRouter without purchased credit (free tier) fails part-way
+with `402 ... in_flight_budget_exhausted`. Check OpenRouter's balance first:
 
 ```bash
-echo "anthropic len=${#ANTHROPIC_API_KEY}  openai len=${#OPENAI_API_KEY}"
+curl -s https://openrouter.ai/api/v1/credits -H "Authorization: Bearer $OPENROUTER_API_KEY"
 ```
 
-To check the OpenAI key itself is valid (a free call; `200` means OK):
+## 3. Baseline runs (paid)
+
+Answer every task with the four models and grade every answer. The judge is OpenAI
+`gpt-6.1-sol` (`config/models.yaml`), so Claude answers aren't graded by Claude; it also rates
+each answer's quality (1–5) with the category rubric in `config/quality_rubrics.yaml`.
+
+| Setup | Model | Price per million tokens (in / out) |
+|---|---|---|
+| `api-cheapest` | Claude Haiku 5.5 | $0.10 / $0.50 |
+| `api-cheap` | Claude Haiku 4.5 | $1 / $5 |
+| `api-mid` | Claude Sonnet 5.5 | $2 / $10 |
+| `api-strong` | Claude Opus 5.5 | $4 / $20 |
 
 ```bash
-curl -s -o /dev/null -w "%{http_code}\n" https://api.openai.com/v1/models -H "Authorization: Bearer $OPENAI_API_KEY"
+S="--setup api-cheapest --setup api-cheap --setup api-mid --setup api-strong"
+
+# Smoke test first: 2 tasks, one model, under a cent
+uv run routing-eval run --data data/sdlc.yaml --setup api-cheapest --run-name smoke --limit 2
+
+# Realistic mix, three runs (about $11-12 each, answers + judge)
+for r in sdlc-100 sdlc-100-r2 sdlc-100-r3; do
+  uv run routing-eval run --data data/sdlc.yaml ${=S} --run-name $r --concurrency 6
+done
+
+# Hard slice, three runs (about $8 each; long prompts)
+for r in hard-r1 hard-r2 hard-r3; do
+  uv run routing-eval run --data data/sdlc_hard.yaml ${=S} --run-name $r --concurrency 4
+done
 ```
 
-Both accounts need **billing credit**. A valid key with no credit fails with
-`429 ... credit_balance_exhausted`.
-
-## 3. Baseline run (paid)
-
-Answer all 24 tasks with Haiku, Sonnet and Opus, and grade every answer.
-
-```bash
-# Smoke test first: 3 tasks, one model, a few cents
-uv run routing-eval run --setup api-cheap --run-name smoke --limit 3
-
-# Full baseline: about $1.45 for answers + about $0.70 for the judge
-uv run routing-eval run --setup api-cheap --setup api-mid --setup api-strong --run-name w1-api
-```
+(`${=S}` splits the variable into words in zsh; in bash, write `$S`.)
 
 - If a key is missing, `run` stops before making any call.
-- Runs are **resumable**: re-running the same command skips finished tasks and retries
-  errors. Use a new `--run-name` for a fresh run.
-- Output: `results/w1-api/api-cheap.jsonl`, `api-mid.jsonl` and `api-strong.jsonl`, one line
-  per task with the answer, grade, tokens, cost and latency. `results/` is git-ignored.
+- Runs are **resumable**: re-running the same command skips finished tasks and **retries
+  errors** (e.g. API timeouts). Use a new `--run-name` for a fresh run.
+- `max_tokens` is 32,000 (`config.py`): some models reason at length on long tasks; 16k cut
+  Haiku 5.5 off. Anthropic calls are streamed.
+- `--no-quality` skips the quality rating (fewer judge calls).
+- Output: `results/<run>/<setup>.jsonl`, one line per task with the answer, grade, quality,
+  tokens, cost and latency. `results/` is git-ignored.
 
-| Setup | Model |
-|---|---|
-| `api-cheap` | Claude Haiku 4.5 |
-| `api-mid` | Claude Sonnet 5.5 |
-| `api-strong` | Claude Opus 5.5 |
+## 4. Combine the runs (free)
 
-## 4. Oracle (free)
-
-For each task, the oracle picks the cheapest model whose answer passed. It is the "perfect
-router" that every real router is compared against.
+A single run is noisy: Haiku 5.5's result changes between runs on about a fifth of tasks.
+`combine` turns the three runs into one run directory where a task **passes if it passed in
+at least 2 of 3 runs**, with the pass rate, mean quality and mean cost per call:
 
 ```bash
-uv run routing-eval oracle --run-name w1-api
+uv run routing-eval combine --data data/sdlc.yaml --runs sdlc-100 sdlc-100-r2 sdlc-100-r3 \
+  --out sdlc-100-x3-bar4
+
+# Stricter pass bar: the judge must give 5/5 (objective checks unchanged)
+uv run routing-eval combine --data data/sdlc.yaml --runs sdlc-100 sdlc-100-r2 sdlc-100-r3 \
+  --out sdlc-100-x3-bar5 --judge-pass 5
 ```
 
-## 5. Report (free)
+Same for the hard slice (`--data data/sdlc_hard.yaml --runs hard-r1 hard-r2 hard-r3 --out
+hard-x3-bar4`). `--judge-pass` also works on a single run. All later steps work on a combined
+run exactly as on a plain one.
+
+## 5. Oracle (free)
+
+For each task, the oracle picks the cheapest model whose answer passed: the "perfect router"
+every real router is compared against. Its records also carry `measured_difficulty`, the tier
+of that model (`cheapest`, `cheap`, `mid`, `strong`, or `none`). Use measured difficulty, not the
+`difficulty` label in the dataset: the label is the task author's guess and predicts little.
 
 ```bash
-uv run routing-eval report --run-name w1-api --baseline api-strong
-uv run routing-eval report --run-name w1-api --baseline api-strong --group-by task_type
-uv run routing-eval report --run-name w1-api --baseline api-strong --group-by difficulty
+uv run routing-eval oracle --run-name sdlc-100-x3-bar4
 ```
 
-Writes `summary.csv` and `cost_quality.png` to `results/w1-api/`.
+## 6. Report (free)
 
-**Sanity check.** The October 2026 run gave the numbers below. Expect similar, not identical,
-results (model answers vary between runs):
+```bash
+uv run routing-eval report --run-name sdlc-100-x3-bar4 --baseline api-strong
+uv run routing-eval report --run-name sdlc-100-x3-bar4 --baseline api-strong --group-by task_type
+```
 
-| Setup | Correct | Cost |
-|---|---|---|
-| Haiku only | 62% | $0.084 |
-| Sonnet only | 88% | $0.464 |
-| Opus only | 96% | $0.906 |
-| Oracle | 100% | $0.296 |
+Columns include Pass, **Pass rate** (combined runs), **Quality**, Cost, and **Needed stronger**
+(tasks this model failed that a pricier model passed). Writes `summary.csv` and
+`cost_quality.png` to the run directory.
 
-## 6. Test routers (replay)
+**Sanity check** (October 2026, three runs; expect similar, not identical):
 
-A router only **recommends** a model for each task. Replay looks up the saved answer from
-the recommended model, so **no Claude calls are made**. There are two kinds of router:
+| Setup | Realistic, bar 4 | Bar 5 | Quality | Cost per run | Hard slice, bar 4 |
+|---|---|---|---|---|---|
+| Haiku 5.5 | 85% | 60% | 4.23 | $0.20 | 3 / 9 |
+| Haiku 4.5 | 36% | 29% | 3.20 | $0.51 | 0 / 9 |
+| Sonnet 5.5 | 92% | 74% | 4.43 | $2.94 | 8 / 9 |
+| Opus 5.5 | 95% | 75% | 4.38 | $5.59 | 9 / 9 |
+| Oracle | 97%, $1.08 | 83%, $1.16 | | | 9 / 9, $1.49 |
+
+## 7. Test routers (replay)
+
+A router only **recommends** a model for each task. Replay looks up the saved answer from the
+recommended model, so **no Claude calls are made**. Every replay prints accuracy against the
+oracle, the two kinds of mistake, and a bottom line with correctness, cost and quality.
 
 | Kind | Picks between | Routers |
 |---|---|---|
 | **Score routers** | Two models (`--weak`, `--strong`) | `random`, `routellm-bert`, `routellm-mf`, `jev-score` |
-| **Label routers** | Any number (`--models`, default Haiku, Sonnet, Opus) | `task-type`, `arch-router`, `notdiamond`, `jev`, `openrouter-auto` |
+| **Label routers** | Any number (`--models`, default `api-cheapest api-mid api-strong`) | `task-type`, `arch-router`, `notdiamond`, `jev`, `openrouter-auto` |
 
-### 6a. Score routers (two models)
+Haiku 4.5 is left out of router comparisons: Haiku 5.5 is cheaper and better.
+
+### 7a. Score routers (two models)
 
 Each gives a prompt a score for "needs the strong model"; a score of `--threshold` (default
-0.5) or more goes to the strong model.
+0.5) or more goes to the strong model. The useful pair is Haiku 5.5 vs Sonnet (Opus adds little
+on the realistic mix).
 
 ```bash
-# Reference point: any real router must beat random
-uv run routing-eval replay --run-name w1-api --router random        --weak api-cheap --strong api-strong
-
-# RouteLLM BERT: runs locally, downloads ~400 MB once, prompts stay on this machine
-uv run routing-eval replay --run-name w1-api --router routellm-bert --weak api-cheap --strong api-strong
-
-# RouteLLM MF: needs OPENAI_API_KEY with credit; sends prompts to OpenAI (< 1 cent)
-uv run routing-eval replay --run-name w1-api --router routellm-mf   --weak api-cheap --strong api-strong
-
-# Jev score: "how demanding is this: low / medium / high?"; P(high) is the score.
-# Needs OPENROUTER_API_KEY (or TYPESAFE_API_KEY); sends prompts to OpenRouter / TypeSafe
-uv run routing-eval replay --run-name w1-api --router jev-score     --weak api-cheap --strong api-strong
+R="--data data/sdlc.yaml --run-name sdlc-100-x3-bar4 --weak api-cheapest --strong api-mid --curve"
+uv run routing-eval replay ${=R} --router random          # reference: any real router must beat this
+uv run routing-eval replay ${=R} --router routellm-bert   # local, ~400 MB download once
+uv run routing-eval replay ${=R} --router routellm-mf     # OpenAI embeddings (< 1 cent); fails on prompts over 8,192 tokens
+uv run routing-eval replay ${=R} --router jev-score       # OpenRouter / TypeSafe
 ```
 
-Repeat each command with `--strong api-mid` to test Haiku vs Sonnet. Optional flags:
-`--threshold 0.3` (lower sends more tasks to the strong model) and `--curve` (results at
-every threshold).
+`--curve` prints results at every share of tasks sent to the strong model (0%..100%).
 
-### 6b. Label routers (any number of models)
-
-Each names the task type, then sends the task to the cheapest model that passed all the
-*other* tasks of that type (leave-one-out, so no task learns from its own result).
+### 7b. Label routers (any number of models)
 
 ```bash
-# Sahaj DIY rule: uses the true task type (a perfect labeller). Free, instant
-uv run routing-eval replay --run-name w1-api --router task-type
-
-# Arch-Router 1.5B: guesses the task type from the prompt. Runs locally, downloads ~3 GB once
-uv run routing-eval replay --run-name w1-api --router arch-router
+R="--data data/sdlc.yaml --run-name sdlc-100-x3-bar4"
+uv run routing-eval replay ${=R} --router task-type        # true task type → cheapest model that passed the other tasks of that type
+uv run routing-eval replay ${=R} --router arch-router      # guesses the task type; local, ~3 GB download once
+uv run routing-eval replay ${=R} --router notdiamond       # SaaS; also notdiamond-cost, notdiamond-0..10
+uv run routing-eval replay ${=R} --router jev              # picks among our models from plain-English descriptions
+uv run routing-eval replay ${=R} --router openrouter-auto  # also -low | -medium | -high | -xhigh | -max
 ```
 
-- Arch-Router needs the `arch` extra (Step 1). The first prompt takes about 10 s while the
-  model loads; after that about 0.2 s per prompt on an Apple-silicon Mac.
-- Routes and their plain-English descriptions are in `config/arch_router.yaml`. Editing a
-  description re-labels on the next run.
-- **Licence:** Arch-Router uses the Katanemo Community License (DigitalOcean). Commercial use
-  needs a separate licence (section 4): check before using it beyond internal evaluation.
+- **Arch-Router** needs the `arch` extra. Routes are in `config/arch_router.yaml`. Licence:
+  Katanemo Community License; commercial use needs a separate licence.
+- **Not Diamond** doesn't know the 5.5 models yet, so it picks among Haiku 4.5, Sonnet 4.6 and
+  Opus 4.7, mapped to our tiers in `config/notdiamond.yaml` (Haiku 4.5 stands in for Haiku 5.5).
+- **Jev**: model descriptions and prices in `config/jev.yaml`.
+- **OpenRouter Auto** routes by what OpenRouter users spent on in the last 7 days, so its picks
+  **drift week to week**. Run all tasks in one sitting and record the date.
 
-**Not Diamond** (commercial SaaS) picks the model itself. Needs `NOT_DIAMOND_API_KEY`, the
-`notdiamond` extra, and sends every prompt to Not Diamond (under 1 cent per run):
+### Reusing router picks across runs
+
+Routers see only the prompt, so their picks don't depend on the run. Picks are cached per run
+directory in `router_labels/` and `router_scores/`. To replay a combined run without paying for
+picks again, copy the caches from the first run:
 
 ```bash
-uv run routing-eval replay --run-name w1-api --router notdiamond         # quality first (its default)
-uv run routing-eval replay --run-name w1-api --router notdiamond-cost    # its "cost" mode
-uv run routing-eval replay --run-name w1-api --router notdiamond-2       # slider 0 (quality) .. 10 (cheapest)
+for d in sdlc-100-x3-bar4 sdlc-100-x3-bar5; do
+  mkdir -p results/$d/router_labels results/$d/router_scores
+  cp results/sdlc-100/router_labels/*.jsonl results/$d/router_labels/
+  cp results/sdlc-100/router_scores/*.jsonl results/$d/router_scores/
+done
 ```
 
-It doesn't support Sonnet 5.5 / Opus 5.5 yet, so it picks between Haiku 4.5, Sonnet 4.6 and
-Opus 4.7, mapped to our tiers in `config/notdiamond.yaml`. Update that file when it adds
-newer models.
-
-**Jev** (TypeSafe AI) picks the model itself from plain-English descriptions of our three
-models, so there are no stand-ins. Needs `OPENROUTER_API_KEY` (billed to your OpenRouter
-balance) or `TYPESAFE_API_KEY`; sends every prompt to OpenRouter / TypeSafe:
-
-```bash
-uv run routing-eval replay --run-name w1-api --router jev
-```
-
-Model descriptions, the "how demanding" levels and the instructions are in `config/jev.yaml`.
-The call goes straight to Jev's API (no jev-router / LiteLLM needed) with the full prompt.
-
-**OpenRouter Auto** answers the prompt itself, so the harness asks for a 1-token answer to read
-its pick, then replays our saved answer. Same `OPENROUTER_API_KEY` as Jev; about $0.02 per run
-of 24 prompts:
-
-```bash
-uv run routing-eval replay --run-name w1-api --router openrouter-auto          # its default
-uv run routing-eval replay --run-name w1-api --router openrouter-auto-high     # cost tier: low | medium | high | xhigh | max
-```
-
-Allowed models (our exact baseline models) are in `config/openrouter_auto.yaml`. The task type
-OpenRouter classified is saved with each label in `results/<run>/router_labels/`.
-
-### Reading the output
-
-0. **Labels** (label routers only): how often the guessed task type was right.
-1. **Accuracy**: on how many tasks the router picked the same model as the oracle.
-2. **Mistakes**:
-   - *Wasted money*: picked a pricier model than needed (answer still right).
-   - *Wrong answers*: the picked model failed.
-3. **Bottom line**: % correct and cost, compared with each single model and the oracle.
+Delete a router's cache file to pick again.
 
 ### Where results go
 
 | What | Where |
 |---|---|
-| Replay output | `results/w1-api/replay/<router>__<models>/` (`summary.csv` and `cost_quality.png` for score routers; `picks.csv` for label routers) |
-| Cached scores and labels | `results/w1-api/router_scores/`, `results/w1-api/router_labels/` |
+| Replay output | `results/<run>/replay/<router>__<models>/` (`picks.csv` for label routers) |
+| Cached scores and labels | `results/<run>/router_scores/`, `results/<run>/router_labels/` |
 
-Re-running a replay reuses the cache, so it costs nothing. Delete the router's cache file to
-score or label again.
+## 8. Record the results
 
-### Sanity check (October 2026)
-
-| Router | Models | Pick accuracy | Correct | Cost |
-|---|---|---|---|---|
-| random | Haiku / Opus | 46% | 79% | $0.562 |
-| RouteLLM BERT | Haiku / Opus | 33% | 79% | $0.567 |
-| RouteLLM MF (0.5 default) | Haiku / Opus | 62% (sends everything to Haiku) | 62% | $0.084 |
-| task-type | Haiku / Sonnet / Opus | 46% | 79% | $0.368 |
-| Arch-Router (24/24 labels right) | Haiku / Sonnet / Opus | 46% | 79% | $0.368 |
-| Not Diamond (default) | Haiku / Sonnet 4.6 / Opus 4.7, mapped to ours | 17% | 88% | $0.722 |
-| Not Diamond, slider 2 | same | 38% | 71% | $0.288 |
-| Jev score (0.5 threshold) | Haiku / Sonnet | 58% | 75% | $0.358 |
-| Jev score, 80% to Sonnet | Haiku / Sonnet | | 96% | $0.447 |
-| Jev choice | Haiku / Sonnet / Opus | 58% | 71% | $0.350 |
-| OpenRouter Auto (default) | Haiku / Sonnet / Opus | 38% | 83% | $0.441 |
-| OpenRouter Auto `high` | Haiku / Sonnet / Opus | 4% | 96% | $0.896 |
-
-## 7. Record the results
-
-Add a dated entry at the top of [`FINDINGS.md`](FINDINGS.md): router, models, pick accuracy,
-wasted money, wrong answers, and bottom line vs the oracle, plus the command to reproduce it. Tick off or add items in
+Add a dated entry at the top of [`FINDINGS.md`](FINDINGS.md) with the setup, the commands to
+reproduce it, the spend, and the bottom lines against the oracle. Tick off or add items in
 [`TODO.md`](TODO.md).
+
+---
+
+## Other tasks
+
+### Change the judge or a rubric, then re-grade (cents, no new answers)
+
+`rejudge` re-grades a run's saved answers with the current judge and rubrics into a new run
+(objective graders re-run for free; only judge calls cost money):
+
+```bash
+uv run routing-eval rejudge --data data/sdlc.yaml --run-name sdlc-100 --out-run sdlc-100-v2
+```
+
+To re-grade only some tasks, copy them into a scratch YAML and pass that as `--data`.
+
+### Check the judge against a human
+
+Export a blind sample, score it by hand (correctness and quality, 1–5), and compare with the
+judge's hidden scores. The October 2026 calibration (17 answers) agreed on pass/fail 82% of the
+time; see FINDINGS.
+
+```bash
+uv run routing-eval calibrate export --data data/sdlc.yaml --run-name sdlc-100 --n 24 --file results/calibration.csv
+uv run routing-eval calibrate score  --data data/sdlc.yaml --run-name sdlc-100 --file results/calibration.csv
+```
+
+### Add or edit tasks
+
+Tasks follow `data/spec/CATEGORY_SPECS.md` (format, graders, difficulty) and are reviewed against
+`data/spec/REVIEW_CHECKLIST.md`; the hard slice adds `data/spec/HARD_SLICE_SPEC.md`. Before
+adding a task, prove its grader works:
+
+```bash
+uv run routing-eval validate --data data/sdlc.yaml --check-references
+# A plausible wrong answer must FAIL, a correct one written differently must PASS (no API calls):
+uv run routing-eval check-answer --data data/sdlc.yaml --task <id> --answer wrong.md
+```
+
+Probe hard tasks on the cheapest model **three times** before accepting them (one try is
+noisy), and budget for it: long prompts are expensive (the hard slice's probes cost $21.73).
 
 ---
 
@@ -262,33 +289,32 @@ wasted money, wrong answers, and bottom line vs the oracle, plus the command to 
 
 | Error | Cause | Fix |
 |---|---|---|
-| `Cannot start: ... ANTHROPIC_API_KEY` | Key not set in this shell | Step 2; open a new terminal |
-| `Cannot start: RouteLLM 'mf' ... set OPENAI_API_KEY` | OpenAI key not set | Step 2 |
-| `401 Incorrect API key provided` | Key truncated when pasted, or revoked | Copy it again with the copy button; check its length (`sk-proj-` keys are about 164 characters) |
+| `Cannot start: ... ANTHROPIC_API_KEY` / `OPENAI_API_KEY is not set` | Key not set in this shell | Step 2; open a new terminal |
+| `401 Incorrect API key provided` | Key truncated when pasted, or revoked | Copy it again; check its length (`sk-proj-` keys are about 164 characters) |
 | `429 ... credit_balance_exhausted` | OpenAI account has no credit | Add credit in OpenAI billing settings |
-| `routellm-sw_ranking`: `features can't be aligned ... large_string` | Bug between RouteLLM's downloaded Arena data and current `datasets` | Not supported for now; use `routellm-mf` |
-| Arch-Router: labels all `other`, 0% matched | Reply not parsed (it uses single quotes), or a stale cache | Delete `results/<run>/router_labels/arch-router-*.jsonl` and re-run |
-| Not Diamond `400 Provider ... not recognized` | Model name it doesn't support, or wrong spelling (`claude-sonnet-4.6` uses a dot) | Check its supported-models page; update `config/notdiamond.yaml` |
-| `Cannot start: Not Diamond needs NOT_DIAMOND_API_KEY` | Key not set in this shell | Step 2 |
-| `Cannot start: Jev needs OPENROUTER_API_KEY or TYPESAFE_API_KEY` | Key not set in this shell | Step 2 |
-| `OpenRouter Auto picked ..., outside our models` | `allowed_models` not applied (e.g. wrong plugin id or model ID) | Check the IDs in `config/openrouter_auto.yaml` against openrouter.ai/models |
-| `Can't read level probabilities from Jev answer` | Jev's reply format differs from what the parser expects | Share the printed answer; adjust `level_probabilities` in `src/routing_eval/jev.py` |
-| `Cannot start: router 'random' picks between two models` | Score router run without a model pair | Add `--weak` and `--strong` |
-| Torch or transformers fail to install | Wrong Python version | Keep Python 3.12 (`.python-version`); run `uv sync` again |
-| Bedrock `INVALID_PAYMENT_INSTRUMENT` | AWS Marketplace billing on the account | Use the `api-*` setups (Anthropic API) instead |
+| OpenRouter `402 ... in_flight_budget_exhausted` | No purchased credit (free tier) or balance too low | Buy credit; re-run (cached picks are kept) |
+| `ReadTimeout` / `TimeoutError` in a few records | Slow API response | Re-run the same command: only errors are retried |
+| `stop_reason: max_tokens` with an empty answer | The model reasoned until the token limit | Expected occasionally on long tasks; counted as a fail. Report it separately |
+| `routing-eval replay: error: the following arguments are required` | Shell didn't split a variable holding flags (zsh) | Use `${=R}` in zsh, or write the flags out |
+| `routellm-mf`: `maximum input length is 8192 tokens` | OpenAI embeddings can't take long prompts | MF can't route the hard slice; record it as a limitation |
+| `routellm-sw_ranking`: `features can't be aligned ... large_string` | Bug between RouteLLM's Arena data and current `datasets` | Not supported; use `routellm-mf` |
+| Arch-Router: labels all `other`, 0% matched | Reply not parsed, or a stale cache | Delete `results/<run>/router_labels/arch-router-*.jsonl` and re-run |
+| Not Diamond `400 Provider ... not recognized` | Model it doesn't support, or wrong spelling (`claude-sonnet-4.6` uses a dot) | Update `config/notdiamond.yaml` |
+| `OpenRouter Auto picked ..., outside our models` | `allowed_models` not applied | Check the IDs in `config/openrouter_auto.yaml` against openrouter.ai/models |
+| `Can't read level probabilities from Jev answer` | Jev's reply format changed | Adjust `level_probabilities` in `src/routing_eval/jev.py` |
+| `Cannot start: router 'random' picks between two models` | Score router without a model pair | Add `--weak` and `--strong` |
+| Torch or transformers fail to install | Wrong Python version | Keep Python 3.12; run `uv sync` again |
 
 ## What it costs
 
+October 2026 prices; costs grow roughly in line with the number of tasks and prompt length.
+
 | Step | Cost |
 |---|---|
-| 1, 4, 5, 7 | Free |
-| 3: smoke test | A few cents |
-| 3: full baseline (24 tasks × 3 models + judge) | About $2.15 |
-| 6: random, BERT, task-type, Arch-Router | Free |
-| 6: MF | Under 1 cent (OpenAI embeddings) |
-| 6: Not Diamond | Under 1 cent per run ($0.05 per million tokens routed) |
-| 6: Jev | Input tokens only; each reply reports its cost (see the `typesafe/jev-1.13` page on OpenRouter) |
-| 6: OpenRouter Auto | About $0.01–0.03 per setting (prompt input tokens + 1 output token) |
-
-Costs grow roughly in line with the number of tasks. A 300-task dataset would be about $27
-for the baseline.
+| 1, 4, 5, 6, 8 | Free |
+| 3: realistic mix, one run (99 tasks × 4 models + judge) | About $11–12 (answers about $9, judge about $2.40) |
+| 3: realistic mix, three runs | About $35 |
+| 3: hard slice, three runs (9 long tasks × 4 models + judge) | About $24 |
+| `rejudge` of a 99-task run (4 models) | About $2–3 (judge only) |
+| 7: random, BERT, task-type, Arch-Router | Free |
+| 7: MF, Not Diamond, Jev, OpenRouter Auto | Cents per run (prompt input tokens only) |
