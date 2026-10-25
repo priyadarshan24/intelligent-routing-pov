@@ -5,6 +5,181 @@ reproduced. Treat early entries as directional: the dataset is still small.
 
 ---
 
+## 2026-10-25 — 99-task SDLC set: Haiku 5.5 handles most work; routers barely beat random, except on long-context work
+
+**Setup.**
+- **Dataset:** `harness/data/sdlc.yaml`, 99 single-turn tasks across 15 SDLC categories.
+  - Category agents generated the tasks; separate reviewer agents checked them against
+    `data/spec/REVIEW_CHECKLIST.md`, with up to 2 revise rounds; hard tasks were probed on
+    Haiku 5.5.
+  - 51 tasks are fully objective (tests, SQL, schema checks); 43 use phrase checks plus the
+    judge; 5 are judge-only.
+- **Hard slice:** `harness/data/sdlc_hard.yaml`, 9 long-context tasks with 14–33k tokens of
+  input each.
+  - A task was accepted only if Haiku 5.5 failed at least 2 of 3 probes and Sonnet or Opus
+    passed.
+- **Models:** Haiku 5.5 (`api-cheapest`, $0.10 / $0.50 per million tokens), Haiku 4.5, Sonnet
+  5.5 and Opus 5.5, all via the Anthropic API with `max_tokens` 32k.
+- **Judge:** OpenAI `gpt-6.1-sol`, so Claude answers aren't graded by a Claude model.
+  - It also gives every answer a 1–5 quality score from per-category rubrics
+    (`config/quality_rubrics.yaml`).
+- **Runs:** every set was run 3 times.
+  - A task counts as passed when a model passes it in at least 2 of the 3 runs.
+  - "Bar 4" is the normal pass mark (judge ≥ 4); "bar 5" requires a perfect judge score.
+
+Reproduce:
+```bash
+cd harness
+uv run routing-eval run --data data/sdlc.yaml --setup api-cheapest --setup api-cheap \
+  --setup api-mid --setup api-strong --run-name sdlc-100      # and -r2, -r3
+uv run routing-eval combine --data data/sdlc.yaml --runs sdlc-100 sdlc-100-r2 sdlc-100-r3 \
+  --out sdlc-100-x3-bar4                                       # add --judge-pass 5 for bar 5
+uv run routing-eval oracle --run-name sdlc-100-x3-bar4
+uv run routing-eval replay --data data/sdlc.yaml --run-name sdlc-100-x3-bar4 --router jev
+```
+
+**Spend:**
+- 99-task runs: $11.70 for the first, $23.13 for the two repeats.
+- Hard slice: $21.73 for the probes during generation, $23.95 for its 3-run baseline.
+- Judge calibration re-grades: under $1.
+- Router calls: under $1.
+
+### Models: realistic mix (99 tasks, 3 runs)
+
+| Model | Correct, bar 4 | Correct, bar 5 | Quality (1–5) | Cost per run |
+|---|---|---|---|---|
+| Haiku 5.5 | 85% | 60% | 4.23 | $0.20 |
+| Haiku 4.5 | 36% | 29% | 3.20 | $0.51 |
+| Sonnet 5.5 | 92% | 74% | 4.43 | $2.94 |
+| Opus 5.5 | 95% | 75% | 4.38 | $5.59 |
+| **Oracle** (cheapest model that passes) | **97%**, $1.08 | **83%**, $1.16 | | |
+
+Measured difficulty (cheapest model that passed), compared with the author's label:
+
+| Pass bar | Haiku 5.5 | Haiku 4.5 | Sonnet | Opus | None |
+|---|---|---|---|---|---|
+| Bar 4 | 84 | 2 | 8 | 2 | 3 |
+| Bar 5 | 58 | 3 | 17 | 5 | 16 |
+
+Of the 20 tasks the authors labelled `hard`, Haiku 5.5 solved 15 in the single-run baseline.
+
+### Models: hard slice (9 long-context tasks, 3 runs)
+
+| Model | Correct, bar 4 | Correct, bar 5 | Quality | Cost per run |
+|---|---|---|---|---|
+| Haiku 5.5 | 3 / 9 (30% pass rate) | 3 / 9 | 3.09 | $0.14 |
+| Haiku 4.5 | 0 / 9 | 0 / 9 | 1.73 | $0.51 |
+| Sonnet 5.5 | 8 / 9 | 5 / 9 | 3.80 | $1.94 |
+| Opus 5.5 | **9 / 9** | **7 / 9** | 3.86 | $3.03 |
+| **Oracle** | 9 / 9, $1.49 (3 Haiku 5.5, 5 Sonnet, 1 Opus) | 7 / 9, $1.16 (3 / 2 / 2 Opus) | | |
+
+### Routers (replayed on the 3-run results; no new model calls)
+
+| Router | Realistic, bar 4 | Cost | Realistic, bar 5 | Hard slice, bar 4 | Cost |
+|---|---|---|---|---|---|
+| Always Haiku 5.5 | 86% | $0.20 | 60% | 33% | $0.14 |
+| Always Sonnet 5.5 | 92% | $2.94 | 74% | 89% | $1.94 |
+| Always Opus 5.5 | 95% | $5.59 | 75% | 100% | $3.03 |
+| **Oracle** | **97%** | **$1.08** | **83%** | **100%** | **$1.49** |
+| Jev (picks the model) | 93% | $1.84 | 68% | 89% (all Sonnet) | $1.94 |
+| OpenRouter Auto | 90% | $1.50 | 66% | 78% | $1.47 |
+| Task-type rule | 92% | $2.10 | 70% | 89% | $2.27 |
+| Arch-Router 1.5B | 91% | $2.69 | 71% | 100% (all Opus) | $3.03 |
+| Not Diamond | 96% | $4.51 | 74% | **100%** | $2.27 |
+| Jev-score (Haiku 5.5 or Sonnet, 50% threshold) | 93% | $2.67 | 73% | 89% | $1.94 |
+| Random (50/50 Haiku 5.5 / Sonnet) | 91% | $1.74 | 71% | 89% | $1.50 |
+| RouteLLM BERT | 88% | $2.12 | 69% | 78% | $1.56 |
+| RouteLLM MF | 86% | $0.20 | 60% | fails: embeddings reject inputs over 8,192 tokens | – |
+
+### Observations
+
+1. **Haiku 5.5 is the default that's hard to beat on typical work:** 85% correct at 4% of
+   Opus's cost, with quality only about 0.2 points below Sonnet and Opus. Haiku 4.5 (36%) is
+   no longer worth using.
+2. **Opus beats Sonnet only on long-context work.**
+   - On the realistic mix they are close (95% vs 92%).
+   - On the hard slice Opus is the only model that passes every task, and it leads 7 to 5 at
+     bar 5.
+3. **Long inputs are where cheap models break.**
+   - Haiku 5.5 drops from 85% to 30% on the hard slice.
+   - On two large code explanations it reasoned until it hit the 32k limit in all 3 runs and
+     never answered.
+   - Multi-file *code* tasks did not stop it: the generators couldn't produce a code task that
+     Haiku 5.5 failed.
+4. **The pass bar is a client decision, and it changes the answer.**
+   - Demanding a perfect judge score cuts Haiku 5.5 from 85% to 60%, but Sonnet and Opus only
+     to about 75%.
+   - The oracle then needs Sonnet or Opus for 22 tasks instead of 10.
+5. **On typical work, routers barely beat random.**
+   - Random 50/50 routing gets 91% for $1.74, and most routers land close to it.
+   - Jev is the best value (93% for $1.84, 37% under always-Sonnet), but the gap to random is
+     small.
+   - At bar 5, no router beats always-Sonnet.
+6. **On the hard slice, most routers do escalate.**
+   - Not Diamond matches the oracle's correctness, at 50% more cost.
+   - Jev never picks Opus.
+   - OpenRouter Auto sends two hard tasks to Haiku 5.5, and both fail.
+   - So no single router handles both workloads: they over-escalate easy work and
+     under-escalate hard work.
+7. **Author-assigned difficulty doesn't predict which model is needed.**
+   - Haiku 5.5 solved 15 of the 20 tasks labelled hard.
+   - The tasks that really need Sonnet are spread across easy, medium and hard labels.
+   - If careful task writers can't tell from the prompt, a router reading the prompt has the
+     same problem.
+8. **One run per task overstates certainty.**
+   - Haiku 5.5's result changes between runs on 21 of 99 tasks.
+   - Sonnet is the most consistent: it passes 85 tasks every time.
+   - Report pass rates, not single runs.
+9. **OpenRouter Auto drifts week to week.**
+   - It follows what OpenRouter users spent on over the last 7 days.
+   - The same kinds of task went to Sonnet on 9 October and mostly to Haiku 5.5 on 16 October.
+   - This makes its cost and quality hard to predict.
+10. **Practical limits:**
+    - RouteLLM MF can't take long prompts.
+    - Arch-Router mislabelled 7 of the 9 long prompts.
+    - Not Diamond doesn't know the 5.5 models, so it used older stand-ins.
+
+### Judge calibration (17 answers scored blind by a senior engineer)
+
+The calibration sheet was built from the realistic baseline, weighted towards borderline
+judge scores (3 and 4), with model names hidden.
+
+| Measure | Result |
+|---|---|
+| Pass/fail agreement (≥ 4) | **14 / 17 (82%)** |
+| Correctness score | exact 7 / 17, within one point 14 / 17; judge 0.3 points stricter on average |
+| Quality score | judge 0.3 points more generous; correlation 0.67 |
+| Range used for quality | human 1–5, judge only 3–5 |
+
+- **Two of the three disagreements are requirements reviews** that the judge failed and the
+  human would accept. The judge is still too strict in that category, even after the rubric
+  fix of 2026-10-18 (`8bc0f6e`), which stopped failing answers for padding.
+- **The third is an incident summary the judge passed** although the human found internal
+  inconsistencies.
+- **The judge compresses quality to 3–5,** so quality gaps between models (e.g. Haiku 4.5 vs
+  the rest) are likely understated.
+- **The sample is small** (true agreement plausibly 60–95%). This is evidence that the judge is
+  reasonable, not that it is precise.
+
+### Caveats
+
+- Claude models answer the tasks, and Claude agents wrote and reviewed them. Objective graders,
+  an OpenAI judge and the human calibration limit, but don't remove, that bias.
+- **The hard slice has only 9 tasks.**
+- Hard-slice acceptance used Haiku 5.5's own failures, so its 30% pass rate is biased low by
+  selection. The Sonnet and Opus results aren't affected.
+- All tasks are single-turn. Real sessions are multi-turn with large cached contexts.
+
+### Next
+
+- Loosen the remaining requirements-review rubrics, and anchor the quality scale with examples
+  of weak answers.
+- Then re-judge (cents) and extend the calibration to 30 answers.
+- Train a router on our own results (with a train/test split), now that there are measured
+  labels.
+
+---
+
 ## 2026-10-09 — OpenRouter Auto Router picks by cost tier, not by prompt
 
 **Setup:** OpenRouter Auto (`openrouter/auto`), limited with `allowed_models` to our exact
