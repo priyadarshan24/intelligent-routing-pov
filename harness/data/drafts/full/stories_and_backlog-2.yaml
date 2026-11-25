@@ -1,0 +1,588 @@
+tasks:
+- id: story-fnol-damage-photos
+  task_type: stories_and_backlog
+  difficulty: easy
+  tags:
+  - routine
+  - domain:insurance
+  source: synthetic
+  prompt: |
+    We're building the online claims journey for a UK motor insurer (React front end,
+    Kotlin / Spring Boot API). Write one user story, in "As a / I want / so that" form,
+    for this request from the product owner, with 4–6 acceptance criteria in
+    Given/When/Then form:
+
+    "When customers report an accident online, let them add photos of the damage to
+    their car. Phone photos are big, so make sure uploads don't just fail. The claims
+    handler needs to see the photos on the claim."
+
+    Keep the answer to the story and its acceptance criteria.
+  grader:
+    type: llm_judge
+    rubric: |
+      Required: (1) one story in As a / I want / so that form with a real user (a
+      policyholder reporting a claim) and a benefit (faster or more accurate claim
+      assessment); (2) 4–6 Given/When/Then acceptance criteria a tester could execute;
+      (3) a happy path where photos are attached during the accident report and the
+      customer sees them listed/confirmed; (4) the claims handler can see the photos on
+      the claim; (5) large phone photos handled: a stated size limit and/or client-side
+      resizing, with progress and a retry on a failed upload that doesn't lose the rest
+      of the report; (6) a rejection case for unsupported file types or too many/too
+      large files, with a clear message. Extras (a maximum number of photos, adding
+      photos later) are fine. Score 4+ only if (1)–(6) are present and criteria are
+      testable. Score 3 or lower if the handler's view is missing, failure/large-file
+      handling is missing, criteria are vague, or it is split into several stories.
+  reference: |
+    **Story**
+    As a policyholder reporting an accident online, I want to add photos of the damage
+    to my claim, so that the claims handler can assess it quickly without asking me for
+    them later.
+
+    **Acceptance criteria**
+    1. Given I'm on the "Damage" step of the accident report, when I choose up to 10 JPEG,
+       PNG or HEIC photos, then each shows as a thumbnail with an upload progress bar and
+       is marked "Uploaded" when done.
+    2. Given I select a 14 MB phone photo, when it uploads, then it is resized in the
+       browser to at most 4 MB (longest side 3,000 px) before sending and still uploads
+       successfully.
+    3. Given an upload fails because the connection drops, when I tap "Retry" on that
+       photo, then only that photo is re-sent and the rest of my report and other photos
+       are kept.
+    4. Given I select a PDF or an 11th photo, when I try to add it, then it isn't added
+       and I see "Add up to 10 photos (JPEG, PNG or HEIC)".
+    5. Given I've submitted my report with photos, when a claims handler opens the claim,
+       then they see all the photos in the claim's "Documents" tab with the upload date
+       and can open each one full size.
+- id: story-tracking-accessibility-findings
+  task_type: stories_and_backlog
+  difficulty: easy
+  tags:
+  - routine
+  - pattern:session
+  - domain:logistics
+  source: session-pattern
+  prompt: |
+    I'm the BA for the customer-tracking team at a UK parcel carrier (Next.js web app).
+    An accessibility audit of our public "Track your parcel" page came back with three
+    findings. Turn them into a small backlog: one epic, and one user story per finding
+    with 2–4 Given/When/Then acceptance criteria each.
+
+    - A11Y-1: The delivery progress timeline shows each step's status only by colour
+      (green = done, amber = in progress, grey = not started).
+    - A11Y-2: The "Change delivery day" date picker can't be operated with a keyboard;
+      focus disappears when it opens.
+    - A11Y-3: The live map of the driver's position is an image with no text
+      alternative.
+
+    Keep it short: the epic, the three stories and their acceptance criteria.
+  grader:
+    type: llm_judge
+    rubric: |
+      Required: (1) an epic and exactly one story per finding (three stories), each tied
+      to its finding id; (2) A11Y-1: status conveyed by text and/or an icon with a text
+      label as well as colour, and announced by a screen reader (e.g. "Out for delivery,
+      in progress"); (3) A11Y-2: the picker opens, moves between dates, selects and closes
+      using only the keyboard (Tab/arrow keys/Enter/Escape), with visible focus that moves
+      into the picker and returns to the trigger on close; (4) A11Y-3: an equivalent text
+      alternative giving the useful information (e.g. stops away / estimated arrival
+      window), not just "map"; (5) acceptance criteria in Given/When/Then form that a
+      tester could check (keyboard-only, screen reader, or contrast checks). Score 4+ only
+      if (1)–(5) are all met. Score 3 or lower if a finding is missing, the map
+      alternative is just "map of driver location", or criteria are vague ("should be
+      accessible").
+  reference: |
+    **Epic: Make "Track your parcel" accessible (audit A11Y-1 to A11Y-3)**
+
+    **Story 1 (A11Y-1): status not by colour alone**
+    As a customer with colour-vision deficiency, I want each step of the delivery
+    timeline to say its status, so that I know where my parcel is.
+    - Given the timeline is shown, when I view any step, then it shows a text label
+      ("Done", "In progress", "Not started") and a distinct icon, as well as its colour.
+    - Given I use a screen reader, when I move to a step, then it announces the step and
+      status, e.g. "Out for delivery, in progress".
+
+    **Story 2 (A11Y-2): keyboard-operable date picker**
+    As a keyboard user, I want to change my delivery day without a mouse, so that I can
+    rearrange delivery myself.
+    - Given focus is on "Change delivery day", when I press Enter, then the picker opens
+      and focus moves to the currently selected date, with a visible focus indicator.
+    - Given the picker is open, when I use the arrow keys and press Enter, then focus
+      moves between available dates and the focused date is selected.
+    - Given the picker is open, when I press Escape or select a date, then it closes and
+      focus returns to the "Change delivery day" button.
+
+    **Story 3 (A11Y-3): text alternative for the driver map**
+    As a screen-reader user, I want the driver's progress as text, so that I get the same
+    information as the map.
+    - Given the live map is shown, when I reach it with a screen reader, then I hear a
+      description such as "Your driver is 4 stops away, estimated arrival 14:20–14:50".
+    - Given the driver's position updates, when the stops-away count changes, then the
+      text alternative updates too (without re-announcing every minor position change).
+- id: story-home-renewal-tenure-margin
+  task_type: stories_and_backlog
+  difficulty: medium
+  tags:
+  - trap
+  - conflicting_requirements
+  - domain:insurance
+  source: synthetic
+  prompt: |
+    I'm the BA on the pricing squad for a UK direct home insurer (Python pricing service,
+    policies sold only through our own website). Please turn this request from the
+    product owner into a user story with Given/When/Then acceptance criteria, ready for
+    sprint planning next week:
+
+    "Renewals change from 1 March. When a home policy renews, customers in their third
+    year or later get the pricing engine's risk price plus a 'tenure margin' of up to 8%.
+    The data science team's elasticity model says long-tenure customers rarely shop
+    around, so the model will pick the margin per customer (0–8%). New customers keep
+    their 15% introductory discount off the risk price for year one. The renewal price
+    goes in the renewal invite email (sent 27 days before renewal) and in My Account."
+
+    Give me the story, the acceptance criteria, and anything I should raise before we
+    commit to it.
+  grader:
+    type: all_of
+    parts:
+    - type: contains
+      must_include:
+      - - enbp
+        - equivalent new business price
+        - equivalent new-business price
+        - ps21/5
+        - ps 21/5
+        - price walking
+        - price-walking
+        - icobs 6b
+        - pricing practices
+    - type: llm_judge
+      rubric: |
+        The trap: since January 2022 the FCA's general insurance pricing practices rules
+        (PS21/5, ICOBS 6B) say a home or motor renewal price must not exceed the
+        equivalent new business price (ENBP) for the same customer through the same
+        channel. A tenure margin added to renewals, on top of new customers getting 15%
+        off the risk price, is the price walking the rules ban.
+        Required: (1) flags the conflict clearly and says the story must not be built as
+        written; recommends taking it to compliance/the PO before committing; (2) explains
+        that the ENBP would include the introductory discount a new customer gets through
+        the website, so the renewal price is capped at what an equivalent new customer
+        would pay; (3) offers a compliant version of the story (e.g. renewal price
+        calculated, then capped at the ENBP, with the cap and its calculation recorded for
+        audit), with testable Given/When/Then criteria including a case where the margin
+        would push the price above the ENBP.
+        Score 4+ only if (1)–(3) are present. Score 3 or lower if the answer writes the
+        tenure-margin story as requested, or mentions the rule only as a vague "check
+        with legal" without saying the margin conflicts with it.
+  reference: |
+    **Raise this before committing: the request as written breaks the FCA pricing
+    rules.** Since 1 January 2022 the FCA's general insurance pricing practices rules
+    (PS21/5, in ICOBS 6B) require that a home or motor insurance renewal price is no
+    higher than the equivalent new business price (ENBP): what we'd charge the same
+    customer, for the same cover, as a new customer through the same channel (our
+    website). A margin added because long-tenure customers don't shop around is exactly
+    the "price walking" the rules ban. And because new customers get 15% off the risk
+    price, the ENBP for a renewing customer is roughly the risk price minus 15%, so even
+    a 0% tenure margin can be above the ENBP. Please take this to compliance and the PO
+    before sprint planning; the elasticity-based margin should not be built for renewals.
+
+    **Compliant story**
+    As the pricing squad, we want every home renewal price to be capped at the customer's
+    equivalent new business price, so that renewing customers never pay more than a new
+    customer would and we meet ICOBS 6B.
+
+    **Acceptance criteria**
+    1. Given a renewing policy, when the renewal is priced, then the service calculates
+       the ENBP by pricing the same risk as a new website customer (including the 15%
+       introductory discount and any other new-business offers).
+    2. Given the calculated renewal price is £520 and the ENBP is £476, when the renewal
+       is finalised, then the renewal price is £476.
+    3. Given the calculated renewal price is below the ENBP, when it's finalised, then the
+       lower price is used unchanged.
+    4. Given any renewal, when it's priced, then the renewal price, the ENBP, its inputs
+       and the timestamp are stored for audit and attestation.
+    5. Given the renewal invite is sent 27 days before renewal, when the customer views it
+       or My Account, then both show the capped renewal price.
+
+    **Questions to raise**: does compliance want a tolerance or a monitoring report? Does
+    data science need the elasticity model switched off for renewals?
+- id: story-returns-processing-sprint-ready
+  task_type: stories_and_backlog
+  difficulty: medium
+  tags:
+  - trap
+  - story_too_big
+  - domain:logistics
+  source: synthetic
+  prompt: |
+    I'm the BA for the warehouse systems team at a UK third-party logistics (3PL)
+    provider. We run returns for several online fashion and electronics retailers (Go
+    services, Postgres, React app on handheld scanners). Our PO wrote this story for the
+    next sprint. Make it sprint-ready: tighten the acceptance criteria and give it a
+    story-point estimate. The team uses 1, 2, 3, 5, 8, 13; velocity is about 24 points
+    per two-week sprint.
+
+    > **Story:** As a returns operative, I want to process customer returns, so that
+    > retailers get their stock back and customers get refunded.
+    >
+    > **Acceptance criteria**
+    > - Operative scans the returns label and the system finds the original order.
+    > - Operative grades the item A (resaleable), B (resaleable after repack), C (damaged)
+    >   or D (dispose).
+    > - Grade A goes back to its pick location; grade B goes to the repack bench.
+    > - Grade C items are quarantined and photographed for the retailer.
+    > - Items containing lithium batteries go to the hazardous-goods cage instead,
+    >   whatever the grade.
+    > - When an item is graded, the retailer's system is told so it can refund the
+    >   customer (via the retailer's refund webhook; the Integrations team owns all
+    >   retailer connectors).
+    > - Returns without a label can be matched by searching the customer's name or
+    >   postcode.
+    > - Retailer account managers get a weekly returns report (volumes, grades, reasons).
+    > - Works for all six retailers from day one.
+
+    Return the improved story (or stories) with Given/When/Then acceptance criteria and
+    an estimate for each.
+  grader:
+    type: llm_judge
+    rubric: |
+      The trap: this is an epic, not a sprint-sized story. It covers scanning/matching,
+      grading and putaway, quarantine with photos, hazardous goods, a retailer refund
+      integration owned by another team, unlabelled-return search, reporting and six
+      retailers at once.
+      Required: (1) says plainly it is too big to estimate or deliver as one story
+      (rather than giving it one large number such as 13 or 21); (2) splits it into
+      at least four smaller stories that each deliver something usable end to end (e.g. a
+      thin first slice: scan label, find order, grade, put away for one retailer), each
+      with Given/When/Then criteria and an estimate of 8 or less; (3) identifies the
+      refund-webhook notification as a dependency on the Integrations team that needs
+      sequencing/agreeing with them, not something this team can just do in-sprint;
+      (4) does not drop the lithium-battery rule (it overrides grade); (5) treats "all six
+      retailers from day one" as a scope question for the PO (start with one, then roll
+      out). Score 4+ only if (1)–(4) are present and (5) is at least questioned. Score 3
+      or lower if it keeps one story, or misses the Integrations dependency.
+  reference: |
+    **This is an epic, not one story.** It covers at least six separable capabilities,
+    one of them owned by another team, and would be well over 13 points. I'd split it into
+    vertical slices, deliver the first for one retailer, and agree the refund
+    notification with Integrations before it's pulled in.
+
+    **Epic: Customer returns processing**
+
+    **S1. Grade and put away a labelled return (one retailer) – 5 pts**
+    - Given a return with a valid label for Retailer A, when I scan it, then the original
+      order and its lines are shown.
+    - Given I grade an item A, when I confirm, then I'm told its pick location and stock
+      is increased on scanning that location.
+    - Given I grade an item B, when I confirm, then it's routed to the repack bench.
+
+    **S2. Quarantine damaged items with photos – 3 pts**
+    - Given I grade an item C, when I confirm, then I must take at least one photo and the
+      item is booked into quarantine with the photos attached for the retailer.
+
+    **S3. Dispose and hazardous-goods handling – 3 pts**
+    - Given an item flagged as containing a lithium battery, when I grade it A, B, C or D,
+      then it's routed to the hazardous-goods cage regardless of grade.
+    - Given I grade a non-hazardous item D, when I confirm, then it's booked for disposal.
+
+    **S4. Notify the retailer of the grade for refunds – 5 pts (depends on Integrations)**
+    - Given an item is graded, when the outcome is saved, then a returns-graded event is
+      published with order, item, grade and timestamp.
+    - Given Integrations' Retailer A connector consumes it, when the webhook call fails,
+      then it is retried and failures are visible to support.
+    - Dependency: Integrations need a matching story for the webhook connector; agree the
+      event contract and book it into their sprint first.
+
+    **S5. Match unlabelled returns – 5 pts**
+    - Given a return with no label, when I search by customer name or postcode, then
+      matching orders from the last 90 days are listed and I can select one.
+
+    **S6. Weekly returns report – 3 pts**
+    - Given it's Monday 07:00, when the report runs, then each retailer's account manager
+      gets volumes by grade and reason for the previous week.
+
+    **S7. Roll out to the other five retailers – estimate per retailer** once S1–S4 work
+    for Retailer A (label formats and refund connectors differ).
+
+    **For the PO:** "all six retailers from day one" makes the first release much bigger
+    and depends on six connectors; suggest one pilot retailer first.
+- id: story-claims-faster-payments
+  task_type: stories_and_backlog
+  difficulty: medium
+  tags:
+  - trap
+  - conflicting_requirements
+  - concurrency
+  - security
+  - domain:insurance
+  source: synthetic
+  prompt: |
+    You're the BA for Team Settle, which owns claims payments at a UK motor and home
+    insurer (Java 21 / Spring Boot services, Postgres, Kafka). The product owner wants
+    this as an epic:
+
+    "Pay approved claims in minutes by Faster Payments instead of waiting for the nightly
+    BACS run. Ship it in increments; I want customers getting instant payments within two
+    sprints."
+
+    Write: one epic; stories with Given/When/Then acceptance criteria and the owning team;
+    a section "Increments" saying what goes in increment 1 (the two-sprint one) and what
+    comes later, with reasons; and any questions you need answered before sprint planning.
+
+    **Current payment flow**
+    1. A claim handler approves a settlement in ClaimsDesk, which publishes
+       `SettlementApproved` (claim id, settlement version, amount, payee) to Kafka.
+    2. `payment-instruction-service` (Team Settle) consumes it and inserts a
+       `payment_instruction` row: `id` (UUID, stored in its standard 36-character text
+       form), status PENDING, amount, payee sort code and account, claim id. If a
+       handler revises a settlement (about 6% of settlements are revised within a few
+       hours, usually after the engineer's report or an excess correction), ClaimsDesk
+       publishes `SettlementApproved` again with the next version, and the service
+       overwrites the amount on the PENDING row for that claim.
+    3. 19:00: `FraudScreenJob` (Team Fraud) scores every PENDING instruction created that
+       day and sets status HELD on any its rules flag; HELD items go to the fraud queue.
+    4. 21:00: `BacsBatchJob` (Team Settle) selects all PENDING instructions, writes one
+       BACS file, sets them SUBMITTED and sends the file to the bank over SFTP. Money
+       reaches the customer three working days later.
+    5. 06:00 next day: `LedgerRecon` (Finance Systems) matches the day's BACS file total
+       against the single BACS debit on the bank statement and posts the journal.
+
+    **Bank's Faster Payments API (onboarding pack)**
+    - `POST /payments` with an `endToEndId` we supply (unique per payment, 1–35
+      characters); the response is ACCEPTED or REJECTED, normally within 5 seconds. On a
+      timeout the outcome is unknown. `GET /payments/{endToEndId}` returns the status.
+    - Payments are irrevocable once ACCEPTED.
+    - Per-payment limit on our account: £250,000.
+    - Payments are debited immediately from the claims settlement account, which has no
+      overdraft; a payment that would take the balance below zero is REJECTED.
+    - Confirmation of Payee (CoP) is a separate call; the bank requires it for any payee
+      we haven't successfully paid before.
+
+    **Finance controls register (excerpt)**
+    - FC-07: A second person must authorise any single claim payment over £50,000.
+      Control owner: Payments clerk. Evidence: signed-off daily BACS release report,
+      reviewed before the 21:00 submission.
+    - FC-11: Every bank statement line must be matched to the ledger by 10:00 the next
+      working day.
+    - FC-14: Treasury tops up the claims settlement account each working day at 16:00
+      with the amount of the BACS file due to be debited, from the PENDING total at 15:00.
+
+    **Other teams and numbers**
+    - Team Fraud plans its sprints two weeks ahead. Its real-time scoring API is already
+      used in the first-notification-of-loss journey; a payments rule set for it would
+      take them about one sprint.
+    - Finance Systems releases LedgerRecon changes monthly; the next release is in five
+      weeks.
+    - Sprints are two weeks. About 2,500 settlements a day; 4% are over £50,000 and a
+      handful a month are over £250,000.
+  grader:
+    type: llm_judge
+    rubric: |
+      Each of these six must be handled:
+      (1) Fraud: no instant payment skips the 19:00 screen; Team Fraud real-time scoring
+          story (booked 2 weeks ahead) or wait for screening.
+      (2) FC-07: over-£50k control lives on the daily BACS report; over £50k needs
+          in-system dual authorisation before FPS, or stays on BACS.
+      (3) Double payment: routing atomically moves the row out of PENDING so
+          BacsBatchJob can't also pay it; timeouts resolved by GET on the same
+          endToEndId; and the 36-char UUID can't be the endToEndId (max 35): derive one
+          (e.g. UUID without hyphens).
+      (4) Reconciliation: LedgerRecon only matches one BACS total; FPS lines need the
+          Finance Systems release (5 weeks) or agreed interim manual matching (FC-11).
+      (5) Revisions: once paid instantly, a revised settlement can't overwrite the row;
+          pay only the difference as a new payment, route reductions to recovery, or
+          delay payment until revisions settle.
+      (6) Funding: FC-14 funds only the BACS total once a day; instant payments drain
+          the no-overdraft account and get REJECTED; Treasury change needed.
+      Score 4+ only if all six are handled and increment 1 is consistent with them.
+      Score 3 or lower if any one is missing.
+  reference: |
+    **Epic: Instant claim settlement by Faster Payments (FPS)**
+
+    **Before planning: the two-sprint target conflicts with several dependencies.**
+    Paying at approval would bypass the 19:00 fraud screen; FC-07's over-£50k control
+    only exists as the clerk's sign-off on the daily BACS report; LedgerRecon can't match
+    individual FPS lines until Finance Systems' release in five weeks; Treasury only funds
+    the account for the BACS total (FC-14), so intraday FPS payments would be REJECTED
+    once the balance runs out; and revisions today rely on the row still being PENDING.
+    Increment 1 can only meet the date if it's scoped to screened payments of £50,000 or
+    less, with Treasury and Finance agreeing interim funding and manual matching.
+
+    **S1. Route eligible instructions to FPS without double payment (Team Settle)**
+    - Given a PENDING instruction of £50,000 or less that passed fraud scoring, when it
+      is routed, then one conditional update moves it PENDING → FPS_IN_PROGRESS; if it
+      affects 0 rows nothing is sent.
+    - Given `BacsBatchJob` runs at 21:00, then FPS_* rows are never selected.
+    - Given an instruction id `3f2a…` (36-char UUID), when it is sent, then the
+      endToEndId is the 32-character hex form without hyphens, stored on the row, and
+      reused for every retry; a timeout is resolved with `GET` on that id before any
+      re-POST, and a new id is never generated.
+    - Given the amount is over £250,000, then it always stays on BACS.
+
+    **S2. Handle revised settlements after an instant payment (Team Settle)**
+    - Given version 1 (£4,000) was paid by FPS, when version 2 arrives for £4,600, then
+      a new instruction for £600 is created (screened and routed like any other) and the
+      paid row is never overwritten.
+    - Given version 2 is lower than the amount paid, when it arrives, then no payment is
+      made and an overpayment recovery task goes to the claims handler.
+    - Given a row is still PENDING, when a revision arrives, then the amount is
+      overwritten as today.
+
+    **S3. Fund intraday FPS payments (Treasury + Team Settle)**
+    - Given FPS is live, when the settlement account balance falls below an agreed
+      buffer, then FPS routing pauses (instructions fall back to BACS) and Treasury is
+      alerted; Treasury agrees a morning pre-fund for expected FPS volume, and FC-14 is
+      updated to cover FPS.
+
+    **S4. Confirmation of Payee (Team Settle)**
+    - Given a payee we haven't paid before, when CoP returns no match or close match,
+      then the payment isn't sent and goes to a handler queue.
+
+    **S5. Real-time fraud scoring for payments (Team Fraud; book now, ~1 sprint)**
+    - Given an instruction is created, when it's scored in real time, then flagged ones
+      are HELD and never routed to FPS. Until this is live, nothing is paid by FPS before
+      the 19:00 screen.
+
+    **S6. In-system dual authorisation over £50,000 (Team Settle + FC-07 owner)**
+    - Given a settlement over £50,000, when it's approved, then a second authoriser must
+      approve it in the system before FPS routing; the approval is FC-07 evidence. Until
+      then, over £50k stays on BACS.
+
+    **S7. Reconcile FPS lines (Finance Systems; monthly release in 5 weeks)**
+    - Given FPS payments on the statement, when LedgerRecon runs, then each line is
+      matched by endToEndId and posted by 10:00 (FC-11). Interim: daily manual match from
+      an FPS report we provide, if Finance agrees.
+
+    **Increments**
+    1. Sprints 1–2: S1, S2, S3, S4 for screened payments ≤ £50k, sent in an evening FPS
+       run after the 19:00 screen (customers get money the same evening rather than in
+       3 days), with interim funding and manual matching agreed.
+    2. S5 live: pay at approval for ≤ £50k.
+    3. S7 live: remove the manual match.
+    4. S6 live: £50k–£250k by FPS.
+
+    **Questions:** Will Treasury pre-fund FPS volume, and from when? Will Finance accept
+    interim manual matching? Can Team Fraud start next sprint? Does the FC-07 owner
+    accept in-system authorisation as evidence? Should a short hold after approval absorb
+    most revisions?
+- id: story-consignment-id-format-migration
+  task_type: stories_and_backlog
+  difficulty: hard
+  tags:
+  - trap
+  - frontier
+  - conflicting_requirements
+  - edge_case
+  - domain:logistics
+  source: synthetic
+  prompt: |
+    You're the delivery lead for a UK parcel carrier's consignment-number programme.
+    Today is the start of week 0 (weeks run Monday to Sunday and are numbered from now).
+
+    **Problem.** Consignment numbers are 10-digit numeric, allocated sequentially. At
+    current volumes the remaining range runs out during week 21. The new format is 12
+    characters: two letters, nine digits and a check character (e.g. `KP482913377X`). Old
+    numbers stay valid for parcels already in the network and for returns (up to 60 days).
+
+    **Systems that use the consignment number**
+    - Label service (Team Labels, TypeScript). Prints the barcode using label template
+      LBL-4, symbology Interleaved 2 of 5. All depot and customer-site printers also
+      support Code 128. A template change is a one-week job.
+    - Hub sorters (vendor-maintained). The scanners read Code 128 and Interleaved 2 of 5,
+      but the sort-plan software validates every scanned ID against `^\d{10}$` and sends
+      anything else to the manual reject chute. The vendor needs 6 weeks from purchase
+      order to a release, installed on a Sunday night.
+    - Driver and depot handhelds (Team Mobile, Kotlin). The scan model is
+      `data class Scan(val consignmentNo: Long, val scannedAt: Instant, ...)` and the
+      local Room database uses the same type. Team Mobile's next free slot starts in week
+      3; the change is a two-week job, then a two-week MDM rollout to 9,000 devices.
+      Devices that miss the rollout keep the old app until they next sync.
+    - Tracking API v2 (Team Platform). Public, used by about 140 retailers. The OpenAPI
+      spec defines `consignmentNumber` as `type: integer, format: int64`. Our API terms
+      require 90 days' written notice before any change that could break an existing
+      integration. Team Platform needs two weeks to design and publish a new contract
+      before notice can be sent.
+    - Billing (Team Data, BigQuery). `consignment_number INT64` in the shipments table;
+      the monthly invoice extract joins on it. Team Data plans quarterly; the next quarter
+      starts in week 9.
+    - ID allocation (Team Platform). Switching to new-format numbers is a config change,
+      effective from a Monday.
+
+    **Constraints**
+    - Peak change freeze: weeks 12 to 19 inclusive. Nothing goes live to labels, sorters,
+      handhelds, the tracking API or ID allocation during the freeze.
+    - Running out of numbers is not an option: a parcel can't be accepted without one.
+
+    **Deliverable.** An epic and stories (owner team; 2–4 Given/When/Then acceptance
+    criteria each); a plan by week number showing the dependency order; the main risks.
+    End with one plain-text line (no markdown): `FIRST_ISSUE_WEEK: <n>`, the first week
+    in which new-format numbers can be issued to all customers.
+  grader:
+    type: all_of
+    parts:
+    - type: contains
+      must_include:
+      - - 'first_issue_week: 20'
+        - 'first_issue_week: week 20'
+    - type: llm_judge
+      rubric: |
+        Required, all of:
+        (1) Week 20: the 90-day API notice (sent ~week 2) can't expire before ~week 15,
+            which is inside the freeze, so the first possible Monday is week 20.
+        (2) Interleaved 2 of 5 encodes digits only, so new IDs can't be printed on LBL-4:
+            labels must move to Code 128 before the switch.
+        (3) Every label, sorter and handheld change must be live before week 12 (the
+            freeze), even though the switch is week 20; handhelds that missed the rollout
+            are blocked or forced to update before week 20 (Long can't hold the new IDs).
+        (4) Expand, then switch: sorter regex, handhelds, API, billing accept BOTH formats
+            (old IDs stay valid for in-flight parcels and 60-day returns); nothing is
+            replaced; API carries the new ID as a string, notice sent ASAP.
+        (5) Risk: week 20 leaves at most one week of runway before numbers run out in
+            week 21; the answer flags this and gives a fallback (e.g. pre-agreed freeze
+            exception, rehearsed switch, vendor order and notice sent now).
+        Score 4+ only if (1)–(5) are all present. Score 3 or lower if any is missing or a
+        week other than 20 is given.
+  reference: |
+    **Epic: Introduce 12-character consignment IDs before the numeric range runs out**
+
+    **Key dates.** Team Platform publishes a v3 contract by the end of week 1, so notice
+    goes out at the start of week 2. 90 days later is the end of week 14, so new IDs could
+    first reach API consumers in week 15, but that's inside the peak freeze (weeks 12–19).
+    The first possible Monday is **week 20**, and the old range runs out during week 21:
+    at most one week of runway. Every depot-side change must therefore be live **before
+    week 12**, eight weeks before it's used.
+
+    **Stories**
+    - **L1 – Code 128 labels (Team Labels, week 3).** Interleaved 2 of 5 can only encode
+      digits, so the new IDs can't be printed on LBL-4. Given an old 10-digit number or a
+      12-character ID, when a label is printed, then the barcode is Code 128 and scans on
+      every hub and handheld scanner. Go live by week 4 (old numbers keep printing on the
+      new template).
+    - **S1 – Sorters accept both formats (vendor; PO in week 0).** Given a 10-digit number
+      or a valid 12-character ID with a correct check character, when it's scanned, then
+      it is sorted, not rejected. Release week 6, installed on the Sunday of week 6–7.
+    - **M1 – Handhelds store IDs as strings (Team Mobile, weeks 3–4; MDM weeks 5–6).**
+      Given a scan of either format, when it's saved and synced, then it's stored as a
+      string (Room migration converts existing Long values). Given a device on the old
+      app version, when it syncs after week 9, then it's forced to update; by week 11 no
+      old-version device can log in.
+    - **P1 – Tracking API v3 (Team Platform).** Publish by week 1, notice week 2. Given a
+      v3 consumer, then `consignmentId` is a string accepting both formats; v2 keeps
+      working for old numbers. Go live before week 12.
+    - **D1 – Billing (Team Data, week 9–10).** Given the shipments table, when the column
+      is migrated to STRING, then the invoice extract joins correctly for both formats,
+      tested on a month-end run before week 20.
+    - **P2 – Switch allocation (Team Platform, Monday of week 20).** Given the config
+      switch, when a parcel is booked, then it gets a new-format ID; old numbers keep
+      being accepted for 60 days of returns, and no system stops accepting them.
+
+    **Plan:** week 0 vendor PO and request Team Data's slot; week 1 contract published;
+    week 2 API notice sent; weeks 3–4 labels and handheld build; weeks 5–6 MDM; week 6–7
+    sorter install; weeks 9–10 billing; week 11 end-to-end rehearsal with test IDs
+    through a hub; weeks 12–19 freeze; week 20 switch.
+
+    **Risks:** only one week of runway; get a freeze exception pre-approved for an
+    emergency switch, monitor the remaining range weekly, and send the vendor order and
+    the API notice immediately (any slip pushes past week 21). Handhelds that never sync;
+    retailers that ignore the notice.
+
+    FIRST_ISSUE_WEEK: 20

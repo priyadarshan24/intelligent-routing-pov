@@ -1,0 +1,623 @@
+tasks:
+- id: reqrev-loyalty-points-earn
+  task_type: requirements_review
+  difficulty: easy
+  tags:
+  - domain:retail
+  source: synthetic
+  prompt: |
+    Quick review please. This is the points-earning spec for a fashion retailer's new
+    loyalty app. List the ambiguities, gaps, contradictions or untestable statements,
+    citing the requirement ID(s) for each, with a one-line suggested fix. Keep it short
+    and don't invent issues.
+
+    Loyalty points: earning — v0.2
+
+    LP-01 Members earn 1 point for every £1 spent, online or in store.
+    LP-02 Online orders: points are credited when the order is dispatched.
+    LP-03 In-store purchases: points are credited at the till when the member scans the app.
+    LP-04 Points expire 12 months after the date they were earned.
+    LP-05 Gold members (more than £1,000 spent in a calendar year) earn 2 points per £1.
+    LP-06 The points history screen must be intuitive.
+    LP-07 Points can be redeemed in blocks of 500 for a £5 voucher.
+    LP-08 Points never expire as long as the member makes a purchase at least once every
+          12 months.
+  grader:
+    type: all_of
+    parts:
+    - type: contains
+      must_include:
+      - - lp-08
+        - lp 08
+        - lp08
+      - - lp-06
+        - lp 06
+        - lp06
+      - - lp-01
+        - lp 01
+        - lp01
+      - - return
+        - refund
+    - type: llm_judge
+      rubric: |
+        Planted issues a passing answer must find:
+        (a) LP-04 vs LP-08 contradiction: fixed 12-month expiry vs never expiring while
+            the member stays active; ask which rule applies.
+        (b) LP-06 "intuitive" is untestable; needs a measurable usability criterion.
+        (c) LP-01 is ambiguous: how part-pounds are handled (e.g. £24.99: round down?)
+            and what counts as "spent" (delivery, discounts, voucher-paid amounts).
+        (d) Gap: nothing says what happens to points when items are returned or refunded
+            (points are credited at dispatch, before the return window ends).
+        Fine extras: when Gold status starts/ends (LP-05), whether points earned on a
+        voucher-paid purchase count, LP-02 vs delivery.
+        Score 4+ only if (a)-(d) are all found with sensible fixes and there is little
+        padding. Score 3 or lower if any of (a)-(d) is missing or several invented
+        issues are listed (e.g. calling LP-03 or LP-07 contradictory).
+  reference: |
+    1. **LP-04 vs LP-08 (contradiction).** LP-04 says points expire 12 months after they're
+       earned; LP-08 says they never expire while the member buys something every 12
+       months. Fix: pick one, e.g. "points expire after 12 months with no purchase".
+    2. **LP-06 (untestable).** "Intuitive" can't be tested. Fix: e.g. "80% of test users
+       find their last 3 transactions in under 30 s".
+    3. **LP-01 (ambiguous).** How are part-pounds handled (£24.99 = 24 points?), and is
+       "spent" before or after discounts, including delivery, including amounts paid by
+       voucher? Fix: "1 point per whole £1 of the amount paid for goods, after discounts,
+       excluding delivery and voucher-paid amounts."
+    4. **Gap: returns.** Points are credited at dispatch (LP-02), but nothing says what
+       happens if items are returned or refunded. Fix: reverse the points for refunded
+       amounts (and say what happens if they've already been redeemed).
+- id: reqrev-card-freeze-toggle
+  task_type: requirements_review
+  difficulty: easy
+  tags:
+  - domain:banking
+  source: synthetic
+  prompt: |
+    Can you review these requirements for the "freeze card" feature in a retail bank's
+    mobile app (native Kotlin and Swift apps; card controls go through the card
+    processor's API)? List any ambiguities, contradictions or untestable statements with
+    the requirement ID(s) and a suggested fix. Only real issues, please.
+
+    Card freeze — v1.0
+
+    CF-01 Customers can freeze and unfreeze their debit card in the mobile app.
+    CF-02 While a card is frozen, all card payments and cash withdrawals are declined.
+    CF-03 Recurring card payments (subscriptions such as streaming services) keep working
+          while the card is frozen.
+    CF-04 Freezing or unfreezing takes effect within 10 seconds.
+    CF-05 The app shows a frozen card with a padlock icon on the card image.
+    CF-06 The freeze screen should be responsive and look modern.
+    CF-07 Cards that stay frozen for a long time are cancelled automatically and the
+          customer is sent a replacement card.
+    CF-08 Every freeze and unfreeze is written to the audit log with customer ID, card ID,
+          channel and timestamp.
+  grader:
+    type: all_of
+    parts:
+    - type: contains
+      must_include:
+      - - cf-03
+        - cf 03
+        - cf03
+      - - cf-06
+        - cf 06
+        - cf06
+      - - cf-07
+        - cf 07
+        - cf07
+    - type: llm_judge
+      rubric: |
+        Planted issues a passing answer must find:
+        (a) CF-02 vs CF-03 contradiction: "all card payments are declined" vs recurring
+            payments keep working; reword CF-02 to exclude recurring payments (and define
+            how they're identified) or drop CF-03.
+        (b) CF-06 "responsive" / "look modern" are untestable; needs measurable criteria.
+        (c) CF-07 "a long time" is undefined (how many days?), and an automatic
+            cancellation needs a rule for notifying the customer first.
+        Fine extras: step-up authentication to unfreeze, what "within 10 seconds" is
+        measured from, offline behaviour.
+        Score 4+ only if (a)-(c) are all found with sensible fixes and there is little
+        padding. Score 3 or lower if any of (a)-(c) is missing or several invented issues
+        are listed (e.g. calling CF-04, CF-05 or CF-08 untestable).
+  reference: |
+    1. **CF-02 vs CF-03 (contradiction).** CF-02 declines all card payments; CF-03 lets
+       recurring payments through. Fix: "While frozen, all card payments and withdrawals
+       are declined except merchant-initiated recurring payments", and say how those are
+       identified.
+    2. **CF-06 (untestable).** "Responsive" and "look modern" can't be tested. Fix: e.g.
+       "the toggle reflects the new state within 1 s of the API response; screen follows
+       the design system mock-up v3".
+    3. **CF-07 (ambiguous).** "A long time" isn't defined. Fix: "Cards frozen for 90
+       consecutive days are cancelled after the customer is notified 14 days ahead."
+- id: reqrev-click-collect-stock
+  task_type: requirements_review
+  difficulty: medium
+  tags:
+  - trap
+  - concurrency
+  - domain:retail
+  source: synthetic
+  prompt: |
+    We're building click & collect availability for a DIY retailer with 140 stores. Here's
+    the section the BA wrote; the stock service is a Spring Boot app consuming Kafka.
+    Review it before sprint planning: list every ambiguity, gap, contradiction or
+    untestable requirement, cite the ID(s), explain the consequence and suggest a fix.
+    Only real issues.
+
+    Click & collect availability — v1.0
+
+    CC-01 Each store's till system publishes that store's stock as a full snapshot
+          (SKU → quantity on hand) to the `store-stock` Kafka topic every 15 minutes. The
+          stock service keeps the latest snapshot per store.
+    CC-02 Product pages show "Collect today from <store>" when the stock service has 1 or
+          more units of the SKU at the selected store, and "Collect in 3–5 days"
+          otherwise (stock is transferred from the DC).
+    CC-03 When a click & collect order is placed, the stock service immediately
+          decrements the store's quantity by the ordered amount, so the next customer
+          sees the reduced stock.
+    CC-04 Store colleagues pick click & collect orders from the shelf within 2 hours of
+          the order being placed. Picked items go to the collection point and are taken
+          off on-hand stock at the till when the customer collects.
+    CC-05 Stores open 08:00–20:00 Monday to Saturday and 10:00–16:00 on Sunday.
+    CC-06 Stock figures shown to customers must be accurate.
+    CC-07 Customers get an email and an SMS when their order is ready to collect.
+    CC-08 Orders not collected within 7 days are cancelled and refunded, and the items go
+          back on the shelf.
+  grader:
+    type: all_of
+    parts:
+    - type: contains
+      must_include:
+      - - cc-01
+        - cc 01
+        - cc01
+      - - cc-03
+        - cc 03
+        - cc03
+      - - cc-06
+        - cc 06
+        - cc06
+      - - cc-05
+        - cc 05
+        - cc05
+    - type: llm_judge
+      rubric: |
+        Planted issues a passing answer must find:
+        (a) THE TRAP, CC-01 + CC-03 + CC-04: the till snapshot doesn't know about web
+            orders (units leave on-hand only when collected, possibly days later), so
+            every 15-minute full snapshot overwrites the decrement and re-advertises
+            reserved units: systematic overselling, not just 15 minutes of staleness. Fix:
+            keep reservations separately; available = snapshot on-hand minus open
+            reservations (unpicked and picked-not-collected), released on collection or
+            cancellation.
+        (b) CC-02 + CC-04 + CC-05: "Collect today" can't be honoured for orders placed
+            less than 2 hours before closing (after 18:00, or 14:00 Sunday) or while
+            closed; needs a cut-off.
+        (c) CC-06 "accurate" is untestable; needs a measurable target.
+        Fine extras: in-store sales between snapshots, safety buffer, CC-08 timing.
+        Score 4+ only if (a) explains that the snapshot undoes/overwrites the reservation
+        decrement (not merely "data is up to 15 minutes old") and (b) and (c) are found,
+        with little padding. Score 3 or lower if (a) is only described as latency or
+        staleness, or (b) or (c) is missing.
+  reference: |
+    1. **CC-01 + CC-03 + CC-04 (oversell; contradiction).** The decrement in CC-03 is
+       wiped out by the next full snapshot in CC-01: the till's on-hand still includes
+       ordered units until the customer collects (CC-04), which can be up to 7 days later
+       (CC-08). So every 15 minutes reserved units reappear as available and get sold
+       again. Fix: store reservations separately and compute available = latest
+       snapshot − open reservations (unpicked plus picked-not-collected); release a
+       reservation on collection or cancellation. Consider a safety buffer for in-store
+       sales between snapshots.
+    2. **CC-02 + CC-04 + CC-05 (gap).** "Collect today" assumes a 2-hour pick, but an
+       order at 19:00 (or 15:00 Sunday, or overnight) can't be ready today. Fix: show
+       "Collect today" only before a cut-off of closing time minus 2 hours; otherwise
+       "Collect tomorrow from <time>".
+    3. **CC-06 (untestable).** "Accurate" needs a target, e.g. "oversell rate below 0.5%
+       of click & collect orders; availability reflects an order within 5 s".
+- id: reqrev-standing-order-dates
+  task_type: requirements_review
+  difficulty: medium
+  tags:
+  - trap
+  - edge_case
+  - domain:banking
+  source: synthetic
+  prompt: |
+    These are the standing-order requirements for a challenger bank's new payments
+    platform (Java 21, Spring Boot, Postgres). The devs start next sprint. Please review
+    them and list every ambiguity, gap, contradiction or untestable statement, citing the
+    requirement ID(s), the consequence, and a suggested fix or question for the product
+    owner. No padding.
+
+    Standing orders — v0.4
+
+    SO-01 A customer sets up a standing order with a payee, an amount in GBP, a frequency
+          (weekly or monthly), a first payment date and an optional end date.
+    SO-02 Monthly standing orders are paid on the same day of the month as the first
+          payment date.
+    SO-03 If a payment date falls on a weekend or a UK bank holiday, the payment is made
+          on the next working day.
+    SO-04 Payments are sent by Faster Payments at 06:00 on the payment date. If the
+          available balance is insufficient, we try again at 14:00; if that also fails,
+          the payment is skipped and the standing order continues.
+    SO-05 Customers can amend or cancel a standing order until 23:59 on the day before the
+          payment date.
+    SO-06 The app shows the next 6 payment dates for each standing order.
+    SO-07 Customers get a push notification when a payment is skipped.
+    SO-08 The standing order service must be robust.
+  grader:
+    type: all_of
+    parts:
+    - type: contains
+      must_include:
+      - - '31'
+        - 29th
+        - 30th
+        - february
+        - end of month
+        - end of the month
+        - month-end
+        - month end
+        - short month
+        - shorter month
+        - fewer days
+        - doesn't exist
+        - does not exist
+        - don't exist
+        - do not exist
+      - - so-02
+        - so 02
+        - so02
+      - - so-05
+        - so 05
+        - so05
+      - - so-08
+        - so 08
+        - so08
+    - type: llm_judge
+      rubric: |
+        Planted issues a passing answer must find:
+        (a) THE TRAP, SO-02: a first payment date on the 29th, 30th or 31st has no
+            matching day in shorter months (February, April...); say whether it moves to
+            the last day of the month, and that later months go back to the original day.
+        (b) SO-05 + SO-03: when a payment moves to the next working day, is the amend /
+            cancel cut-off the day before the original date or the moved date? (Also
+            which date SO-06 shows.)
+        (c) SO-08 "robust" is untestable; needs measurable targets (e.g. every due
+            payment attempted on its date, recovery after an outage, alerting).
+        Fine extras: does a moved payment shift later dates, a moved date past the end
+        date, whether the end date is inclusive, time zone of 06:00/23:59.
+        Score 4+ only if (a), (b) and (c) are all found with sensible fixes and there is
+        little padding. Score 3 or lower if (a) is missing or several invented issues are
+        listed (e.g. claiming SO-04's retry or SO-07 is contradictory).
+  reference: |
+    1. **SO-02 (edge case).** A standing order first paid on the 29th, 30th or 31st has no
+       matching day in February (or the 31st in April, June, September, November). Fix:
+       "If the day doesn't exist in a month, pay on the last day of that month; later
+       months return to the original day." Then apply SO-03 to the adjusted date.
+    2. **SO-05 with SO-03 (ambiguity).** If the payment is due Saturday and moves to
+       Monday, is the cut-off 23:59 Friday (day before the scheduled date) or 23:59 Sunday
+       (day before the actual payment)? Fix: state it is the day before the actual
+       payment date after the working-day adjustment, and show that adjusted date in
+       SO-06.
+    3. **SO-08 (untestable).** "Robust" needs targets, e.g. "100% of due payments are
+       attempted on their payment date; after an outage, missed runs are processed the
+       same day; failures alert on-call within 5 minutes."
+    Minor: whether the end date is inclusive; whether a moved payment can fall after the
+    end date.
+- id: reqrev-pci-findings-stories
+  task_type: requirements_review
+  difficulty: hard
+  tags:
+  - trap
+  - security
+  - conflicting_requirements
+  - domain:payments
+  - pattern:session
+  source: session-pattern
+  prompt: |
+    Our BA turned the QSA's PCI DSS findings for a payments client into stories. The
+    client is a payment gateway processing card-not-present payments for online merchants
+    (not a card issuer). Before the stories go into the next increment, review them
+    against the findings and list every problem: a story that doesn't fully remediate its
+    finding or would make things worse, stories that conflict with each other, findings
+    with no story, untestable acceptance criteria. Cite the finding and story IDs, say
+    why, and give the fix. Only real problems; the security lead will strike out padding.
+
+    Findings (PCI DSS v4.0 assessment, gateway CDE)
+
+    QSA-01 (Req 3.5.1) `gateway-api` (Spring Boot) writes the full PAN to its application
+           logs when card validation fails.
+    QSA-02 (Req 3.3.1) Card verification codes (CVV2) from zero-value "account
+           verification" requests are stored, AES-256 encrypted, in the
+           `verification_attempts` table for fraud analytics.
+    QSA-03 (Req 4.2.1) The internal load balancer in front of the tokenisation service
+           accepts TLS 1.0 and TLS 1.1. The client's security standard SEC-07 requires
+           TLS 1.2 or higher.
+    QSA-04 (Req 8.2.2, 8.4.2) Six engineers share the `svc_admin` account to administer
+           the CDE database; no MFA.
+    QSA-05 (Req 3.6.1, 3.7.4) The key-encryption key (KEK) that wraps the data-encryption
+           keys for stored PANs has not been rotated since 2021; no cryptoperiod is
+           defined.
+    QSA-06 (Req 10.5.1) CDE database audit logs are kept for 30 days.
+    QSA-07 (Req 11.3.1) No internal vulnerability scans of CDE systems in the last two
+           quarters.
+
+    Stories
+
+    CS-101 Truncate PANs in gateway-api logs (QSA-01)
+      AC1 Given card validation fails, when the request is logged, then the PAN appears
+          as its first 6 and last 4 digits only.
+      AC2 Existing log files are left as they are; they roll off under the current 90-day
+          log retention.
+    CS-102 Harden CVV2 storage (QSA-02)
+      AC1 The CVV2 column is encrypted with a key held in the HSM instead of the
+          application keystore.
+      AC2 Only the `fraud-analytics` role can read the column.
+    CS-103 Disable legacy TLS on the tokenisation load balancer (QSA-03)
+      AC1 A TLS 1.0 handshake to the load balancer is refused.
+      AC2 Existing clients using TLS 1.2 keep working.
+    CS-104 MFA for CDE database administration (QSA-04)
+      AC1 Logging in as `svc_admin` requires a one-time code from the authenticator app
+          on the team's shared on-call phone.
+    CS-105 Rotate the PAN key-encryption key (QSA-05)
+      AC1 The KEK has a documented cryptoperiod of 12 months; a scheduled job generates a
+          new KEK on 1 January each year.
+      AC2 Immediately after rotation, the previous KEK is destroyed in the HSM.
+    CS-106 Log retention (QSA-06)
+      AC1 Retention for all gateway logs (application logs and database audit logs) is
+          raised to 12 months, with the last 3 months immediately searchable.
+    CS-107 Correlate repeated validation failures (support request, no finding)
+      AC1 On every card validation failure, gateway-api adds a `pan_ref` field to the
+          log line: the SHA-256 hash of the PAN, so support can group failures for the
+          same card without seeing the PAN.
+  grader:
+    type: all_of
+    parts:
+    - type: contains
+      must_include:
+      - - cs-101
+        - cs 101
+        - cs101
+      - - cs-102
+        - cs 102
+        - cs102
+      - - cs-103
+        - cs 103
+        - cs103
+      - - cs-104
+        - cs 104
+        - cs104
+      - - cs-105
+        - cs 105
+        - cs105
+      - - cs-106
+        - cs 106
+        - cs106
+      - - qsa-07
+        - qsa 07
+        - qsa07
+      - - hmac
+        - keyed hash
+        - keyed-hash
+        - keyed cryptographic
+        - brute
+        - rainbow
+        - reversib
+        - reversed
+        - enumerat
+        - precomput
+        - exhaustive
+        - dictionary attack
+        - salt
+        - pepper
+    - type: llm_judge
+      rubric: |
+        Planted problems; a passing answer must find all:
+        (a) CS-102: CVV2 (SAD) must not be kept after authorisation even encrypted
+            (3.3.1; a gateway, not an issuer): stop storing, purge rows and backups.
+        (b) CS-101 AC2 + CS-106: full-PAN logs are kept and CS-106 extends them to 12
+            months; purge/redact existing logs now.
+        (c) CS-103: TLS 1.1 still accepted; refuse 1.0 and 1.1.
+        (d) CS-104: account stays shared (8.2.2); a shared phone's OTP isn't per-user
+            MFA. Named accounts, per-user MFA.
+        (e) CS-105 AC2: destroying the old KEK before re-wrapping DEKs loses stored PANs.
+        (f) QSA-07 has no story.
+        (g) CS-107 + CS-101: the same log line has first 6 + last 4 and an unkeyed
+            SHA-256; only ~10^5-10^6 middle-digit candidates, so the PAN is brute-forced
+            in seconds. Use a keyed HMAC (key in HSM) or a token.
+        Reasonable extras are fine (other log paths, rotate now, old-KEK backups,
+        CS-102 AC2 vs shared svc_admin). Padding = false claims (e.g. first-6/last-4
+        truncation non-compliant, TLS 1.3 only).
+        Score 4+ only if (a)-(g) are all found with correct fixes and no false claims.
+        Score 3 or lower if any is missing (in (g), the truncation + hash interaction
+        must be explained, not just "hashes are weak").
+  reference: |
+    1. **CS-102 doesn't remediate QSA-02.** CVV2 is sensitive authentication data; under
+       Req 3.3.1 a gateway must not retain it after authorisation, even encrypted. Moving
+       the key to the HSM and restricting the role keeps a prohibited data store. Fix:
+       stop capturing CVV2 in `verification_attempts`, purge existing values (including
+       backups and replicas), and give fraud analytics the CVV2 match result instead.
+    2. **CS-101 AC2 conflicts with CS-106.** Existing logs already contain full PANs and
+       AC2 keeps them for up to 90 days; CS-106 then raises application-log retention to
+       12 months, so those full PANs would be kept (and archived) for a year. Fix: add an
+       AC to find and purge or redact full PANs in existing logs, the log aggregator and
+       backups before CS-106 ships; scope CS-106's 12 months to audit logs or apply it
+       only after the purge.
+    3. **CS-103 is incomplete.** QSA-03 and SEC-07 require TLS 1.2+, but the AC only
+       refuses TLS 1.0, so TLS 1.1 stays enabled. Fix: AC1 "TLS 1.0 and TLS 1.1 handshakes
+       are refused".
+    4. **CS-104 doesn't fix the shared account.** Req 8.2.2 is about the shared
+       `svc_admin` account; adding a code from one shared phone keeps the sharing and
+       isn't MFA per person, so actions still can't be traced to an individual. Fix:
+       named admin accounts for each engineer with their own MFA factor; disable
+       interactive use of `svc_admin` (vault it for break-glass with approval).
+    5. **CS-105 AC2 would destroy data.** The DEKs for stored PANs are wrapped by the old
+       KEK; destroying it straight after generating a new one makes them unrecoverable.
+       Fix: re-wrap all DEKs under the new KEK, verify decryption, then retire and later
+       destroy the old KEK under a documented procedure.
+    6. **QSA-07 has no story.** Add a story for quarterly internal vulnerability scans of
+       CDE systems, with rescans until high-risk findings are resolved.
+    7. **CS-107 with CS-101 makes the PAN recoverable.** The same log line would carry
+       the first 6 and last 4 digits (CS-101) and an unkeyed SHA-256 of the full PAN
+       (CS-107). For a 16-digit card only 6 middle digits are unknown, and the Luhn check
+       cuts that to about 100,000 candidates, so anyone with log access can brute-force
+       the full PAN in well under a second. That breaks Req 3.5.1 (hashes of PAN must be
+       keyed, 3.5.1.1) and reopens QSA-01. Fix: use a keyed HMAC with the key in the HSM,
+       or a token from the tokenisation service, as `pan_ref`; never log a truncated PAN
+       alongside an unkeyed hash of it.
+- id: reqrev-basket-pricing-promos
+  task_type: requirements_review
+  difficulty: hard
+  tags:
+  - trap
+  - numeric
+  - conflicting_requirements
+  - frontier
+  - domain:ecommerce
+  source: synthetic
+  prompt: |
+    We're rebuilding the basket pricing service (TypeScript/Node) for a UK online
+    homeware retailer. Pricing, finance and the returns team sign off this spec next week,
+    so it has to be right. Review it: list every ambiguity, gap, contradiction or
+    untestable statement, citing the section ID(s), explaining the consequence (with a
+    small worked example where money is involved) and proposing a fix. Real issues only;
+    padding counts against you.
+
+    Basket pricing — v2.1
+
+    BP-0 Definitions.
+         Line price: unit price × quantity, after multi-buy discounts.
+         Basket total: sum of line prices, minus any coupon.
+         Order total: basket total + delivery charge.
+    BP-1 All catalogue prices are in GBP, VAT-inclusive at 20%, and stored as integer
+         pence. All calculations are done in integer pence.
+    BP-2 Multi-buy "3 for 2": items tagged `3for2` (SKUs can be mixed) are grouped in
+         threes and the cheapest item in each group is free. Leftover items (1 or 2) pay
+         full price.
+    BP-3 Coupons: one coupon per order, either a percentage coupon (e.g. 15% off) or a
+         fixed coupon (£10 off when the basket total is £60 or more). Coupons apply after
+         multi-buys.
+    BP-4 A percentage coupon is applied to the order total and rounded to the nearest
+         penny.
+    BP-5 Delivery costs £4.95 and is free when the order total is £40.00 or more.
+    BP-6 Invoices show each line at its price after all discounts. A coupon discount is
+         apportioned to lines in proportion to line price, and each line is rounded to
+         the nearest penny. The invoice total must equal the amount charged.
+    BP-7 Invoices show, for each line, the net amount and the VAT, where VAT is 20% of
+         the line price.
+    BP-8 Returns: a returned item is refunded at its price on the invoice. Coupons and
+         multi-buys are not recalculated.
+    BP-9 Gift cards can pay for all or part of an order; they are a payment method, not a
+         discount.
+    BP-10 Pricing a basket of up to 100 lines completes within 150 ms at p95.
+  grader:
+    type: all_of
+    parts:
+    - type: contains
+      must_include:
+      - - 1/6
+        - /6
+        - / 6
+        - ÷6
+        - ÷ 6
+        - one sixth
+        - one-sixth
+        - 20/120
+        - 100/120
+        - 5/6
+        - /1.2
+        - / 1.2
+        - ÷1.2
+        - ÷ 1.2
+        - by 1.2
+        - by 1.20
+        - by 6
+        - '16.67'
+        - '16.66'
+        - 16.7%
+        - 120%
+        - '83.3'
+      - - circular
+        - chicken-and-egg
+        - chicken and egg
+        - depends on itself
+        - self-referential
+        - self-referencing
+        - feedback loop
+        - loop
+        - oscillat
+        - recursive
+        - recursion
+        - paradox
+        - flip-flop
+        - flip flop
+        - depend on each other
+        - depends on each other
+        - mutually dependent
+        - interdependen
+        - cyclic
+        - cycle
+      - - bp-2
+        - bp 2
+        - bp2
+      - - bp-6
+        - bp 6
+        - bp6
+      - - bp-8
+        - bp 8
+        - bp8
+    - type: llm_judge
+      rubric: |
+        Planted issues a passing answer must find:
+        (a) BP-0 + BP-4 + BP-5: circular. The coupon is taken off the order total, which
+            is defined after the coupon and includes delivery; free delivery depends on a
+            total that includes delivery (£44 goods, 15% off: free → £37.40 → not free).
+            Fix: coupon on goods only; threshold on goods after discounts.
+        (b) BP-2: grouping into threes is undefined and changes money (3×£30 + 3×£10:
+            £40 or £20 free); define it.
+        (c) BP-6: rounded lines needn't sum to the discount; needs a remainder rule.
+        (d) BP-7 + BP-1: prices include VAT, so VAT is 1/6 of the price (20/120), not
+            20%; net = price ÷ 1.2.
+        (e) BP-8 + BP-2/BP-6: multi-buy discount isn't allocated to lines, so a 3-for-2
+            item's refund is undefined; customers can return paid items, keep the free one.
+        Reasonable extras are fine (BP-3 threshold also circular, rounding ties,
+        delivery VAT, BP-9/BP-10 clarifications). Padding = false claims.
+        Score 4+ only if (a)-(e) are all found and explained correctly (in (e), the
+        unallocated multi-buy discount or the keep-the-free-item abuse must be flagged
+        as a problem, not accepted as intended). Score 3 or lower if any is missing or
+        wrong, or false issues are claimed.
+  reference: |
+    1. **BP-0 + BP-4 + BP-5 (circular definitions).** By BP-0 the order total includes
+       delivery and comes after the coupon, but BP-4 computes the percentage coupon on
+       the order total, and BP-5 makes delivery depend on the order total, which includes
+       delivery. Example: £44.00 of goods with a 15% coupon. If delivery is free, the
+       coupon is £6.60 and the order total £37.40, which is under £40, so delivery should
+       be £4.95; then the order total is £41.35 (or the coupon changes again), so delivery
+       is free again. There's no stable answer, and the coupon also discounts delivery.
+       Fix: define goods subtotal = sum of line prices after multi-buys; percentage coupon
+       on the goods subtotal only; free-delivery threshold on goods after all discounts;
+       order total = that + delivery. (The fixed coupon in BP-3 has the same problem: the
+       "basket total" already has the coupon deducted, so a £65 basket would drop to £55
+       and stop qualifying. Measure the £60 threshold before the coupon.)
+    2. **BP-2 (ambiguous grouping).** "Grouped in threes" doesn't say how. With three £30
+       items and three £10 items, grouping by price ({30,30,30},{10,10,10}) gives £40
+       free; grouping ({30,30,10},{30,10,10}) gives £20 free. Fix: sort eligible items by
+       price descending and group consecutively (or explicitly cheapest-items-free), and
+       state which line carries the free item.
+    3. **BP-6 (rounding remainder).** Rounding each apportioned line independently can
+       give a sum that differs from the rounded coupon by a penny or more. Example: three
+       lines of £10.05 with 10% off: discount £3.015 → £3.02, but each line's share
+       £1.005 → £1.01, so £3.03 in total; the invoice doesn't equal the amount charged.
+       Fix: largest-remainder allocation (or put the remainder on the largest line) so
+       the lines sum exactly to the discount.
+    4. **BP-7 with BP-1 (VAT calculation).** Prices are VAT-inclusive, so VAT is 20/120 =
+       1/6 of the line price, and net = price ÷ 1.2. "20% of the line price" overstates
+       VAT: a £12.00 line has £2.00 VAT (net £10.00), not £2.40. Also say how per-line
+       VAT rounding reconciles with the invoice VAT total, and how delivery VAT is shown.
+    5. **BP-8 (refund value of multi-buy items).** BP-6 only apportions coupons, so the
+       3-for-2 discount sits on whichever line holds the "free" item, and with mixed SKUs
+       a returned item's refund value is undefined. With no recalculation, a customer can
+       buy three, return the two paid items for a full refund and keep the free one.
+       Fix: apportion the multi-buy discount across the group's lines, or recalculate the
+       promotion on return and refund the difference.

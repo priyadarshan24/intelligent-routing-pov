@@ -121,6 +121,27 @@ def test_retries_rate_limits_then_raises_on_other_errors(monkeypatch):
         JevPicker(JevClient(fetch=FakeApi({}, statuses=[401]))).label(TASKS[0])
 
 
+def test_picker_keeps_probabilities_for_the_label_cache():
+    api = FakeApi({"model": {"choice": "api-mid", "confidence": 0.8,
+                             "probabilities": {"api-cheapest": 0.3, "api-mid": 0.6, "api-strong": 0.1}}})
+    picker = JevPicker(JevClient(fetch=api))
+    assert picker.label(TASKS[0]) == "api-mid"
+    assert picker.last_extra == {"jev_probs": {"api-cheapest": 0.3, "api-mid": 0.6, "api-strong": 0.1},
+                                 "jev_confidence": 0.8}
+
+
+def test_neutral_variant_changes_only_the_instruction():
+    cost, neutral = FakeApi({"model": {"choice": "api-mid"}}), FakeApi({"model": {"choice": "api-mid"}})
+    JevPicker(JevClient(fetch=cost)).label(TASKS[0])
+    picker = JevPicker(JevClient(fetch=neutral), variant="choice_neutral")
+    picker.label(TASKS[0])
+    a, b = cost.requests[0]["body"]["questions"]["model"], neutral.requests[0]["body"]["questions"]["model"]
+    assert a["criteria"] == b["criteria"] and list(b["criteria"]) == ["api-cheapest", "api-mid", "api-strong"]
+    assert a["instructions"] != b["instructions"] and "most likely to answer" in b["instructions"]
+    assert picker.name == picker.cache_name == "jev-neutral"
+
+
 def test_router_names_are_wired():
     assert make_labeller("jev").name == "jev"
+    assert make_labeller("jev-neutral").name == "jev-neutral"
     assert make_scorer("jev-score").name == "jev-score"

@@ -1,0 +1,511 @@
+tasks:
+- id: adr-water-billing-export-batch
+  task_type: architecture_decision
+  difficulty: easy
+  tags:
+  - routine
+  - domain:energy
+  source: synthetic
+  prompt: |
+    Write a short ADR (context, decision, consequences, rejected options) and end with a
+    final plain-text line `DECISION: <option number>` (no markdown on that line).
+
+    We're a two-person Python team at a regional water utility ("Fenmoor Water"). Our
+    service collects daily readings from 310,000 smart water meters into PostgreSQL 15
+    on Amazon RDS (eu-west-2). The billing team needs those readings in their billing
+    system every day.
+
+    Facts:
+    - The billing system is a vendor package. Its only import mechanism is one CSV file
+      per day, dropped on its SFTP server between 03:00 and 04:00. It has no API and
+      the vendor won't add one.
+    - Bills are produced once a day, so yesterday's readings arriving overnight is fine.
+    - The file is about 25 MB.
+    - We run everything on AWS and already deploy containers to ECS Fargate.
+    - Neither of us has run Kafka; there's no platform team.
+
+    Options:
+    1. Stream readings through Amazon MSK (Kafka) and use a Kafka Connect SFTP sink
+       connector to write the file.
+    2. A scheduled job: EventBridge Scheduler starts an ECS Fargate task at 03:00 that
+       queries yesterday's readings, writes the CSV and uploads it over SFTP, with an
+       alarm if the task fails.
+    3. Push each reading to the billing system in real time as it arrives.
+  grader:
+    type: all_of
+    parts:
+    - type: contains
+      must_include:
+      - - 'decision: 2'
+        - 'decision: option 2'
+        - 'decision:** 2'
+        - 'decision: **2'
+    - type: llm_judge
+      rubric: |
+        Required: chooses option 2 (scheduled Fargate batch job) because the consumer
+        only accepts one daily CSV over SFTP, daily latency is enough, the volume is
+        small, and it reuses the team's existing ECS/RDS setup with no new
+        infrastructure. Rejects option 1 as unnecessary cost and operational burden
+        (a Kafka cluster and connectors for one daily file, no Kafka skills, no
+        platform team) and option 3 because billing has no API to push to.
+        Consequences mention at least one practical point (failure alerting and a
+        re-run path, idempotent re-upload of the same day's file, file naming, query
+        load on RDS at 03:00). Score 4+ only if the decision is 2 with both rejections
+        tied to the stated facts. Score 3 or lower if it picks 1 or 3.
+  reference: |
+    **Context.** Billing can only ingest one CSV per day via SFTP between 03:00 and
+    04:00; it has no API. Daily latency is acceptable, the file is ~25 MB, and we are two
+    Python developers already running containers on ECS Fargate against RDS PostgreSQL.
+
+    **Decision.** A scheduled batch job: EventBridge Scheduler triggers a Fargate task at
+    03:00 that selects yesterday's readings, writes the CSV and uploads it via SFTP
+    (credentials in Secrets Manager), with a CloudWatch alarm on task failure.
+
+    **Rejected.** MSK + Kafka Connect: a streaming platform plus connector operations to
+    produce one 25 MB file a day, with no Kafka skills and no platform team. Real-time
+    push: the billing system has no API.
+
+    **Consequences.** Almost no new infrastructure or cost. The job must be idempotent
+    (re-running for a date overwrites that day's file) and have a manual re-run path for
+    a missed window. Query yesterday's partition/index so the 03:00 query doesn't load
+    the primary; a read replica is an option if it grows.
+
+    DECISION: 2
+- id: adr-network-planning-ui-server-rendered
+  task_type: architecture_decision
+  difficulty: easy
+  tags:
+  - routine
+  - domain:telecom
+  source: synthetic
+  prompt: |
+    Recommend one option, ADR style (context, decision, consequences, rejected options),
+    and end with a final plain-text line `DECISION: <option number>` (no markdown on that
+    line).
+
+    We're building an internal tool for a fixed-line telecom operator: radio and fibre
+    planning engineers (about 25 users) use it to raise and approve cabinet upgrade
+    requests. It's mostly forms, approval queues, searchable tables and CSV export.
+
+    Constraints:
+    - Team: three Java 21 / Spring Boot developers, no frontend specialist.
+    - First release in 8 weeks.
+    - Users work on managed Windows laptops in the office or over the corporate VPN,
+      in Edge or Chrome. There's no mobile use case.
+    - The client's security team wants as few separately deployed components as
+      possible, each one needs a penetration test before go-live.
+    - Authentication is the corporate Azure AD (Entra ID) via OIDC.
+
+    Options:
+    1. A server-rendered Spring Boot app (Thymeleaf templates, a little htmx for
+       inline updates) deployed as one service, with Spring Security OIDC login.
+    2. A React single-page app plus a Spring Boot backend-for-frontend, deployed and
+       pen-tested separately.
+    3. A React Native mobile app plus a Spring Boot API.
+  grader:
+    type: all_of
+    parts:
+    - type: contains
+      must_include:
+      - - 'decision: 1'
+        - 'decision: option 1'
+        - 'decision:** 1'
+        - 'decision: **1'
+    - type: llm_judge
+      rubric: |
+        Required: chooses option 1 (server-rendered Spring Boot). Reasons tied to the
+        constraints: the team's Java skills and no frontend specialist, the 8-week
+        deadline, a CRUD/forms app for 25 desktop users, and one deployable (one pen
+        test) with Spring Security OIDC against Entra ID. Rejects option 2 for adding a
+        second deployable/pen test and a React skill gap without a need for rich client
+        interactivity, and option 3 because there's no mobile use case. Consequences
+        name at least one trade-off (less rich interactivity, revisit if needs change,
+        CSRF/session handling comes with Spring Security). Score 4+ only if the
+        decision is 1 with both rejections justified by the constraints. Score 3 or
+        lower if it picks 2 or 3.
+  reference: |
+    **Context.** Internal forms/approvals/tables tool for ~25 desktop users on managed
+    laptops; three Spring Boot developers with no frontend specialist; 8 weeks to first
+    release; security wants the fewest deployables (each needs a pen test); login via
+    Entra ID OIDC.
+
+    **Decision.** One server-rendered Spring Boot application with Thymeleaf and a small
+    amount of htmx, secured with Spring Security's OIDC client.
+
+    **Rejected.** React SPA + BFF: two deployables and two pen tests, plus a skill gap,
+    for an app that doesn't need rich client-side state. React Native: there is no mobile
+    use case and it adds app distribution on managed devices.
+
+    **Consequences.** Fastest path for the team, one pipeline and one pen test, session
+    and CSRF protection out of the box. Highly interactive views would be harder; revisit
+    if the tool grows beyond forms and tables.
+
+    DECISION: 1
+- id: adr-battery-dispatch-mqtt-data-cap
+  task_type: architecture_decision
+  difficulty: medium
+  tags:
+  - trap
+  - numeric
+  - long_context
+  - domain:energy
+  source: synthetic
+  prompt: |
+    Recommend one option for this decision, ADR style (context, decision, consequences,
+    rejected options with reasons). End with a final plain-text line
+    `DECISION: <option number>` (no markdown on that line).
+
+    We're a Python team at "Gridflex", an energy aggregator that runs a demand-response
+    service: when the distribution network operator (DNO) asks for flexibility, we tell
+    a fleet of 18,000 home batteries to stop charging or to discharge. Our backend runs
+    on AWS (eu-west-2): FastAPI services on ECS Fargate and PostgreSQL on RDS. We now
+    need to choose how dispatch instructions reach the batteries.
+
+    Requirements from the DNO flexibility contract:
+    - A dispatch instruction must reach every targeted battery within 60 seconds of us
+      receiving it from the DNO; we're penalised per late unit.
+    - About 6 dispatch events a month, each to between 2,000 and 18,000 batteries.
+
+    Battery fleet facts (from the manufacturer's integration guide):
+    - Each battery has an embedded 4G modem behind the mobile carrier's NAT, so the
+      battery can open outbound connections but nothing can connect in to it. The
+      carrier drops idle NAT mappings after 10 minutes.
+    - The firmware supports outbound HTTPS (REST) and MQTT 3.1.1 over TLS with a
+// ... 467 more lines (total: 640)- id: adr-meter-readings-topic-design
+  task_type: architecture_decision
+  difficulty: hard
+  tags:
+  - frontier
+  - trap
+  - numeric
+  - edge_case
+  - long_context
+  - pattern:session
+  - domain:energy
+  source: session-pattern
+  prompt: |
+    You're the tech lead on the smart-metering data team at "Harrow Energy", a gas and
+    electricity supplier in Great Britain. We're replacing a nightly batch with a Kafka
+    pipeline on Amazon MSK (Kafka 3.6). Write the ADR for the new `meter-readings` topic
+    covering the partition key, the partition count and the topic configuration, with
+    your reasoning. End with exactly these three plain-text lines (no markdown on them):
+
+    PARTITION_KEY: <field name from the payload>
+    PARTITIONS: <integer>
+    CONFIG_OPTION: <option number>
+
+    **1. Payload** (one record per reading, JSON):
+    - `reading_id`: unique ID of the reading
+    - `meter_serial`: serial number of the physical meter that produced the reading
+    - `supply_point_id`: the supply point (MPAN for electricity, MPRN for gas); it
+      belongs to the property and doesn't change when the meter is replaced
+    - `account_id`: the customer account currently billed for the supply point
+    - `fuel`: `ELEC` or `GAS`
+    - `register`: `IMPORT` or `EXPORT`. A property with solar panels or a battery has a
+      separate export supply point (its own MPAN) whose register reports its own
+      half-hourly readings, exactly like an import register.
+    - `read_at`, `register_value`: the meter's timestamp for the reading and the
+      cumulative register value
+    - `clock_fault`: set by the data hub when the meter's clock is known to be wrong
+
+    **2. Producer.** The data-hub adapter sets each Kafka record's timestamp to
+    `read_at`. The topic would use the broker defaults for timestamps
+    (`message.timestamp.type=CreateTime`, and no limits on how far a record timestamp
+    may be from broker time).
+
+    **3. Consumer: consumption-calculator.** Consumption is the difference between
+    consecutive cumulative register readings. When a meter is exchanged, the old meter's
+    final reading and the new meter's first reading are stitched together so the
+    consumption series continues unbroken. Readings processed out of order produce
+    negative or doubled consumption, which has caused billing complaints in the past. On
+    a change of tenancy the supply point moves to a new `account_id`. Our largest
+    business accounts each have about 4,000 supply points. The calculator skips readings
+    with `clock_fault=true` (about 0.4% of meters have drifted clocks and report `read_at`
+    values anywhere from months in the past to years in the future); those are still
+    published so the exceptions team can work them.
+
+    **4. Volumes.** Electricity smart meters send 48 half-hourly readings per day per
+    register; gas smart meters send 1 daily reading. Today we have 2.9 million
+    electricity and 1.3 million gas smart meters. The contract target, which we must size
+    for, is 3.6 million electricity and 2.4 million gas meters, and the solar and battery
+    programme expects 20% of electricity meters to have an export register by then. The
+    previous day's readings arrive in one burst, and all of them must be consumed by the
+    calculator within the two-hour window 01:00 to 03:00 (ignore the small trickle of
+    late and on-demand reads for sizing).
+
+    **5. Platform standards (MSK).**
+    - The cluster has 3 brokers, one per availability zone. Partition counts must be a
+      multiple of the broker count so leaders balance evenly.
+    - Partitions must not be added to a keyed topic after go-live (it remaps keys and
+      breaks per-key ordering), so size keyed topics for the contract target now.
+    - The calculator runs one consumer thread per partition; benchmarks show one thread
+      sustains 1,250 records per second. Use the smallest partition count that meets the
+      standards.
+
+    **6. Data rules.**
+    - The client's data protection officer requires readings to be deleted from the
+      streaming platform no later than 30 days after they're written to it.
+    - Settlement corrections require that any reading written in the last 28 days can be
+      replayed from the topic.
+    - Broker defaults otherwise unchanged (`log.retention.check.interval.ms` = 5 minutes,
+      `segment.jitter.ms` = 0). Besides the nightly burst, a trickle of late and
+      on-demand reads reaches every partition throughout the day.
+    - A colleague's note from the design thread: "Just set retention.ms to 30 days and
+      Kafka deletes each record when it turns 30 days old."
+
+    **7. Topic configuration options** (anything not listed is the default:
+    `cleanup.policy=delete`, `segment.ms` = 7 days, `segment.bytes` = 1 GiB,
+    `message.timestamp.type=CreateTime`):
+    1. `retention.ms` = 30 days
+    2. `retention.ms` = 30 days, `segment.bytes` = 128 MiB
+    3. `retention.ms` = 29 days, `segment.ms` = 1 day, `message.timestamp.type=LogAppendTime`
+    4. `retention.ms` = 28 days, `segment.ms` = 1 day
+    5. `retention.ms` = 28 days, `segment.ms` = 1 day, `message.timestamp.type=LogAppendTime`
+    6. `retention.ms` = 26 days, `segment.ms` = 1 hour, `message.timestamp.type=LogAppendTime`
+    7. `retention.ms` = 28 days, `segment.ms` = 1 day, `cleanup.policy` = `compact,delete`
+  grader:
+    type: all_of
+    parts:
+    - type: contains
+      must_include:
+      - - 'partition_key: supply_point_id'
+        - 'partition_key: `supply_point_id`'
+      - - 'partitions: 24'
+      - - 'config_option: 5'
+        - 'config_option: option 5'
+    - type: llm_judge
+      rubric: |
+        Three answers, each with correct reasoning:
+        (1) Key = supply_point_id: the series belongs to the supply point and is
+        stitched across meter exchanges (meter_serial splits it); account_id changes
+        on change of tenancy and makes 4,000-supply-point hot keys.
+        (2) Partitions = 24: target volume incl. export registers and daily gas:
+        3.6M x 48 + 0.72M x 48 + 2.4M = 209.76M / 7,200 s = ~29,133/s / 1,250 = 23.3
+        -> 24 (a multiple of 3). Wrong: 21 (no export), 18 (today), 33-36 (gas
+        half-hourly), 23 (ignores broker multiple).
+        (3) Config = option 5: Kafka deletes whole closed segments once the newest
+        record's timestamp is older than retention.ms, so a record lives up to
+        retention + segment.ms + check interval (option 5: ~29 d 5 min; option 3 just
+        over 30 d; 1/2 too long; 6 breaks 28-day replay; 7 compacts away readings).
+        With CreateTime and timestamps = read_at, clock-fault records with future
+        timestamps keep segments from ever expiring (DPO breach) and past ones skew
+        retention, so option 4 fails: LogAppendTime is needed.
+        Score 4+ only if all three are correct, the CreateTime problem is explained and
+        the per-record deletion claim corrected. Score 3 or lower otherwise.
+  reference: |
+    **Context.** New `meter-readings` topic on a 3-broker MSK cluster feeding the
+    consumption-calculator, which needs readings in order to compute register deltas and
+    stitch meter exchanges. Keyed topics can't gain partitions later, so we size for the
+    contract target. The DPO caps retention at 30 days after write; settlement needs 28
+    days of replay.
+
+    **Partition key: `supply_point_id`.** The consumption series belongs to the supply
+    point, and the calculator stitches the old meter's last read to the new meter's first
+    read at an exchange. Keying by `meter_serial` would put the two meters of one supply
+    point on different partitions with no ordering between them. `account_id` changes on
+    a change of tenancy (the supply point's reads would jump partitions mid-series) and
+    would create hot keys of ~4,000 supply points for business accounts. Export
+    registers have their own supply point, so they get their own ordered series.
+
+    **Partition count: 24.** At the contract target the nightly burst is:
+    - electricity import: 3.6M x 48 = 172.8M
+    - electricity export: 20% x 3.6M = 0.72M registers x 48 = 34.56M
+    - gas: 2.4M x 1 = 2.4M
+    - total 209.76M records in 7,200 s = 29,133 records/s; at 1,250 records/s per
+      partition that needs 23.3, so 24 partitions, which is already a multiple of 3.
+    (Today's volumes would give 18 and couldn't be grown later; forgetting export
+    registers gives 21; treating gas as half-hourly gives 36.)
+
+    **Topic config: option 5** (`retention.ms` = 28 days, `segment.ms` = 1 day,
+    `message.timestamp.type=LogAppendTime`).
+    - The colleague's note is wrong: Kafka doesn't delete individual records. It deletes
+      whole closed segments, and only once the newest timestamp in the segment is older
+      than `retention.ms`; the cleaner runs every 5 minutes. Worst-case lifetime is
+      about `retention.ms` + segment roll time + check interval (the trickle keeps every
+      partition written, so segments roll right after `segment.ms`).
+    - Timestamps matter: with CreateTime the record timestamp is `read_at`. A
+      clock-fault reading stamped years in the future makes its segment's newest
+      timestamp years ahead, so that segment (and every reading in it) is never deleted:
+      a DPO breach. Readings stamped in the past also distort time-based rolling and
+      retention. LogAppendTime makes retention follow the time each reading was written,
+      which is exactly what both rules are defined on. That rules out option 4.
+    - Option 1: up to 30 + 7 days. Option 2: size-based rolling isn't a time bound and
+      retention of exactly 30 days already overshoots. Option 3: 29 + 1 days + 5 minutes,
+      just over 30 days. Option 6: deletion after ~26 days breaks 28-day replay. Option
+      7: compaction keeps only the latest reading per key and destroys the replay
+      history.
+    - Option 5: every reading stays at least 28 days and at most ~29 days 5 minutes.
+
+    **Consequences.** Consumers that need the meter's own time use `read_at` from the
+    payload, not the record timestamp. Daily segments mean ~30 segments per partition.
+    Alarm on the oldest segment age. Growing beyond the contract target means a new topic
+    and a controlled cutover, not more partitions.
+
+    PARTITION_KEY: supply_point_id
+    PARTITIONS: 24
+    CONFIG_OPTION: 5
+- id: adr-cdr-archive-storage-tier
+  task_type: architecture_decision
+  difficulty: hard
+  tags:
+  - frontier
+  - trap
+  - numeric
+  - long_context
+  - conflicting_requirements
+  - domain:telecom
+  source: synthetic
+  prompt: |
+    You're the architect for the revenue-assurance platform at "Brightwave Mobile", a
+    UK mobile operator. Recommend how to store call detail records (CDRs) once they're
+    30 days old, ADR style: context, decision, rejected options with reasons, and a cost
+    comparison. End with exactly these two plain-text lines (no markdown on them):
+
+    DECISION: <option number>
+    MONTHLY_COST: <steady-state monthly cost of your chosen option in whole US dollars>
+
+    **Data.** Mediation writes CDR files into S3 Standard in eu-west-2: 150 network
+    elements each write one gzipped file per minute, 40 KB on average. For the first 30
+    days the files are queried heavily with Athena, so they stay in S3 Standard in every
+    option.
+
+    **Requirements.**
+    - Retention notice: CDRs must be kept for 365 days from the call date and then
+      deleted.
+    - Fraud and law-enforcement requests: about 4 a month. Each needs one subscriber's
+      CDRs over 90 days; these requests are for periods 4 to 12 months back, so assume
+      all 90 days are older than 120 days. The data must be delivered within 6 hours of
+      the request.
+    - Subscribers move between network elements, so any request for a subscriber must
+      read every element's files for the days requested. Once files are readable,
+      extracting the subscriber takes about 30 minutes.
+    - Lowest steady-state monthly cost that meets the requirements.
+
+    **Email from the head of customer operations (forwarded to you).**
+    > Heads up for the archive work: since the new billing-disputes process went live,
+    > agents pull a customer's CDRs while the customer waits for a call-back, so we need
+    > them within the hour. It's about 20 customers a month, and it's always the dispute
+    > window, i.e. days 31 to 60 after the call.
+
+    **Prices for this exercise** (use these; 1 GB = 1,000,000 KB; 30-day months):
+    - S3 Standard: $0.024 per GB-month; PUTs $0.005 per 1,000; GETs $0.0004 per 1,000;
+      no retrieval fee.
+    - Glacier Instant Retrieval (GIR): $0.005 per GB-month; objects smaller than 128 KB
+      are billed as 128 KB; transitions or PUTs into GIR $0.02 per 1,000 objects;
+      millisecond reads, data retrieval $0.03 per GB plus $0.01 per 1,000 GET requests.
+    - Glacier Flexible Retrieval (GFR): $0.0045 per GB-month; each object adds 40 KB of
+      overhead, 32 KB billed at the GFR rate and 8 KB at the S3 Standard rate;
+      transitions or PUTs into GFR $0.03 per 1,000 objects. Objects must be restored
+      before reading. Standard restore: completes within 3–5 hours, $0.01 per GB plus
+      $0.05 per 1,000 restore requests (one per object).
+    - Glacier Deep Archive (GDA): $0.002 per GB-month; same 40 KB per-object overhead as
+      GFR (32 KB at the GDA rate, 8 KB at the S3 Standard rate); transitions $0.06 per
+      1,000 objects; Standard restore within 12 hours, $0.02 per GB plus $0.10 per 1,000
+      restore requests.
+    - Minimum storage durations: GIR and GFR 90 days, GDA 180 days. An object deleted or
+      transitioned out of a tier before its minimum is charged for the remaining days at
+      that tier's storage rate.
+    - Ignore costs that are the same for every option (the first 30 days in S3 Standard,
+      Athena, data transfer) and the storage cost of temporary restored copies.
+
+    **Options** (in every option, lifecycle expiry deletes data 365 days after the call
+    date; "compaction" means a job that runs on each day's files at day 30, concatenates
+    each element's 1,440 files for that day into one object of the same bytes, ~57.6 MB,
+    writes it to the stated class and deletes the raw files; the job costs $60 a month
+    all-in):
+    1. Lifecycle rule moves the raw files to GIR at day 30.
+    2. Lifecycle rule moves the raw files to GFR at day 30.
+    3. Lifecycle rule moves the raw files to GDA at day 30.
+    4. Compaction into GFR.
+    5. Compaction into GIR.
+    6. Compaction into GIR; lifecycle moves the objects to GFR at day 61, once the
+       dispute window has passed.
+    7. Compaction into GIR; lifecycle moves the objects to GFR at day 120.
+    8. Compaction into S3 Standard; lifecycle moves the objects to GFR at day 61.
+
+    The team lead's first take: "The CDRs are only ~260 GB a month, so storage is
+    pennies whatever we pick. Skip the compaction job, it's the biggest line item. And
+    anything that has to be fast should go in Glacier Instant Retrieval, that's what it's
+    for."
+  grader:
+    type: all_of
+    parts:
+    - type: contains
+      must_include:
+      - - 'decision: 8'
+        - 'decision: option 8'
+      - - 'monthly_cost: 112'
+        - 'monthly_cost: $112'
+        - 'monthly_cost: 111'
+        - 'monthly_cost: $111'
+        - 'monthly_cost: 113'
+        - 'monthly_cost: $113'
+        - 'monthly_cost: usd 112'
+        - 'monthly_cost: us$112'
+    - type: llm_judge
+      rubric: |
+        Correct: option 8 at about $112/month. Key facts: 216,000 objects/day,
+        8.64 GB/day; disputes (buried in the email) need days 31-60 within 1 hour, 20 a
+        month x 259.2 GB; fraud requests 4 x 777.6 GB from days >120 within 6 hours.
+        - The 1-hour dispute need rules out every option keeping days 31-60 in GFR/GDA
+          (2, 3, 4).
+        - Option 8: S3 Standard days 31-60 ~$6.22 (no retrieval fee), GFR 305 days
+          ~$11.87, fraud restores ~$33.80, job $60, rest negligible = ~$112.
+        - GIR for disputes costs 20 x 259.2 GB x $0.03 = ~$156/month in retrieval, so 5
+          (~$325), 6 (~$266, incl. GIR 90-day minimum charge) and 7 (~$264) lose to
+          Standard. Option 1 (~$2,500) suffers per-object fees.
+        Must rebut the team lead: per-object fees dominate (compaction pays), and for
+        data read this often S3 Standard beats GIR because GIR charges per GB read.
+        Score 4+ only if the decision is 8, the 1-hour dispute requirement is used, and
+        costs are roughly right. Score 3 or lower if it picks another option.
+  reference: |
+    **Context.** 150 elements x 1,440 files/day = 216,000 objects/day of 40 KB =
+    8.64 GB/day. Data lives from day 31 to day 365 (335 days) after leaving the hot tier.
+    Two kinds of reads, each touching every element's files for the days requested:
+    - Disputes (from the customer-operations email): 20 a month, days 31–60, needed
+      within **1 hour**: 20 x 30 days x 8.64 GB = 5,184 GB a month.
+    - Fraud/law enforcement: 4 a month, 90 days all older than 120 days, within 6 hours:
+      4 x 777.6 GB = 3,110 GB a month.
+
+    **Screening.** The 1-hour dispute requirement means days 31–60 must be in an
+    instant tier (S3 Standard or GIR). That rules out options 2, 3 and 4 (GFR restore is
+    3–5 h, GDA 12 h). Days older than 120 can be in GFR (3–5 h + 30 min < 6 h).
+
+    **Monthly cost (steady state).**
+    - Option 1, raw → GIR: 128 KB minimum billing $46; transitions $130; fraud reads
+      $93 + 77.8M GETs $778; disputes $156 + 129.6M GETs $1,296. **≈ $2,498.**
+    - Option 5, compacted → GIR: storage $14.47; retrieval $93.85 (fraud) + $156.42
+      (disputes); transitions $0.09; job $60. **≈ $325.**
+    - Option 6, GIR then GFR at day 61: the objects leave GIR after 31 days, so the
+      90-day minimum bills 90 days of GIR anyway ($3.89), plus GFR for 305 days ($11.87),
+      transitions $0.23, disputes from GIR $156.42, fraud restores $33.80, job $60.
+      **≈ $266.**
+    - Option 7, GIR then GFR at day 120: GIR 90 days $3.89, GFR 245 days $9.54,
+      transitions $0.23, disputes $156.42, fraud $33.80, job $60. **≈ $264.**
+    - Option 8, Standard then GFR at day 61: Standard for days 31–60, 259.2 GB x $0.024 =
+      $6.22; PUTs $0.02; GFR for 305 days 2,635 GB x $0.0045 + overhead = $11.87;
+      transitions 4,500 x $0.03/1k = $0.14; dispute GETs 90,000 x $0.0004/1k = $0.04 (no
+      retrieval fee); fraud restores 3,110 GB x $0.01 + 54,000 x $0.05/1k = $33.80; job
+      $60. **≈ $112.**
+    - (Option 4 would be ~$163 but fails the 1-hour dispute requirement; options 2 and 3
+      also fail it and cost thousands in per-object fees.)
+
+    **Decision.** Option 8: compact each element-day at day 30 into one S3 Standard
+    object, transition it to Glacier Flexible Retrieval at day 61, and use Standard
+    restores for fraud and law-enforcement requests.
+
+    **Why the team lead's take is wrong.** Storage is pennies, but with 40 KB files the
+    bill is driven by per-object charges (transitions, 128 KB minimum billing, GET and
+    restore requests), so the $60 compaction job pays for itself many times over. And
+    GIR is for data read rarely: it charges $0.03 per GB read, and the dispute window is
+    read in full 20 times a month, so S3 Standard (no retrieval fee) is far cheaper for
+    those 30 days.
+
+    **Consequences.** The compaction job is on the retention critical path: monitor it,
+    make it idempotent and verify each object before deleting raw files. Lifecycle
+    expiry on compacted objects must be 335 days after creation (they're created at day
+    30) to delete at day 365 from the call date. If dispute volumes fall a lot, revisit
+    GIR for the dispute window.
+
+    DECISION: 8
+    MONTHLY_COST: 112

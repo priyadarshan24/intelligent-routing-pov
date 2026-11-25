@@ -1,29 +1,30 @@
 # Intelligent model routing for engineering workloads
 
-A Sahaj Intelligent Engineering point of view (PoV), backed by hands-on experiments:
+A Sahaj Intelligent Engineering point of view (PoV), based on experiments. The question:
 
-> **How much does intelligent model routing really save on engineering work, and when
-> should you use a managed router or build your own?**
+> **How much does intelligent model routing save on engineering work, and when should you
+> use a managed router or build your own?**
 
-A model router sends each request to the cheapest model that can handle it, for example
-Claude Haiku for a simple SQL query and Sonnet or Opus for a tricky code review. Vendors
-promise large savings. This project measures what routing actually saves on Sahaj-style
-delivery tasks (code and test generation, code review, SQL, user stories, incident
-summaries, RAG Q&A), compares the main routers on the same tasks, and turns that evidence
-into a decision framework for clients.
+A model router sends each request to the cheapest model that can handle it. For example, it
+sends a simple SQL query to Claude Haiku and a code review with traps to Sonnet or Opus.
+Vendors claim large savings. This project measures what routing saves on Sahaj-style delivery
+tasks: code and test generation, code review, SQL, user stories, incident summaries, and RAG
+Q&A. It compares the main routers on the same tasks and uses the results to build a decision
+framework for clients.
 
 ## How it works
 
 1. **Tasks:** 99 realistic SDLC tasks across 15 categories (stories, requirements review,
    architecture, schema design, code, bug fixes, refactoring, SQL, tests, PR review,
    incidents, DevOps, RAG Q&A, code explanation, quick facts), plus a **hard slice** of 9
-   long-context tasks. Category agents wrote them and separate reviewer agents checked them.
-2. **Baseline:** every task is answered by each model (Haiku 5.5, Haiku 4.5, Sonnet 5.5,
-   Opus 5.5), **three times**, and graded automatically: tests, SQL results, schema checks,
-   required facts, or an LLM judge (OpenAI `gpt-6.1-sol`, so Claude isn't graded by Claude).
-   Every answer also gets a 1–5 **quality** score. A task passes if it passes in 2 of 3 runs.
-3. **Oracle:** for each task, the cheapest model that answered correctly. This is the most
-   any router could save.
+   long-context tasks. Category agents wrote them. Separate reviewer agents checked them.
+2. **Baseline:** each model (Haiku 5.5, Haiku 4.5, Sonnet 5.5, Opus 5.5) answers every task
+   **three times**. Answers are graded automatically by tests, SQL results, schema checks,
+   required facts, or an LLM judge. The judge is OpenAI `gpt-6.1-sol`, so Claude does not grade
+   Claude. Every answer also gets a 1–5 **quality** score. A task passes if it passes in 2 of
+   3 runs.
+3. **Oracle:** for each task, the cheapest model that answered correctly. This is the maximum
+   saving any router could achieve.
 4. **Routers, tested offline:** each router recommends a model per task. The harness reuses
    the saved answer from that model, so testing a router makes no new model calls. A router
    is scored on how often it picks the oracle's model, what its mistakes cost (wasted money
@@ -31,9 +32,11 @@ into a decision framework for clients.
 
 ## Results so far
 
-October 2026, three runs per task. The full walkthrough is in [`GUIDE.md`](GUIDE.md); every number and caveat in [`FINDINGS.md`](FINDINGS.md).
+October 2026 results, three runs per task. November 2026 added a KNN router, a neutral-wording Jev run
+and RouteLLM threshold checks; see [`FINDINGS.md`](FINDINGS.md) (2026-11-24). The full walkthrough is in
+[`GUIDE.md`](GUIDE.md). Every number and caveat is in [`FINDINGS.md`](FINDINGS.md).
 
-**Models.** "Bar 4" is the normal pass mark; "bar 5" requires a perfect judge score.
+**Models.** "Bar 4" is the normal pass mark. "Bar 5" requires a perfect judge score.
 
 | Model | Realistic mix (99), bar 4 | Bar 5 | Quality (1–5) | Cost per run (99 tasks) | Hard slice (9) |
 |---|---|---|---|---|---|
@@ -51,21 +54,26 @@ October 2026, three runs per task. The full walkthrough is in [`GUIDE.md`](GUIDE
 | Random 50/50 (Haiku 5.5 / Sonnet) | 91% | $1.74 | Reference point |
 | Jev (TypeSafe) | 93% | $1.84 | Best value; 37% under always-Sonnet, but close to random |
 | OpenRouter Auto | 90% | $1.50 | Cheap, but its picks drift week to week |
-| Task-type rule / Arch-Router 1.5B | 92% / 91% | $2.10 / $2.69 | No better than random |
-| Not Diamond | 96% | $4.51 | Never picks Haiku; best on the hard slice (100%) |
-| RouteLLM BERT / MF | 88% / 86% | $2.12 / $0.20 | Not useful; MF can't take long prompts |
-| AWS Bedrock Intelligent Prompt Routing | – | – | Can't route current Claude models |
+| Task-type rule (true labels) / Arch-Router 1.5B | 92% / 91% | $2.10 / $2.09 | Upper bound with perfect labels, not the cheapest; Arch-Router about random |
+| Not Diamond | 96% | $4.51 | Sent 64 of 99 tasks to Opus; best on the hard slice (100%) |
+| Jev-score (threshold 0.5) | 93% | $2.67 | Ranks tasks well; the 0.5 threshold sends most to Sonnet |
+| LLMRouter KNN, cheapest-pass labels (leave-one-out) | 88% | $0.44 | Cheapest label-based router we tested; its code is not yet in the repo |
+| RouteLLM BERT / MF | 88% / 86% | $2.12 / $0.20 | At the 0.5 setting MF picks Haiku for every task; the threshold must be set from your own data |
+| AWS Bedrock Intelligent Prompt Routing | – | – | Lists no current Claude models |
+
+Always-Haiku is 85 of 99 (86%) in this table, and 85% in the models table. The two tables
+aggregate the runs differently.
 
 **What it means:**
 
-- **Haiku 5.5 handles most typical SDLC work:** 85% correct at 4% of Opus's cost, with quality
-  close to Sonnet and Opus.
-- **Bigger models pay off on long-context work.** On the hard slice Haiku 5.5 drops to 30%
-  and Opus is the only model that passes every task.
-- **Today's routers barely beat random on typical work.** On hard work they split: some
+- **Haiku 5.5 handles most typical SDLC work.** It is 85% correct at 4% of Opus's cost, with
+  quality close to Sonnet and Opus.
+- **Bigger models pay off on long-context work.** On the hard slice Haiku 5.5 drops to 30%.
+  Opus is the only model that passes every task.
+- **Current routers barely beat random on typical work.** On hard work they differ: some
   over-escalate, others send hard tasks to Haiku.
 - **Neither the task's author nor a router reading the prompt can reliably tell which tasks
-  need a bigger model.** That's the gap between a router and the oracle.
+  need a bigger model.** This is the gap between a router and the oracle.
 - **The judge agreed with a senior engineer's pass/fail call on 82%** of a 17-answer blind
   sample.
 
@@ -83,8 +91,8 @@ export OPENAI_API_KEY='sk-proj-...'                   # the judge
 ```
 
 **To re-run everything, from baseline to router comparison, follow
-[`RUNBOOK.md`](RUNBOOK.md).** One run of the 99 tasks on four models costs about $12 (three
-runs about $35; the hard slice about $24); testing routers is free or nearly free.
+[`RUNBOOK.md`](RUNBOOK.md).** One run of the 99 tasks on four models costs about $12. Three
+runs cost about $35. The hard slice costs about $24. Testing routers is free or nearly free.
 
 ## Repository
 
@@ -100,6 +108,9 @@ runs about $35; the hard slice about $24); testing routers is free or nearly fre
 
 ## Next steps
 
-Tighten the judge where it disagrees with the human (requirements reviews, quality scale),
-extend the calibration to 30 answers, and train a router on our own measured results with a
-train/test split. See [`TODO.md`](TODO.md).
+- Tighten the judge where it disagrees with the human (requirements reviews, quality scale).
+- Extend the calibration to 30 answers.
+- Calibrate thresholds on our own tasks, and test long multi-turn coding sessions.
+- Commit the KNN router's code so its numbers can be reproduced.
+
+See [`TODO.md`](TODO.md).

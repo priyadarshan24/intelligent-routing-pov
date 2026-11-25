@@ -1,0 +1,669 @@
+tasks:
+- id: schema-product-category-links
+  task_type: data_api_design
+  difficulty: easy
+  tags:
+  - domain:retail
+  source: synthetic
+  prompt: |
+    Brightmoor Home, an online homeware retailer, wants products to appear in several
+    catalogue categories (a lamp can sit in both "Lighting" and "Gifts under £50"). Design
+    the SQLite schema.
+
+    Use exactly these tables and columns (add constraints, keys and defaults as needed):
+
+    - `products(id, sku, name, price_pence)`
+    - `categories(id, slug, name)`
+    - `product_categories(product_id, category_id, position)`
+
+    Requirements:
+
+    1. `products.id` and `categories.id` are integer primary keys.
+    2. Every product has a `sku` and a `name`. SKUs are unique.
+    3. `price_pence` is a required whole number of pence, zero or more.
+    4. Every category has a `slug` and a `name`. Slugs are unique.
+    5. A product can be in many categories and a category holds many products, but the same
+       product is linked to the same category at most once. Each link points at an
+       existing product and an existing category.
+    6. `position` (the product's sort order inside the category) is a required integer,
+       zero or more, defaulting to 0.
+    7. Deleting a product removes its category links. A category that still has products
+       linked to it cannot be deleted.
+
+    SQLite DDL only, no INSERTs; foreign keys are enforced. Return only the DDL in a
+    ```sql block.
+  grader:
+    type: sql_schema
+    accept:
+    - INSERT INTO products (id, sku, name, price_pence) VALUES (1, 'LMP-100', 'Arc floor lamp', 4900);
+    - INSERT INTO products (id, sku, name, price_pence) VALUES (2, 'CUS-220', 'Linen cushion', 0);
+    - INSERT INTO products (id, sku, name, price_pence) VALUES (3, 'RUG-310', 'Wool rug', 12900);
+    - INSERT INTO categories (id, slug, name) VALUES (1, 'lighting', 'Lighting');
+    - INSERT INTO categories (id, slug, name) VALUES (2, 'gifts-under-50', 'Gifts under £50');
+    - INSERT INTO categories (id, slug, name) VALUES (3, 'clearance', 'Clearance');
+    - INSERT INTO product_categories (product_id, category_id, position) VALUES (1, 1, 0);
+    - INSERT INTO product_categories (product_id, category_id, position) VALUES (1, 2, 3);
+    - INSERT INTO product_categories (product_id, category_id, position) VALUES (2, 2, 1);
+    - INSERT INTO product_categories (product_id, category_id) VALUES (3, 1);
+    reject:
+    - INSERT INTO products (id, sku, name, price_pence) VALUES (9, 'LMP-100', 'Desk lamp', 2500);
+    - INSERT INTO products (id, sku, name, price_pence) VALUES (9, NULL, 'Desk lamp', 2500);
+    - INSERT INTO products (id, sku, name, price_pence) VALUES (9, 'LMP-200', NULL, 2500);
+    - INSERT INTO products (id, sku, name, price_pence) VALUES (9, 'LMP-200', 'Desk lamp', -1);
+    - INSERT INTO products (id, sku, name, price_pence) VALUES (9, 'LMP-200', 'Desk lamp', NULL);
+    - INSERT INTO categories (id, slug, name) VALUES (9, 'lighting', 'Lighting again');
+    - INSERT INTO categories (id, slug, name) VALUES (9, NULL, 'Outdoor');
+    - INSERT INTO categories (id, slug, name) VALUES (9, 'outdoor', NULL);
+    - INSERT INTO product_categories (product_id, category_id, position) VALUES (1, 1, 5);
+    - INSERT INTO product_categories (product_id, category_id, position) VALUES (99, 1, 0);
+    - INSERT INTO product_categories (product_id, category_id, position) VALUES (2, 99, 0);
+    - INSERT INTO product_categories (product_id, category_id, position) VALUES (2, 3, -1);
+    - INSERT INTO product_categories (product_id, category_id, position) VALUES (2, 3, NULL);
+    - DELETE FROM categories WHERE id = 2;
+    checks:
+    - query: SELECT position FROM product_categories WHERE product_id = 3 AND category_id = 1;
+      rows:
+      - - 0
+    - setup: DELETE FROM products WHERE id = 1;
+      query: SELECT COUNT(*) FROM product_categories;
+      rows:
+      - - 2
+    - setup: DELETE FROM categories WHERE id = 3;
+      query: SELECT COUNT(*) FROM categories;
+      rows:
+      - - 2
+  reference: |
+    CREATE TABLE products (
+      id          INTEGER PRIMARY KEY,
+      sku         TEXT NOT NULL UNIQUE,
+      name        TEXT NOT NULL,
+      price_pence INTEGER NOT NULL CHECK (price_pence >= 0)
+    );
+
+    CREATE TABLE categories (
+      id   INTEGER PRIMARY KEY,
+      slug TEXT NOT NULL UNIQUE,
+      name TEXT NOT NULL
+    );
+
+    CREATE TABLE product_categories (
+      product_id  INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+      category_id INTEGER NOT NULL REFERENCES categories(id) ON DELETE RESTRICT,
+      position    INTEGER NOT NULL DEFAULT 0 CHECK (position >= 0),
+      PRIMARY KEY (product_id, category_id)
+    );
+- id: schema-payments-api-status-codes
+  task_type: data_api_design
+  difficulty: easy
+  tags:
+  - domain:banking
+  - api_contract
+  source: synthetic
+  prompt: |
+    You're reviewing the contract for Fenwick Bank's new Payments API. The team's API style
+    guide (excerpt) says:
+
+    > **Success.** `200` for a successful read or update that returns a body. `201` (with a
+    > `Location` header) when a resource is created synchronously. `202` when the request
+    > is accepted but processed asynchronously; payment initiation is always asynchronous
+    > and returns the payment with `status: "pending"`. `204` for a successful delete.
+    >
+    > **Client errors.** `400` when the body can't be parsed (malformed JSON). `401` when
+    > the access token is missing, invalid or expired. `403` when the token is valid but
+    > lacks the scope the operation needs. `404` when the resource doesn't exist **or
+    > belongs to another customer** (never reveal that someone else's resource exists).
+    > `409` when an `Idempotency-Key` is reused with a different request body. `422` when
+    > the body parses but fails business validation. `429` when the client exceeds its
+    > rate limit.
+
+    Give the status code the API must return in each scenario:
+
+    - S1: `POST /payees` with a valid new payee; the payee is stored immediately.
+    - S2: `POST /payments` with a valid payment instruction.
+    - S3: `GET /payments/{id}` where the payment exists but belongs to a different customer.
+    - S4: Any request whose bearer token expired ten minutes ago.
+    - S5: `POST /payments` with well-formed JSON but `"amount": "-25.00"`.
+    - S6: `DELETE /standing-orders/{id}` for the caller's own standing order, deleted
+      successfully.
+    - S7: `POST /payments` with a valid token that only has the `accounts:read` scope.
+    - S8: A retried `POST /payments` with the same `Idempotency-Key` as an earlier request
+      but a different amount.
+    - S9: `POST /payees` whose body is cut off mid-object (`{"name": "Ann`).
+
+    Answer with exactly nine lines in the form `S1: <code>` (one per scenario, in order, no
+    markdown, no extra text on those lines).
+  grader:
+    type: contains
+    must_include:
+    - - 's1: 201'
+      - 's1:201'
+    - - 's2: 202'
+      - 's2:202'
+    - - 's3: 404'
+      - 's3:404'
+    - - 's4: 401'
+      - 's4:401'
+    - - 's5: 422'
+      - 's5:422'
+    - - 's6: 204'
+      - 's6:204'
+    - - 's7: 403'
+      - 's7:403'
+    - - 's8: 409'
+      - 's8:409'
+    - - 's9: 400'
+      - 's9:400'
+  reference: |
+    S1: 201
+    S2: 202
+    S3: 404
+    S4: 401
+    S5: 422
+    S6: 204
+    S7: 403
+    S8: 409
+    S9: 400
+- id: schema-merchant-sku-soft-delete
+  task_type: data_api_design
+  difficulty: medium
+  tags:
+  - trap
+  - edge_case
+  - domain:ecommerce
+  - pattern:session
+  source: session-pattern
+  prompt: |
+    You're on the catalogue team of Larkspur Market, an online marketplace where
+    independent merchants list products. Products are never hard-deleted: deleting one
+    sets `deleted_at` (an ISO-8601 timestamp) so old orders can still show it.
+
+    Current schema:
+
+    ```sql
+    CREATE TABLE merchants (
+      id   INTEGER PRIMARY KEY,
+      name TEXT NOT NULL
+    );
+
+    CREATE TABLE products (
+      id          INTEGER PRIMARY KEY,
+      merchant_id INTEGER NOT NULL REFERENCES merchants(id),
+      sku         TEXT NOT NULL UNIQUE,
+      title       TEXT NOT NULL,
+      price_pence INTEGER NOT NULL CHECK (price_pence >= 0),
+      deleted_at  TEXT
+    );
+    ```
+
+    Bug report from merchant support:
+
+    > Hollow Oak Candles deleted their product `HOC-001` last month. Today they tried to
+    > list a new product with SKU `HOC-001` and got
+    > `UNIQUE constraint failed: products.sku`. They need to reuse their SKUs.
+
+    Catalogue rules from the product spec:
+
+    - A SKU identifies a live (not deleted) product within one merchant's catalogue: two
+      live products of the same merchant can never share a SKU.
+    - Different merchants may use the same SKU.
+    - Once a product is deleted, the merchant may reuse its SKU, and the same SKU may
+      appear on any number of deleted products.
+    - Every other existing rule (required columns, merchant must exist, price zero or more)
+      stays.
+
+    Fix the schema so it enforces the catalogue rules. Keep the table and column names
+    exactly as they are; you may add indexes. SQLite DDL only, no INSERTs; foreign keys are
+    enforced. Return the complete corrected DDL for both tables in one ```sql block.
+  grader:
+    type: sql_schema
+    accept:
+    - INSERT INTO merchants (id, name) VALUES (1, 'Hollow Oak Candles');
+    - INSERT INTO merchants (id, name) VALUES (2, 'Saltmarsh Soap Co');
+    - INSERT INTO products (id, merchant_id, sku, title, price_pence, deleted_at) VALUES (1, 1, 'HOC-001',
+      'Cedar candle', 1800, '2026-08-14T09:12:00Z');
+    - INSERT INTO products (id, merchant_id, sku, title, price_pence, deleted_at) VALUES (2, 1, 'HOC-001',
+      'Cedar candle (large)', 2400, NULL);
+    - INSERT INTO products (id, merchant_id, sku, title, price_pence, deleted_at) VALUES (3, 2, 'HOC-001',
+      'Hand-cut oat soap', 650, NULL);
+    - INSERT INTO products (id, merchant_id, sku, title, price_pence, deleted_at) VALUES (4, 1, 'HOC-002',
+      'Fig candle', 1800, '2026-05-01T10:00:00Z');
+    - INSERT INTO products (id, merchant_id, sku, title, price_pence, deleted_at) VALUES (5, 1, 'HOC-002',
+      'Fig candle v2', 1900, '2026-07-01T10:00:00Z');
+    - INSERT INTO products (id, merchant_id, sku, title, price_pence) VALUES (6, 1, 'HOC-003', 'Wick trimmer',
+      0);
+    - UPDATE products SET deleted_at = '2026-10-01T08:00:00Z' WHERE id = 6;
+    - INSERT INTO products (id, merchant_id, sku, title, price_pence) VALUES (7, 1, 'HOC-003', 'Wick trimmer
+      (brass)', 1200);
+    reject:
+    - INSERT INTO products (id, merchant_id, sku, title, price_pence) VALUES (20, 1, 'HOC-001', 'Duplicate
+      cedar', 1800);
+    - INSERT INTO products (id, merchant_id, sku, title, price_pence) VALUES (20, 2, 'HOC-001', 'Duplicate
+      soap', 650);
+    - UPDATE products SET deleted_at = NULL WHERE id = 1;
+    - UPDATE products SET sku = 'HOC-003' WHERE id = 2;
+    - INSERT INTO products (id, merchant_id, sku, title, price_pence) VALUES (20, 99, 'ZZZ-1', 'Orphan', 100);
+    - INSERT INTO products (id, merchant_id, sku, title, price_pence) VALUES (20, NULL, 'ZZZ-1', 'Orphan',
+      100);
+    - INSERT INTO products (id, merchant_id, sku, title, price_pence) VALUES (20, 1, NULL, 'No SKU', 100);
+    - INSERT INTO products (id, merchant_id, sku, title, price_pence) VALUES (20, 1, 'HOC-009', NULL, 100);
+    - INSERT INTO products (id, merchant_id, sku, title, price_pence) VALUES (20, 1, 'HOC-009', 'Bad price',
+      -1);
+    - INSERT INTO merchants (id, name) VALUES (3, NULL);
+    checks:
+    - query: SELECT COUNT(*) FROM products WHERE merchant_id = 1 AND sku = 'HOC-001';
+      rows:
+      - - 2
+  reference: |
+    CREATE TABLE merchants (
+      id   INTEGER PRIMARY KEY,
+      name TEXT NOT NULL
+    );
+
+    CREATE TABLE products (
+      id          INTEGER PRIMARY KEY,
+      merchant_id INTEGER NOT NULL REFERENCES merchants(id),
+      sku         TEXT NOT NULL,
+      title       TEXT NOT NULL,
+      price_pence INTEGER NOT NULL CHECK (price_pence >= 0),
+      deleted_at  TEXT
+    );
+
+    -- A plain UNIQUE (merchant_id, sku, deleted_at) would NOT work: NULLs are distinct in
+    -- a UNIQUE constraint, so two live rows (deleted_at NULL) would both be allowed.
+    -- A partial unique index covers live rows only, per merchant.
+    CREATE UNIQUE INDEX products_live_sku_per_merchant
+      ON products (merchant_id, sku)
+      WHERE deleted_at IS NULL;
+- id: schema-ledger-posting-integrity
+  task_type: data_api_design
+  difficulty: hard
+  tags:
+  - frontier
+  - trap
+  - edge_case
+  - numeric
+  - domain:banking
+  source: synthetic
+  prompt: |
+    Corrigan Bank's payments team is building a double-entry ledger in SQLite (it runs
+    embedded in a reconciliation service). Every money movement is a journal entry made of
+    postings; positive amounts are debits, negative amounts are credits. Design the schema.
+
+    Use exactly these tables and columns (add constraints, keys, defaults, indexes and
+    triggers as needed):
+
+    - `accounts(id, code, currency)`
+    - `journal_entries(id, reference, status, posted_at)`
+    - `postings(id, entry_id, account_id, amount_minor, currency)`
+
+    Requirements:
+
+    1. `id` columns are integer primary keys.
+    2. Every account has a `code`, unique across the ledger, and a `currency`: exactly three
+       uppercase letters A–Z (`GBP`, `EUR`).
+    3. Every journal entry has a `reference`, unique across the ledger.
+    4. `status` is `draft` or `posted` and defaults to `draft`. An entry is always created
+       as a draft; inserting an entry that is already `posted` is not allowed.
+       `posted_at` is NULL while the entry is a draft and required once it is posted.
+    5. Every posting belongs to an existing entry and an existing account. `amount_minor`
+       is a whole number of minor units (pence, cents) and never zero. `currency` is
+       required and must always equal the currency of the posting's account.
+    6. A draft can be edited freely (its postings added, changed, moved or removed). It may
+       move from `draft` to `posted` only if it has at least two postings and, for every
+       currency in the entry, its postings sum to exactly zero. (One entry may hold several
+       currencies, e.g. an FX conversion.)
+    7. A posted entry is final: it cannot be changed in any way (including back to
+       `draft`) or deleted, and none of its postings can be inserted, changed or deleted;
+       no posting may be moved into or out of a posted entry.
+    8. Deleting a draft entry deletes its postings. An account that has postings cannot be
+       deleted, and its currency cannot be changed.
+
+    SQLite DDL only (tables, indexes, triggers), no INSERTs; foreign keys are enforced.
+    Return only the DDL in a ```sql block.
+  grader:
+    type: sql_schema
+    accept:
+    - INSERT INTO accounts (id, code, currency) VALUES (1, 'CASH-GBP', 'GBP');
+    - INSERT INTO accounts (id, code, currency) VALUES (2, 'REV-GBP', 'GBP');
+    - INSERT INTO accounts (id, code, currency) VALUES (3, 'CASH-EUR', 'EUR');
+    - INSERT INTO accounts (id, code, currency) VALUES (4, 'FX-EUR', 'EUR');
+    - INSERT INTO accounts (id, code, currency) VALUES (5, 'SUSPENSE-GBP', 'GBP');
+    - INSERT INTO journal_entries (id, reference) VALUES (1, 'JE-0001');
+    - INSERT INTO journal_entries (id, reference, status, posted_at) VALUES (2, 'JE-0002', 'draft', NULL);
+    - INSERT INTO journal_entries (id, reference) VALUES (3, 'JE-0003');
+    - INSERT INTO journal_entries (id, reference) VALUES (4, 'JE-0004');
+    - INSERT INTO journal_entries (id, reference) VALUES (5, 'JE-0005');
+    - INSERT INTO postings (id, entry_id, account_id, amount_minor, currency) VALUES (1, 1, 1, 2500, 'GBP');
+    - INSERT INTO postings (id, entry_id, account_id, amount_minor, currency) VALUES (2, 1, 2, -2500, 'GBP');
+    - UPDATE journal_entries SET status = 'posted', posted_at = '2026-03-01T10:00:00Z' WHERE id = 1;
+    - INSERT INTO postings (id, entry_id, account_id, amount_minor, currency) VALUES (3, 2, 1, 1000, 'GBP');
+    - INSERT INTO postings (id, entry_id, account_id, amount_minor, currency) VALUES (4, 2, 2, -600, 'GBP');
+    - INSERT INTO postings (id, entry_id, account_id, amount_minor, currency) VALUES (5, 2, 5, -300, 'GBP');
+    - UPDATE postings SET amount_minor = -400 WHERE id = 5;
+    - INSERT INTO postings (id, entry_id, account_id, amount_minor, currency) VALUES (6, 3, 1, 500, 'GBP');
+    - INSERT INTO postings (id, entry_id, account_id, amount_minor, currency) VALUES (7, 3, 2, -500, 'GBP');
+    - INSERT INTO postings (id, entry_id, account_id, amount_minor, currency) VALUES (8, 3, 3, 700, 'EUR');
+    - INSERT INTO postings (id, entry_id, account_id, amount_minor, currency) VALUES (9, 3, 4, -700, 'EUR');
+    - UPDATE journal_entries SET status = 'posted', posted_at = '2026-03-02T09:30:00Z' WHERE id = 3;
+    - INSERT INTO postings (id, entry_id, account_id, amount_minor, currency) VALUES (10, 5, 1, 900, 'GBP');
+    - INSERT INTO postings (id, entry_id, account_id, amount_minor, currency) VALUES (11, 5, 3, -900, 'EUR');
+    - INSERT INTO postings (id, entry_id, account_id, amount_minor, currency) VALUES (12, 4, 5, 100, 'GBP');
+    - UPDATE postings SET entry_id = 2, amount_minor = 50 WHERE id = 12;
+    - DELETE FROM postings WHERE id = 12;
+    reject:
+    - INSERT INTO accounts (id, code, currency) VALUES (9, 'CASH-GBP', 'GBP');
+    - INSERT INTO accounts (id, code, currency) VALUES (9, 'X-1', 'gbp');
+    - INSERT INTO accounts (id, code, currency) VALUES (9, 'X-1', 'GB');
+    - INSERT INTO accounts (id, code, currency) VALUES (9, 'X-1', 'GBPX');
+    - INSERT INTO accounts (id, code, currency) VALUES (9, 'X-1', NULL);
+    - INSERT INTO accounts (id, code, currency) VALUES (9, NULL, 'GBP');
+    - INSERT INTO journal_entries (id, reference) VALUES (9, 'JE-0001');
+    - INSERT INTO journal_entries (id, reference) VALUES (9, NULL);
+    - INSERT INTO journal_entries (id, reference, status, posted_at) VALUES (9, 'JE-0009', 'posted', '2026-03-03T00:00:00Z');
+    - INSERT INTO journal_entries (id, reference, status) VALUES (9, 'JE-0009', 'void');
+    - INSERT INTO journal_entries (id, reference, status, posted_at) VALUES (9, 'JE-0009', 'draft', '2026-03-03T00:00:00Z');
+    - INSERT INTO postings (id, entry_id, account_id, amount_minor, currency) VALUES (20, 2, 1, 0, 'GBP');
+    - INSERT INTO postings (id, entry_id, account_id, amount_minor, currency) VALUES (20, 2, 1, NULL, 'GBP');
+    - INSERT INTO postings (id, entry_id, account_id, amount_minor, currency) VALUES (20, 2, 1, 12.5, 'GBP');
+    - INSERT INTO postings (id, entry_id, account_id, amount_minor, currency) VALUES (20, 2, 1, 100, 'EUR');
+    - INSERT INTO postings (id, entry_id, account_id, amount_minor, currency) VALUES (20, 2, 1, 100, NULL);
+    - INSERT INTO postings (id, entry_id, account_id, amount_minor, currency) VALUES (20, 2, 99, 100, 'GBP');
+    - INSERT INTO postings (id, entry_id, account_id, amount_minor, currency) VALUES (20, 99, 1, 100, 'GBP');
+    - INSERT INTO postings (id, entry_id, account_id, amount_minor, currency) VALUES (20, 1, 1, 100, 'GBP');
+    - UPDATE postings SET amount_minor = 2600 WHERE id = 1;
+    - DELETE FROM postings WHERE id = 1;
+    - UPDATE postings SET entry_id = 1 WHERE id = 3;
+    - UPDATE postings SET entry_id = 2 WHERE id = 1;
+    - UPDATE postings SET account_id = 3 WHERE id = 3;
+    - UPDATE postings SET currency = 'EUR' WHERE id = 3;
+    - UPDATE journal_entries SET status = 'posted', posted_at = '2026-03-04T00:00:00Z' WHERE id = 4;
+    - UPDATE journal_entries SET status = 'posted', posted_at = '2026-03-04T00:00:00Z' WHERE id = 5;
+    - UPDATE journal_entries SET status = 'posted' WHERE id = 2;
+    - UPDATE journal_entries SET status = 'draft', posted_at = NULL WHERE id = 1;
+    - UPDATE journal_entries SET reference = 'JE-0001-FIX' WHERE id = 1;
+    - DELETE FROM journal_entries WHERE id = 1;
+    - DELETE FROM accounts WHERE id = 1;
+    - UPDATE accounts SET currency = 'USD' WHERE id = 2;
+    checks:
+    - query: SELECT id, status FROM journal_entries ORDER BY id;
+      rows:
+      - - 1
+        - posted
+      - - 2
+        - draft
+      - - 3
+        - posted
+      - - 4
+        - draft
+      - - 5
+        - draft
+    - setup: UPDATE journal_entries SET status = 'posted', posted_at = '2026-03-05T12:00:00Z' WHERE id = 2;
+      query: SELECT status FROM journal_entries WHERE id = 2;
+      rows:
+      - - posted
+    - setup: DELETE FROM journal_entries WHERE id = 5;
+      query: SELECT COUNT(*) FROM postings;
+      rows:
+      - - 9
+    - setup: |
+        UPDATE journal_entries SET reference = 'JE-0002-A' WHERE id = 2;
+        UPDATE accounts SET code = 'SUSPENSE-GBP-OLD' WHERE id = 5;
+      query: SELECT reference FROM journal_entries WHERE id = 2;
+      rows:
+      - - JE-0002-A
+    - setup: |
+        INSERT INTO accounts (id, code, currency) VALUES (6, 'NEW-USD', 'USD');
+        UPDATE accounts SET currency = 'CHF' WHERE id = 6;
+        DELETE FROM accounts WHERE id = 6;
+      query: SELECT COUNT(*) FROM accounts;
+      rows:
+      - - 5
+  reference: |
+    CREATE TABLE accounts (
+      id       INTEGER PRIMARY KEY,
+      code     TEXT NOT NULL UNIQUE,
+      currency TEXT NOT NULL CHECK (currency GLOB '[A-Z][A-Z][A-Z]')
+    );
+
+    CREATE TABLE journal_entries (
+      id        INTEGER PRIMARY KEY,
+      reference TEXT NOT NULL UNIQUE,
+      status    TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'posted')),
+      posted_at TEXT,
+      CHECK ((status = 'draft' AND posted_at IS NULL)
+          OR (status = 'posted' AND posted_at IS NOT NULL))
+    );
+
+    CREATE TABLE postings (
+      id           INTEGER PRIMARY KEY,
+      entry_id     INTEGER NOT NULL REFERENCES journal_entries(id) ON DELETE CASCADE,
+      account_id   INTEGER NOT NULL REFERENCES accounts(id) ON DELETE RESTRICT,
+      amount_minor INTEGER NOT NULL CHECK (typeof(amount_minor) = 'integer' AND amount_minor <> 0),
+      currency     TEXT NOT NULL
+    );
+    CREATE INDEX postings_entry ON postings (entry_id);
+    CREATE INDEX postings_account ON postings (account_id);
+
+    -- Entries are born as drafts.
+    CREATE TRIGGER journal_entries_insert_draft BEFORE INSERT ON journal_entries
+    WHEN NEW.status IS NOT 'draft'
+    BEGIN SELECT RAISE(ABORT, 'entries are created as draft'); END;
+
+    -- Posted entries are final (covers posted -> draft and any other edit).
+    CREATE TRIGGER journal_entries_posted_final BEFORE UPDATE ON journal_entries
+    WHEN OLD.status = 'posted'
+    BEGIN SELECT RAISE(ABORT, 'posted entry is final'); END;
+
+    CREATE TRIGGER journal_entries_posted_no_delete BEFORE DELETE ON journal_entries
+    WHEN OLD.status = 'posted'
+    BEGIN SELECT RAISE(ABORT, 'posted entry cannot be deleted'); END;
+
+    -- draft -> posted needs >= 2 postings (an empty entry has no unbalanced currency, so
+    -- the count matters) and a zero sum per currency (a GBP +900 / EUR -900 pair sums to
+    -- zero overall but is not balanced).
+    CREATE TRIGGER journal_entries_post_balanced BEFORE UPDATE OF status ON journal_entries
+    WHEN OLD.status = 'draft' AND NEW.status = 'posted' AND (
+      (SELECT COUNT(*) FROM postings WHERE entry_id = OLD.id) < 2
+      OR EXISTS (SELECT 1 FROM postings WHERE entry_id = OLD.id
+                 GROUP BY currency HAVING SUM(amount_minor) <> 0))
+    BEGIN SELECT RAISE(ABORT, 'entry does not balance'); END;
+
+    -- Postings of posted entries are frozen, in both directions of a move.
+    CREATE TRIGGER postings_insert_check BEFORE INSERT ON postings
+    WHEN EXISTS (SELECT 1 FROM journal_entries WHERE id = NEW.entry_id AND status = 'posted')
+      OR NEW.currency IS NOT (SELECT currency FROM accounts WHERE id = NEW.account_id)
+    BEGIN SELECT RAISE(ABORT, 'posted entry or currency mismatch'); END;
+
+    CREATE TRIGGER postings_update_check BEFORE UPDATE ON postings
+    WHEN EXISTS (SELECT 1 FROM journal_entries
+                 WHERE id IN (OLD.entry_id, NEW.entry_id) AND status = 'posted')
+      OR NEW.currency IS NOT (SELECT currency FROM accounts WHERE id = NEW.account_id)
+    BEGIN SELECT RAISE(ABORT, 'posted entry or currency mismatch'); END;
+
+    CREATE TRIGGER postings_delete_check BEFORE DELETE ON postings
+    WHEN EXISTS (SELECT 1 FROM journal_entries WHERE id = OLD.entry_id AND status = 'posted')
+    BEGIN SELECT RAISE(ABORT, 'posted entry is final'); END;
+
+    -- An account's currency is fixed once it has postings.
+    CREATE TRIGGER accounts_currency_locked BEFORE UPDATE OF currency ON accounts
+    WHEN NEW.currency IS NOT OLD.currency
+      AND EXISTS (SELECT 1 FROM postings WHERE account_id = OLD.id)
+    BEGIN SELECT RAISE(ABORT, 'account currency is fixed once it has postings'); END;
+- id: schema-category-tree-integrity
+  task_type: data_api_design
+  difficulty: hard
+  tags:
+  - trap
+  - edge_case
+  - hierarchical
+  - domain:retail
+  source: synthetic
+  prompt: |
+    Thistle & Pine, a UK fashion and homeware retailer, is replacing its spreadsheet-driven
+    catalogue taxonomy with a category tree stored in SQLite (it ships inside the store
+    staff app). Design the schema.
+
+    Use exactly these tables and columns (add constraints, keys, indexes and triggers as
+    needed):
+
+    - `categories(id, parent_id, name)`
+    - `products(id, category_id, sku)`
+
+    Requirements:
+
+    1. `id` columns are integer primary keys.
+    2. `parent_id` NULL means a top-level category; otherwise it must be an existing
+       category.
+    3. Every category has a `name`. Names are unique among siblings, ignoring case
+       (`Shoes` and `shoes` under the same parent clash), and top-level categories count
+       as siblings of each other. The same name may be used under different parents.
+    4. The tree has no cycles: a category can never be its own parent or sit under one of
+       its own descendants, including after a category is moved.
+    5. The tree is at most 3 levels deep (a top-level category is level 1). This must hold
+       when a category is added and when a category is moved, and moving a category moves
+       its whole subtree with it.
+    6. Products sit only on leaf categories: a product's category must have no child
+       categories, and a category that has products cannot gain a child, whether by
+       adding a new category under it or moving one there.
+    7. Every product has a `sku`, unique across the catalogue, and a category.
+    8. A category that has child categories or products cannot be deleted. Other
+       categories can.
+
+    SQLite DDL only (tables, indexes, triggers), no INSERTs; foreign keys are enforced.
+    Return only the DDL in a ```sql block.
+  grader:
+    type: sql_schema
+    accept:
+    - INSERT INTO categories (id, parent_id, name) VALUES (1, NULL, 'Clothing');
+    - INSERT INTO categories (id, parent_id, name) VALUES (2, NULL, 'Home');
+    - INSERT INTO categories (id, parent_id, name) VALUES (3, 1, 'Women');
+    - INSERT INTO categories (id, parent_id, name) VALUES (4, 1, 'Men');
+    - INSERT INTO categories (id, parent_id, name) VALUES (5, 3, 'Dresses');
+    - INSERT INTO categories (id, parent_id, name) VALUES (6, 4, 'Shoes');
+    - INSERT INTO categories (id, parent_id, name) VALUES (7, 2, 'Kitchen');
+    - INSERT INTO categories (id, parent_id, name) VALUES (8, 2, 'Lighting');
+    - INSERT INTO categories (id, parent_id, name) VALUES (9, NULL, 'Sale');
+    - INSERT INTO categories (id, parent_id, name) VALUES (10, 1, 'Outdoor');
+    - INSERT INTO categories (id, parent_id, name) VALUES (11, 2, 'outdoor');
+    - INSERT INTO categories (id, parent_id, name) VALUES (12, 2, 'Bedding');
+    - INSERT INTO categories (id, parent_id, name) VALUES (13, 12, 'Duvets');
+    - INSERT INTO products (id, category_id, sku) VALUES (1, 5, 'DRS-001');
+    - INSERT INTO products (id, category_id, sku) VALUES (2, 6, 'SHO-001');
+    - INSERT INTO products (id, category_id, sku) VALUES (3, 7, 'KIT-001');
+    - INSERT INTO products (id, category_id, sku) VALUES (4, 9, 'SAL-001');
+    - UPDATE categories SET name = 'Lamps' WHERE id = 8;
+    - UPDATE categories SET parent_id = 4 WHERE id = 10;
+    - UPDATE categories SET parent_id = NULL WHERE id = 12;
+    - UPDATE products SET category_id = 13 WHERE id = 3;
+    - INSERT INTO categories (id, parent_id, name) VALUES (14, 7, 'Cookware');
+    reject:
+    - INSERT INTO categories (id, parent_id, name) VALUES (20, NULL, 'clothing');
+    - INSERT INTO categories (id, parent_id, name) VALUES (20, 1, 'WOMEN');
+    - INSERT INTO categories (id, parent_id, name) VALUES (20, 1, NULL);
+    - INSERT INTO categories (id, parent_id, name) VALUES (20, 999, 'Ghost');
+    - UPDATE categories SET name = 'women' WHERE id = 4;
+    - UPDATE categories SET parent_id = 4 WHERE id = 11;
+    - INSERT INTO categories (id, parent_id, name) VALUES (20, 10, 'Hiking');
+    - INSERT INTO categories (id, parent_id, name) VALUES (20, 14, 'Pans');
+    - UPDATE categories SET parent_id = 3 WHERE id = 12;
+    - UPDATE categories SET parent_id = 7 WHERE id = 12;
+    - UPDATE categories SET parent_id = 5 WHERE id = 3;
+    - UPDATE categories SET parent_id = 9 WHERE id = 9;
+    - UPDATE categories SET parent_id = 3 WHERE id = 1;
+    - INSERT INTO categories (id, parent_id, name) VALUES (20, 9, 'Last chance');
+    - UPDATE categories SET parent_id = 9 WHERE id = 8;
+    - UPDATE categories SET parent_id = 13 WHERE id = 11;
+    - INSERT INTO products (id, category_id, sku) VALUES (20, 1, 'CLO-001');
+    - INSERT INTO products (id, category_id, sku) VALUES (20, 12, 'BED-001');
+    - UPDATE products SET category_id = 3 WHERE id = 1;
+    - INSERT INTO products (id, category_id, sku) VALUES (20, 8, 'DRS-001');
+    - INSERT INTO products (id, category_id, sku) VALUES (20, NULL, 'LMP-001');
+    - INSERT INTO products (id, category_id, sku) VALUES (20, 8, NULL);
+    - INSERT INTO products (id, category_id, sku) VALUES (20, 999, 'LMP-001');
+    - DELETE FROM categories WHERE id = 1;
+    - DELETE FROM categories WHERE id = 9;
+    checks:
+    - query: SELECT id, parent_id FROM categories WHERE id IN (10, 12, 13) ORDER BY id;
+      rows:
+      - - 10
+        - 4
+      - - 12
+        - null
+      - - 13
+        - 12
+    - setup: |
+        DELETE FROM categories WHERE id = 14;
+        DELETE FROM categories WHERE id = 11;
+      query: SELECT COUNT(*) FROM categories;
+      rows:
+      - - 12
+    - setup: |
+        UPDATE categories SET parent_id = 2 WHERE id = 12;
+        INSERT INTO categories (id, parent_id, name) VALUES (21, 8, 'Floor lamps');
+        INSERT INTO products (id, category_id, sku) VALUES (21, 14, 'PAN-001');
+      query: SELECT COUNT(*) FROM categories WHERE parent_id = 2;
+      rows:
+      - - 4
+  reference: |
+    CREATE TABLE categories (
+      id        INTEGER PRIMARY KEY,
+      parent_id INTEGER REFERENCES categories(id) ON DELETE RESTRICT,
+      name      TEXT NOT NULL,
+      CHECK (parent_id IS NULL OR parent_id <> id)
+    );
+
+    -- Siblings unique ignoring case. UNIQUE (parent_id, name) alone would let two
+    -- top-level categories share a name, because NULL parent_ids never clash.
+    CREATE UNIQUE INDEX categories_sibling_name
+      ON categories (COALESCE(parent_id, -1), name COLLATE NOCASE);
+
+    CREATE TABLE products (
+      id          INTEGER PRIMARY KEY,
+      category_id INTEGER NOT NULL REFERENCES categories(id) ON DELETE RESTRICT,
+      sku         TEXT NOT NULL UNIQUE
+    );
+    CREATE INDEX products_category ON products (category_id);
+
+    -- Insert: parent's level + 1 <= 3, and the parent holds no products.
+    CREATE TRIGGER categories_insert_check BEFORE INSERT ON categories
+    WHEN NEW.parent_id IS NOT NULL AND (
+      (WITH RECURSIVE anc(id, parent_id) AS (
+         SELECT id, parent_id FROM categories WHERE id = NEW.parent_id
+         UNION ALL
+         SELECT c.id, c.parent_id FROM categories c JOIN anc ON c.id = anc.parent_id)
+       SELECT COUNT(*) FROM anc) >= 3
+      OR EXISTS (SELECT 1 FROM products WHERE category_id = NEW.parent_id))
+    BEGIN SELECT RAISE(ABORT, 'category too deep or parent holds products'); END;
+
+    -- Move: no cycle (new parent is not the category or one of its descendants), the
+    -- new parent's level + the height of the moved subtree <= 3, and the new parent
+    -- holds no products.
+    CREATE TRIGGER categories_move_check BEFORE UPDATE OF parent_id ON categories
+    WHEN NEW.parent_id IS NOT NULL AND NEW.parent_id IS NOT OLD.parent_id AND (
+      NEW.parent_id IN (
+        WITH RECURSIVE sub(id) AS (
+          SELECT OLD.id
+          UNION ALL
+          SELECT c.id FROM categories c JOIN sub ON c.parent_id = sub.id)
+        SELECT id FROM sub)
+      OR (WITH RECURSIVE anc(id, parent_id) AS (
+            SELECT id, parent_id FROM categories WHERE id = NEW.parent_id
+            UNION ALL
+            SELECT c.id, c.parent_id FROM categories c JOIN anc ON c.id = anc.parent_id)
+          SELECT COUNT(*) FROM anc)
+         + (WITH RECURSIVE sub(id, h) AS (
+              SELECT OLD.id, 1
+              UNION ALL
+              SELECT c.id, sub.h + 1 FROM categories c JOIN sub ON c.parent_id = sub.id)
+            SELECT MAX(h) FROM sub) > 3
+      OR EXISTS (SELECT 1 FROM products WHERE category_id = NEW.parent_id))
+    BEGIN SELECT RAISE(ABORT, 'move would create a cycle, exceed 3 levels or nest under products'); END;
+
+    -- Products only on leaves.
+    CREATE TRIGGER products_leaf_insert BEFORE INSERT ON products
+    WHEN EXISTS (SELECT 1 FROM categories WHERE parent_id = NEW.category_id)
+    BEGIN SELECT RAISE(ABORT, 'products must sit on a leaf category'); END;
+
+    CREATE TRIGGER products_leaf_update BEFORE UPDATE OF category_id ON products
+    WHEN EXISTS (SELECT 1 FROM categories WHERE parent_id = NEW.category_id)
+    BEGIN SELECT RAISE(ABORT, 'products must sit on a leaf category'); END;

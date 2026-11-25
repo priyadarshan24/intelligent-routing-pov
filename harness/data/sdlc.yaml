@@ -3,7 +3,7 @@ tasks:
   task_type: stories_and_backlog
   difficulty: easy
   tags:
-  - domain:energy
+  - domain:energy₹₹₹
   - routine
   source: synthetic
   prompt: |

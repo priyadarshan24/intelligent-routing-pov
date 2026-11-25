@@ -7,7 +7,7 @@ import pytest
 from routing_eval.cli import DEFAULT_DATA, main
 from routing_eval.config import load_catalog, load_setups
 from routing_eval.dataset import load_tasks
-from routing_eval.label_routers import (OTHER, ArchRouterLabeller, TaskTypeLabeller, arch_prompt,
+from routing_eval.label_routers import (make_labeller, OTHER, ArchRouterLabeller, TaskTypeLabeller, arch_prompt,
                                         label_replay, label_tasks, learned_pick, parse_route)
 from routing_eval.providers import FakeProvider
 from routing_eval.runner import latest_records, run_setup
@@ -98,6 +98,21 @@ def test_arch_prompt_has_routes_and_conversation():
     assert json.dumps([{"role": "user", "content": "Write a SQL query for top customers"}]) in text
     assert text.rstrip().endswith('{"route": "route_name"}')
     assert labeller.route_names == {r["name"] for r in labeller.routes}
+
+
+def test_arch_router_route_sets_match_the_task_sets():
+    from routing_eval.config import CONFIG_DIR
+    from routing_eval.dataset import load_tasks
+    sdlc, seed = ArchRouterLabeller(), make_labeller("arch-router-seed")
+    assert (sdlc.name, seed.name) == ("arch-router", "arch-router-seed")
+    assert sdlc.cache_name != seed.cache_name
+    for data, labeller in (("sdlc.yaml", sdlc), ("sdlc_hard.yaml", sdlc), ("seed.yaml", seed)):
+        types = {t.task_type for t in load_tasks(CONFIG_DIR.parent / "data" / data)}
+        assert types == labeller.route_names or types <= labeller.route_names
+    # No route without tasks: those would fall back to the strongest model.
+    sdlc_types = {t.task_type for f in ("sdlc.yaml", "sdlc_hard.yaml")
+                  for t in load_tasks(CONFIG_DIR.parent / "data" / f)}
+    assert sdlc.route_names == sdlc_types
 
 
 def test_arch_router_labels_from_its_reply(monkeypatch):
