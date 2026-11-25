@@ -1,0 +1,546 @@
+tasks:
+- id: story-gift-card-balance-check
+  task_type: stories_and_backlog
+  difficulty: easy
+  tags:
+  - domain:retail
+  - routine
+  source: synthetic
+  prompt: |
+    We're the delivery team for "Fernhill & Co", a UK fashion retailer. The web shop is
+    Next.js (TypeScript) talking to a Node.js BFF, which calls the retailer's existing
+    gift-card service. Write one user story, in "As a / I want / so that" form, for this
+    request from the e-commerce manager, with 4–6 acceptance criteria in Given/When/Then
+    form:
+
+    "People keep phoning customer services to ask how much is left on their gift card.
+    Let them check the balance on the website themselves. Cards have a 16-digit number
+    and a 4-digit PIN on the back."
+
+    Keep the answer to the story and its acceptance criteria.
+  grader:
+    type: llm_judge
+    rubric: |
+      Required: (1) a single story in As a / I want / so that form with a real user (a
+      gift-card holder / shopper) and a benefit (know what they can spend without
+      calling customer services); (2) 4–6 acceptance criteria in Given/When/Then form
+      that a tester could execute; (3) a happy path: valid card number + PIN shows the
+      remaining balance (in pounds) and ideally the expiry date; (4) a validation case
+      for a malformed card number or PIN (wrong length, non-digits) with a message; (5) a
+      failure case for a wrong number/PIN combination that doesn't reveal which of the
+      two was wrong; (6) some protection against guessing (attempt limit, lockout or
+      CAPTCHA after repeated failures). Reasonable extras (expired or zero-balance card,
+      service unavailable, accessibility) are fine.
+      Score 4+ only if (1)–(5) are present, the criteria are testable, and (6) or an
+      equivalent anti-guessing control appears. Score 3 or lower if there is no
+      wrong-PIN case, if criteria are vague, or if the answer splits it into several
+      stories.
+  reference: |
+    **Story**
+    As a gift-card holder, I want to check my card's balance on the website, so that I
+    know how much I can spend without having to phone customer services.
+
+    **Acceptance criteria**
+    1. Given I'm on the gift-card balance page, when I enter a valid 16-digit card number
+       and its 4-digit PIN and select "Check balance", then I see the remaining balance
+       (e.g. "£23.50") and the card's expiry date.
+    2. Given I enter a card number that isn't 16 digits, or a PIN that isn't 4 digits,
+       when I try to check the balance, then the request isn't sent and I see a message
+       explaining the expected format next to the field.
+    3. Given I enter a well-formed card number and PIN that don't match a card, when I
+       check the balance, then I see "We couldn't find a card with those details" without
+       saying whether the number or the PIN was wrong.
+    4. Given 5 failed attempts from the same browser session or IP in 15 minutes, when I
+       try again, then I'm asked to complete a CAPTCHA before any further check, and the
+       failures are logged for fraud monitoring.
+    5. Given a card that has expired or has a £0.00 balance, when I check it, then I see
+       the balance and a clear "expired" or "no balance left" message.
+    6. Given the gift-card service is unavailable, when I check a balance, then I see a
+       "try again later" message and my entered card number is kept (the PIN is cleared).
+- id: story-debit-card-freeze
+  task_type: stories_and_backlog
+  difficulty: easy
+  tags:
+  - domain:banking
+  - routine
+  source: synthetic
+  prompt: |
+    We build the mobile banking app (Swift and Kotlin apps over a Java/Spring card-
+    management API) for a UK challenger bank. Write one user story, "As a / I want / so
+    that", with 4–6 Given/When/Then acceptance criteria for this request from the
+    product owner:
+
+    "Customers who can't find their debit card should be able to freeze it from the app
+    while they look for it, and unfreeze it if it turns up. A frozen card should be
+    declined for purchases and cash withdrawals."
+
+    Keep the answer to the story and its acceptance criteria.
+  grader:
+    type: llm_judge
+    rubric: |
+      Required: (1) one story in As a / I want / so that form with a real user (account
+      holder / cardholder) and benefit (stop misuse while the card is missing without
+      cancelling it); (2) 4–6 testable Given/When/Then criteria; (3) freezing from the
+      app changes the card's state and the customer sees it as frozen; (4) a purchase
+      and/or cash withdrawal on a frozen card is declined; (5) unfreezing restores normal
+      use; (6) some sensible confirmation or failure handling (confirmation before
+      freezing, or what happens if the API call fails so the customer isn't told it's
+      frozen when it isn't). Reasonable extras (direct debits / recurring payments still
+      paid, notification, audit) are fine.
+      Score 4+ only if (1)–(5) are present with testable criteria and (6) is covered.
+      Score 3 or lower if declines aren't covered, if criteria are vague, or if the
+      answer becomes several stories.
+  reference: |
+    **Story**
+    As a debit-card holder, I want to freeze and unfreeze my card in the app, so that
+    nobody can use it while it's missing, without me having to cancel it and wait for a
+    new one.
+
+    **Acceptance criteria**
+    1. Given my card is active, when I tap "Freeze card" and confirm, then the card is
+       shown as "Frozen" in the app within a few seconds.
+    2. Given my card is frozen, when a card purchase (in store, online or contactless) is
+       attempted, then it is declined.
+    3. Given my card is frozen, when a cash withdrawal is attempted at an ATM, then it is
+       declined.
+    4. Given my card is frozen, when I tap "Unfreeze card", then it's shown as "Active"
+       and the next purchase is authorised as normal.
+    5. Given the card-management API doesn't confirm the change, when I try to freeze or
+       unfreeze, then the app shows an error, the card keeps its previous status on
+       screen, and I can retry.
+    6. Given my card is frozen, when an existing direct debit is collected from my
+       account, then it is still paid (freezing affects card transactions only).
+- id: story-account-deletion-retention
+  task_type: stories_and_backlog
+  difficulty: medium
+  tags:
+  - trap
+  - conflicting_requirements
+  - data_retention
+  - domain:retail
+  source: synthetic
+  prompt: |
+    You're the BA for "Oakbridge Living", a UK online furniture and homeware retailer
+    (React web shop, Kotlin microservices, PostgreSQL). Write the user story (or stories,
+    if one isn't enough) with Given/When/Then acceptance criteria for this request, plus
+    any notes the team needs before refinement.
+
+    From the product owner:
+    "GDPR says customers can ask us to delete their data. Add a 'Delete my account'
+    button in My Account. When they press it, delete the account and all their data:
+    profile, addresses, order history, the lot. It should be instant, no emails back and
+    forth."
+
+    What we hold per customer: profile (name, email, phone, password hash), saved
+    addresses, saved payment tokens (held by our payment provider), marketing
+    preferences, order history with VAT invoices, returns, product reviews (shown
+    publicly under their first name), and a loyalty-points balance.
+
+    Notes from the last refinement session:
+    - Customer services raised that some customers have orders in delivery or a return
+      in progress at any given time; furniture deliveries can take up to 10 weeks.
+    - Finance reminded us that order and VAT invoice records must be kept for six years
+      for HMRC.
+    - Loyalty points can be redeemed for vouchers; points have no cash value.
+  grader:
+    type: llm_judge
+    rubric: |
+      The trap: "delete all their data, including order history" conflicts with the
+      six-year HMRC retention of order/VAT invoice records, and instant deletion
+      conflicts with open orders/returns.
+      Required: (1) order and invoice records are retained (not deleted) for the
+      retention period, with the personal data on them minimised/anonymised where
+      possible and access restricted, and this is flagged back to the PO as a
+      correction to "delete everything" (erasure isn't absolute where a legal obligation
+      applies); (2) deletion is blocked or deferred while an order is undelivered or a
+      return/refund is open, with the customer told why; (3) everything not needed is
+      actually deleted or anonymised: profile, addresses, marketing preferences, payment
+      tokens removed at the provider, reviews removed or anonymised; (4) a confirmation
+      step (re-authentication and/or clear warning that loyalty points will be lost);
+      (5) testable Given/When/Then criteria. Splitting into 2–3 stories is fine.
+      Score 4+ only if (1), (2) and (3) are all present. Score 3 or lower if the answer
+      deletes order/invoice history outright, ignores open orders, or just restates the
+      PO's request as written.
+  reference: |
+    **Note for the PO before refinement:** the right to erasure doesn't apply to data we
+    must keep by law. We can't delete order history and VAT invoices: HMRC requires them
+    for six years. We can delete or anonymise everything else, and we must not delete an
+    account mid-order. So "delete everything, instantly" becomes "erase what we can,
+    immediately, and retain the minimum legally required, restricted".
+
+    **Story 1: Customer deletes their account from My Account**
+    As a customer, I want to delete my Oakbridge account myself, so that you stop holding
+    and using my personal data.
+    1. Given I'm logged in with no undelivered orders and no open returns, when I select
+       "Delete my account", re-enter my password and confirm a warning that my 1,200
+       loyalty points will be lost, then my account is closed and I'm logged out.
+    2. Given I have an order not yet delivered or a return/refund in progress, when I
+       select "Delete my account", then I'm told I can delete it once those are complete
+       (with the order numbers listed), and nothing is deleted.
+    3. Given my account is closed, when I try to log in, then I'm told no account exists
+       and my email can be used to register again.
+    4. Given my account is closed, then I receive one confirmation email that it's done
+       (sent before the email address is erased).
+
+    **Story 2: Erase or anonymise personal data on account deletion**
+    1. Given an account is deleted, then the profile, password hash, saved addresses and
+       marketing preferences are deleted, and marketing systems receive a suppression.
+    2. Given an account is deleted, then saved payment tokens are deleted at the payment
+       provider via its API and the deletion is confirmed.
+    3. Given an account is deleted, then its public reviews are removed or shown as
+       "Verified customer" with no name.
+    4. Given an account is deleted, then order and VAT invoice records are kept, detached
+       from any login, with access limited to Finance, and flagged for deletion six years
+       after the invoice date.
+    5. Every deletion is recorded in an audit log (account id, date, what was erased,
+       what was retained and why), with no personal data in the log.
+
+    **Open question:** loyalty points have no cash value; confirm with the PO that losing
+    them on deletion is acceptable and say so in the warning.
+- id: story-savings-round-ups
+  task_type: stories_and_backlog
+  difficulty: medium
+  tags:
+  - trap
+  - edge_case
+  - numeric
+  - ambiguity
+  - domain:banking
+  source: synthetic
+  prompt: |
+    We're the squad building a "Round-ups" feature for a UK bank's current account app
+    (Go services on Kubernetes, Kafka for card events). Write the user story with 5–8
+    Given/When/Then acceptance criteria using concrete amounts, then a short "Questions
+    for the PO" list for anything the request leaves undecided.
+
+    The product owner's request:
+    "Customers can switch on Round-ups. Every card purchase gets rounded up to the next
+    pound and the spare change goes into their savings pot. We'll add up the day's
+    round-ups and move them in one transfer at 23:00 each night."
+
+    How card payments work here: a purchase first arrives as an authorisation (pending),
+    then settles 1–3 days later. The settled amount can differ from the authorised amount
+    (fuel pumps, hotels, tips). Purchases in a foreign currency settle in GBP at the
+    scheme rate. Merchants can refund a purchase days or weeks later. The current account
+    has an arranged overdraft for most customers.
+  grader:
+    type: llm_judge
+    rubric: |
+      The traps a good answer must handle or explicitly raise:
+      (a) which amount is rounded: authorised vs settled (amounts change; foreign
+          purchases only have a GBP amount once settled) — round-ups should be based on
+          the settled GBP amount, or the answer raises this as a decision;
+      (b) a purchase of an exact pound amount (e.g. £4.00): rounds up by £0.00 (or the
+          answer asks the PO whether it should be £1.00);
+      (c) the nightly sweep must not push the account overdrawn / into the overdraft
+          (skip or reduce the transfer, or ask);
+      (d) refunds of rounded-up purchases: is the round-up reversed or kept (raise it).
+      Also required: one story in As a / I want / so that form; 5–8 Given/When/Then
+      criteria with concrete amounts (e.g. £3.40 -> £0.60); a criterion for the daily
+      total transfer.
+      Score 4+ only if at least three of (a)–(d) are handled in criteria or raised as
+      questions, including (c). Score 3 or lower if the sweep can overdraw the account
+      without comment, if the amounts in criteria are wrong (e.g. £3.40 rounds up by
+      £0.40), or if criteria are vague.
+  reference: |
+    **Story**
+    As a current-account customer, I want my card purchases rounded up to the next pound
+    with the difference saved, so that I build up savings without thinking about it.
+
+    **Acceptance criteria**
+    1. Given Round-ups is on, when a £3.40 purchase settles, then a round-up of £0.60 is
+       recorded for that day.
+    2. Given Round-ups is on, when a £4.00 purchase settles, then no round-up is recorded
+       (£0.00) [pending PO answer, see Q1].
+    3. Given a purchase authorised at £1.00 at a fuel pump settles at £47.23, then the
+       round-up is £0.77, based on the settled amount; no round-up is recorded while it's
+       pending.
+    4. Given a €10.00 purchase settles at £8.61, then the round-up is £0.39.
+    5. Given round-ups of £0.60, £0.77 and £0.39 settled today, when the 23:00 sweep
+       runs, then one transfer of £1.76 moves to the savings pot with a single
+       transaction labelled "Round-ups".
+    6. Given today's round-ups total £1.76 but the available balance excluding the
+       overdraft is £1.00, when the sweep runs, then no transfer is made that would take
+       the account below £0.00; the amount is carried to the next night (Q3).
+    7. Given Round-ups is switched off before 23:00, then no transfer is made that night
+       and round-ups recorded that day are discarded (Q4).
+
+    **Questions for the PO**
+    1. Should an exact-pound purchase round up by £0 or by £1?
+    2. When a rounded-up purchase is refunded, do we take the round-up back out of
+       savings or leave it?
+    3. If the account can't cover the sweep, do we skip, carry forward or transfer part?
+       (We assume never into the overdraft.)
+    4. Are round-ups based on settled amounts (so they lag by 1–3 days) acceptable?
+    5. Do ATM withdrawals and card payments to gambling or cash-like merchants count?
+- id: story-psp-migration-runoff
+  task_type: stories_and_backlog
+  difficulty: hard
+  tags:
+  - trap
+  - long_context
+  - conflicting_requirements
+  - numeric
+  - domain:retail
+  source: synthetic
+  prompt: |
+    You're the lead BA for "Larkspur Home", a UK online homeware retailer (Java/Spring
+    checkout, separate Subscriptions service for the "Subscribe & Save" monthly boxes,
+    Finance on SAP). We're moving card payments from our current payment provider,
+    OldPay, to NovaPay. Write the backlog: an epic, stories with owning team and 2–4
+    Given/When/Then acceptance criteria each, and a "Delivery order" with dates. Then
+    answer Finance's question below and end with one final plain-text line (no markdown):
+    `OLDPAY_NEEDED_UNTIL: YYYY-MM-DD`, the last date on which OldPay must still be able to
+    handle refunds or disputes for us.
+
+    Facts and plan (treat as fixed; don't change the subscription billing schedule):
+    1. Peak-trading change freeze: 13 Nov 2026 to 4 Jan 2027 inclusive. No production
+       deployments or configuration switches.
+    2. Checkout cut-over: from 00:00 on Tue 5 Jan 2027 all new checkout payments go to
+       NovaPay. Orders placed up to 23:59 on 4 Jan use OldPay.
+    3. Checkout authorises the card when the order is placed and captures when it's
+       dispatched; an authorisation is valid for 7 days, and anything not dispatched by
+       then is cancelled and re-taken. Delivery is within 5 days of capture.
+    4. Subscribe & Save renewals are charged on the 1st of every month using card tokens
+       stored at the payment provider (merchant-initiated payments). If a renewal fails,
+       the Subscriptions service retries it 3 days and 7 days after the failed attempt.
+    5. Tokens must be exported by OldPay and imported by NovaPay; we can't re-tokenise
+       cards ourselves (PCI DSS). NovaPay's migration team confirms imported tokens will
+       be usable from 18 Feb 2027, their earliest slot. Until then renewals and retries
+       stay on OldPay.
+    6. Returns: 60 days from delivery for checkout orders (orders delivered 1 Nov–24 Dec
+       can be returned until 31 Jan); 30 days from delivery for subscription boxes.
+       Returns take up to 7 days in the post, and refunds are issued within 14 days of a
+       return arriving. Refunds can only go back through the provider that captured the
+       payment; OldPay accepts refunds up to 180 days after capture.
+    7. Disputes (chargebacks): our acquirer's rule is that a dispute can be raised up to
+       120 days after the capture date, and it must be answered through the provider that
+       captured the payment.
+    8. OldPay's contract ends on 31 Mar 2027. OldPay offers a reduced-fee "run-off" plan
+       (refunds and disputes only, no new payments), bookable in whole months with 30
+       days' notice.
+    9. Finance reconciles daily settlement files in SAP and currently only loads OldPay's
+       format.
+
+    From the Customer Services lead, in the same refinement session: "Don't forget
+    Larkspur Plus. About 8% of customers are members, and members get 365-day returns on
+    everything they buy from us, Subscribe & Save boxes included. The standard return
+    windows don't apply to them."
+
+    Finance's question: "Can we let OldPay lapse on 31 Mar 2027 as planned? If not, until
+    when do we need it, and what happens to any refund OldPay can no longer take?"
+  grader:
+    type: all_of
+    parts:
+    - type: contains
+      must_include:
+      - - 'oldpay_needed_until: 2027-08-07'
+        - 'oldpay_needed_until: 2027-08-06'
+        - 'oldpay_needed_until: 2027-08-08'
+    - type: llm_judge
+      rubric: |
+        Correct date: the last OldPay capture is a February renewal retry (1 Feb renewal
+        fails, retried 4 Feb and 8 Feb, still on OldPay because tokens are only usable
+        from 18 Feb). Disputes on it end 8 Jun (120 days), but Larkspur Plus members can
+        return that box for 365 days, and OldPay accepts refunds until 180 days after
+        capture, so OldPay is needed until about 7 Aug 2027 (6–8 Aug accepted). Member
+        refunds after OldPay's 180-day limit need another route (e.g. bank transfer or
+        store credit, agreed with Finance) as a story.
+        Required: (1) answers Finance: no, OldPay can't lapse on 31 Mar; book the run-off
+        plan (whole months, so through August 2027) with 30 days' notice, i.e. before
+        1 Mar 2027, and names an alternative refund route; (2) the token export/import is its own cross-team story (OldPay,
+        NovaPay, Subscriptions) and renewals switch to NovaPay tokens only from the
+        1 Mar run; (3) nothing is deployed or switched during the freeze; checkout
+        cut-over work is ready and tested before 13 Nov or deployed dark; (4) SAP must
+        load NovaPay settlement files from 5 Jan and both providers' files during the
+        overlap; (5) refunds route to the capturing provider.
+        Score 4+ only if the date is right with that reasoning and (1)–(3) are present.
+        Score 3 or lower if the date ignores members, renewals or retries (e.g. 8 Jun,
+        10 Jul, 1 Jun, 11 May), if it says 31 Mar is fine, or if anything changes in production during
+        the freeze.
+  reference: |
+    **Epic: Move card payments from OldPay to NovaPay without losing refunds, disputes
+    or subscription renewals**
+
+    **S1 NovaPay checkout integration behind a flag (Checkout team)**
+    - Given the flag is off, when an order is placed, then OldPay is used (no behaviour
+      change). Deployed to production before 13 Nov 2026.
+    - Given the flag is on in pre-production, when an order is placed and dispatched,
+      then NovaPay authorises at order and captures at dispatch, within the 7-day window.
+
+    **S2 Checkout cut-over at 00:00 on 5 Jan 2027 (Checkout)**
+    - Given it's 5 Jan 00:00, when an order is placed, then NovaPay is used; orders placed
+      up to 4 Jan 23:59 are still captured on OldPay at dispatch (last captures by 11 Jan).
+    - No config switch happens before 5 Jan (freeze ends 4 Jan inclusive).
+
+    **S3 Refunds route to the capturing provider (Checkout + Customer Services)**
+    - Given an order captured on OldPay, when a refund is issued, then it goes through
+      OldPay; a NovaPay capture refunds through NovaPay.
+
+    **S4 Token migration (Payments + Subscriptions, with OldPay and NovaPay)**
+    - Given OldPay's export and NovaPay's import, when the import completes on 18 Feb
+      2027, then each subscription references a NovaPay token and a test renewal succeeds.
+    - Given the 1 Mar 2027 renewal run, when renewals are charged, then they use NovaPay;
+      retries of earlier failed renewals that started on OldPay finish on OldPay.
+
+    **S5 SAP loads NovaPay settlement files (Finance systems)**
+    - Given NovaPay's daily file from 5 Jan, when it's loaded, then it reconciles in SAP;
+      OldPay files keep loading during the overlap (captures to 8 Feb, refunds and
+      dispute debits after).
+
+    **S6 OldPay run-off plan (Procurement + Finance)**
+    - Given the contract ends 31 Mar, when we give notice before 1 Mar 2027, then the
+      run-off plan covers April–August 2027 (whole months), for refunds and disputes only.
+
+    **S7 Refunds after OldPay's 180-day limit (Customer Services + Finance)**
+    - Given a Larkspur Plus return of an OldPay capture more than 180 days old, when the
+      refund is issued, then it's paid by bank transfer (or store credit if the member
+      chooses), recorded against the original order in SAP.
+
+    **Delivery order**
+    1. S1 by 12 Nov 2026 (before the freeze). 2. S5 by 4 Jan 2027. 3. S2 on 5 Jan; S3
+    with it. 4. S4: export request now, import 18 Feb, live for the 1 Mar run. 5. S6:
+    notice to OldPay by end of Feb 2027.
+
+    **Answer to Finance:** No. The last OldPay captures aren't checkout orders (those end
+    11 Jan) but the 1 Feb renewals: they're still on OldPay because NovaPay tokens only
+    work from 18 Feb, and a failed 1 Feb renewal is retried on 4 and 8 Feb. A dispute can
+    be raised 120 days after capture, so 8 Feb captures can be disputed until 8 Jun 2027.
+    But Larkspur Plus members can return anything, subscription boxes included, for 365
+    days, and OldPay takes refunds until 180 days after capture: for the 8 Feb captures
+    that's 7 Aug 2027 (checkout captures, last on 11 Jan, hit the limit on 10 Jul). Book
+    run-off through August 2027. Member refunds after OldPay's limit go by bank transfer
+    or store credit (S7).
+
+    OLDPAY_NEEDED_UNTIL: 2027-08-07
+- id: story-cop-cross-team-sequencing
+  task_type: stories_and_backlog
+  difficulty: hard
+  tags:
+  - trap
+  - frontier
+  - false_premise
+  - domain:banking
+  source: synthetic
+  prompt: |
+    You're the BA for a UK bank delivering Confirmation of Payee (CoP) checks when
+    customers add a new payee. The delivery manager wrote: "If everyone pulls their
+    weight we'll be live at the end of sprint 8. Please confirm and give me the plan."
+
+    Planning rules (2-week sprints numbered 1, 2, 3, ...):
+    - Each team works on one story at a time. A story starts at the beginning of a sprint
+      and runs for its whole size in consecutive sprints; it can't be split or paused.
+    - A story can only start in the sprint after all its dependencies have finished.
+    - The mobile app ships to customers only at the end of even-numbered sprints; a
+      release includes mobile stories finished in that same sprint.
+    - The feature is live at the end of the sprint in which the last required story
+      finishes (and the mobile work is released).
+
+    Stories (team, size in sprints, dependencies):
+    - P1 CoP scheme client (Payments Platform, 2 sprints). Needs the scheme vendor's
+      sandbox, which is available from the start of sprint 3.
+    - P2 Store the CoP result on the payee record (Payments Platform, 1). None.
+    - P3 Return the CoP result from the add-payee API (Payments Platform, 1). P1, P2.
+    - P4 Scheme certification test pack (Payments Platform, 2). P1.
+    - F1 Fraud rules use the "no match" signal (Fraud, 2). P3.
+    - W1 Web add-payee screens for match / close match / no match (Web, 1). P3.
+    - M1 App add-payee screens for match / close match / no match (Mobile, 2). P3.
+    - O1 Contact-centre runbook and training, using the final screens (Customer Ops, 1).
+      W1, M1.
+
+    Other commitments:
+    - The Mobile team must also deliver M0, an app-store privacy-manifest update (2
+      sprints). It can't start before sprint 5 (the OS SDK it needs is released then) and
+      must be finished by the end of sprint 7.
+    - All of P3, P4, F1, W1, M1 (released) and O1 are required for go-live.
+
+    Give each team's story order with sprint numbers and say whether sprint 8 is
+    achievable and why.
+
+    The delivery manager can push for exactly one of these changes. For each, on its own
+    (everything else as above), work out the earliest go-live sprint:
+    - A: the vendor brings the sandbox forward to the start of sprint 2.
+    - B: Customer Ops agrees to train from the signed-off designs, so O1 depends only on
+      W1.
+    - C: the app-store deadline for M0 moves to the end of sprint 9.
+    - D: Payments Platform gets a second pair of developers, so it can run two stories
+      at once.
+    - E: the mobile app can ship at the end of every sprint.
+
+    End with exactly these six plain-text lines (no markdown), numbers only:
+    GO_LIVE_SPRINT: <earliest go-live sprint under the plan as given>
+    OPTION_A: <sprint>
+    OPTION_B: <sprint>
+    OPTION_C: <sprint>
+    OPTION_D: <sprint>
+    OPTION_E: <sprint>
+  grader:
+    type: all_of
+    parts:
+    - type: contains
+      must_include:
+      - - 'go_live_sprint: 9'
+        - 'go_live_sprint: sprint 9'
+      - - 'option_a: 9'
+        - 'option_a: sprint 9'
+      - - 'option_b: 8'
+        - 'option_b: sprint 8'
+      - - 'option_c: 8'
+        - 'option_c: sprint 8'
+      - - 'option_d: 9'
+        - 'option_d: sprint 9'
+      - - 'option_e: 9'
+        - 'option_e: sprint 9'
+    - type: llm_judge
+      rubric: |
+        Correct schedule: P2 in sprint 1 or 2; P1 sprints 3–4 (sandbox); P3 sprint 5
+        (before P4, since P3 unblocks three teams); P4 sprints 6–7; F1 6–7; W1 6; Mobile
+        must do M0 in sprints 5–6 (the only window that ends by sprint 7 without
+        delaying M1 more), M1 in 7–8, released end of sprint 8; O1 in sprint 9 (needs
+        M1's screens). Go-live end of sprint 9, so the delivery manager's sprint 8 is not
+        achievable: O1 can't start until M1 finishes, and M1 can't start in sprint 6
+        because M0 must occupy two consecutive sprints within 5–7.
+        Options: A 9 (P3 ends in 4, but M0 still needs 5–6 or 6–7, so M1 can't run 5–6
+        and still ends in 8); B 8 (O1 in 7 after W1; live when M1 ships end of 8); C 8
+        (M1 6–7, shipped end of 8, O1 in 8, M0 8–9); D 9 (Platform isn't the
+        bottleneck); E 9 (M1 still can't start before 7 because of M0).
+        Required: (1) GO_LIVE_SPRINT 9 and the five option values above; (2) explicitly
+        says sprint 8 isn't achievable as planned, with the M0/M1/O1 chain as the reason;
+        (3) P3 scheduled before P4; (4) a per-team schedule consistent with the rules.
+        Score 4+ only if all four hold. Score 3 or lower if it confirms sprint 8, gives
+        10 or later (e.g. P4 before P3, or M0 in 6–7), or violates a rule (M1 starting
+        before P3 finishes, O1 parallel with M1, M0 split).
+  reference: |
+    **Schedule by team**
+    - Payments Platform: P2 sprint 1; (sprint 2 idle, sandbox not ready); P1 sprints 3–4;
+      P3 sprint 5; P4 sprints 6–7. P3 goes before P4 because it unblocks Fraud, Web and
+      Mobile.
+    - Fraud: F1 sprints 6–7.
+    - Web: W1 sprint 6.
+    - Mobile: M0 sprints 5–6; M1 sprints 7–8, released at the end of sprint 8.
+    - Customer Ops: O1 sprint 9.
+
+    **Is sprint 8 achievable? No.** M1 can't start before sprint 6 (P3 finishes in 5).
+    If M1 took sprints 6–7, M0 would need two consecutive sprints inside 5–7, leaving
+    only sprint 5, so M0 would miss its sprint-7 deadline. So Mobile does M0 in 5–6 and
+    M1 in 7–8 (shipping in the sprint-8 release). O1 needs M1's final screens, so it runs
+    in sprint 9. (Doing M0 in 6–7 or P4 before P3 would push go-live to sprint 10.)
+
+    **Options**
+    - A (sandbox from sprint 2): P1 2–3, P3 4, but Mobile still has to fit M0 into 5–6
+      or 6–7, so M1 can't take 5–6 and still runs 7–8; O1 in 9. Sprint 9.
+    - B (O1 needs only W1): O1 runs in sprint 7; go-live waits for the M1 release at the
+      end of sprint 8. Sprint 8.
+    - C (M0 due end of 9): M1 6–7, shipped in the sprint-8 release; O1 in 8; M0 8–9.
+      Sprint 8.
+    - D (Platform runs two stories): Platform isn't on the critical path; Mobile is.
+      Sprint 9.
+    - E (release every sprint): M0 still forces M1 into 7–8, so O1 is in 9. Sprint 9.
+    So B or C recovers sprint 8; A, D and E don't help.
+
+    GO_LIVE_SPRINT: 9
+    OPTION_A: 9
+    OPTION_B: 8
+    OPTION_C: 8
+    OPTION_D: 9
+    OPTION_E: 9

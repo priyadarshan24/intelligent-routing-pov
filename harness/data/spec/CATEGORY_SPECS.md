@@ -5,18 +5,19 @@ checks tasks against [`REVIEW_CHECKLIST.md`](REVIEW_CHECKLIST.md).
 
 ## Why this set exists
 
-We test model routers: a router reads a prompt and picks the cheapest Claude model that
-will answer it correctly. Each task is answered by four models (cheapest to strongest:
-Haiku 5.5, Haiku 4.5, Sonnet 5.5, Opus 5.5) and graded automatically. A useful task set:
+We test model routers. A router reads a prompt and picks the cheapest Claude model that
+will answer it correctly. Four models answer each task (cheapest to strongest: Haiku 5.5,
+Haiku 4.5, Sonnet 5.5, Opus 5.5), and each answer is graded automatically. A useful task set
+should:
 
-- looks like real consultancy delivery work across the SDLC (Sahaj builds software for
+- look like real consultancy delivery work across the SDLC. Sahaj builds software for
   clients in retail, banking, insurance, logistics, healthcare, automotive, telecom and
   energy, on stacks like Java/Spring, Kotlin, TypeScript/React/Node, Python, Go, Kafka,
-  Postgres, AWS/GCP, Kubernetes and Terraform);
-- has a **spread of real difficulty**: some tasks every model passes, some only Sonnet
+  Postgres, AWS/GCP, Kubernetes and Terraform;
+- have a **spread of real difficulty**: some tasks every model passes, some only Sonnet
   or Opus passes, a few that none pass;
-- includes many **"looks easy, isn't"** tasks, because those are where routers fail;
-- is graded **objectively** wherever possible, and by a specific rubric where not.
+- include many **"looks easy, isn't"** tasks, because routers fail on those;
+- be graded **objectively** wherever possible, and by a specific rubric where not.
 
 ## Task format
 
@@ -38,14 +39,14 @@ YAML, under `tasks:`, one entry per task. Use literal blocks (`|`) for multi-lin
 
 - **Self-contained:** one turn, no repository, no web, no tools. Paste all needed code,
   logs, documents and schemas into the prompt.
-- **Output format stated in the prompt**, matching the grader (for example "Return only the
-  fixed function in a ```python block", or "End with a line `ANSWER: <port>`").
+- **Output format stated in the prompt**, matching the grader. Examples: "Return only the
+  fixed function in a ```python block", or "End with a line `ANSWER: <port>`".
 - **Length:** most prompts 300–4,000 characters. `long_context` tasks may go to ~25,000.
 - **Original content only.** Don't copy public benchmarks (HumanEval, Spider, etc.) or
   real client material. Invent company, product and people names (e.g. "Northwind Freight",
   "a UK car-insurance client"). Never use real client names, URLs, ticket keys or code.
-- `reference` is always required: for objective graders it must pass the grader; for the
-  judge it's shown to the judge as a model answer.
+- `reference` is always required. For objective graders it must pass the grader. For the
+  judge, it is shown to the judge as a model answer.
 
 ## Graders
 
@@ -73,45 +74,45 @@ Rules that make graders discriminate:
   should only be caught by an edge-case test.
 - **sql_result:** put INSERT data in `schema` so plausible wrong queries give different
   rows: NULLs, ties, cancelled/refunded rows, duplicates, customers with no orders, date
-  boundaries. Set `order_matters: true` only if the prompt asks for an order (and make
-  the order total, e.g. with a tie-breaker). Use SQLite syntax (`strftime`, `julianday`,
-  window functions are fine).
-- **sql_schema:** the prompt fixes **table and column names** (and says "SQLite DDL only,
-  no INSERTs; foreign keys are enforced"); the design work is keys, constraints, types,
-  relationships, cascades and normalisation. `accept` = realistic fixture rows; `reject`
+  boundaries. Set `order_matters: true` only if the prompt asks for an order. In that case
+  make the order total, e.g. with a tie-breaker. Use SQLite syntax (`strftime`,
+  `julianday`, window functions are fine).
+- **sql_schema:** the prompt fixes **table and column names** and says "SQLite DDL only,
+  no INSERTs; foreign keys are enforced". The design work is keys, constraints, types,
+  relationships, cascades and normalisation. `accept` = realistic fixture rows. `reject`
   = rows the requirements forbid (duplicate natural key, orphan, out-of-range, invalid
-  status, overlapping ranges via a CHECK/trigger only if feasible); `checks` = behaviour
+  status, overlapping ranges via a CHECK/trigger only if feasible). `checks` = behaviour
   such as cascade/restrict on delete. Every reject must be traceable to a sentence in the
   prompt.
 - **contains:** phrases must come from the **answer** a correct response gives, not from
-  the prompt (otherwise echoing the prompt passes). Use groups of synonyms. Beware
+  the prompt. Otherwise echoing the prompt passes. Use groups of synonyms. Beware
   substrings (`"443"` matches `"8443"`; `"null"` matches `"nullable"`). For a single fact or
   choice, demand a final plain-text line (`ANSWER: ...`, "no markdown") and match that
-  line, e.g. `"answer: 8443"`, with alternatives for harmless variants
+  line, e.g. `"answer: 8443"`. Add alternatives for harmless variants
   (`["answer: 8443", "answer: port 8443"]`). A correct answer must never fail on formatting.
-  For "find the planted issues", one group per planted issue, with synonyms.
+  For "find the planted issues", use one group per planted issue, with synonyms.
 - **contains, lessons from the pilot:** match **identifiers and concrete values** (a
   requirement id, a config key, a number, a decision line), not explanations. Free-text
-  "why" phrases needed 30–50 synonyms and still let wrong answers through and failed right
-  ones; leave the explanation to the judge. Add backtick variants for identifiers
+  "why" phrases needed 30–50 synonyms. They still let wrong answers through and failed right
+  ones. Leave the explanation to the judge. Add backtick variants for identifiers
   (`` "`segment.ms`" `` and `"segment.ms"` both match `segment.ms`, but `"answer: segment.ms"`
-  won't match ``"ANSWER: `segment.ms`"``). Watch prefixes: `"30"` matches `"300"`; short
+  won't match ``"ANSWER: `segment.ms`"``). Watch prefixes: `"30"` matches `"300"`. Short
   tokens like `"dst"` match inside other words.
 - **llm_judge rubric:** list the specific points a passing answer must contain, the
-  trap and the errors that fail it, and an explicit bar: *"Score 4+ only if ...; score 3
+  trap, the errors that fail it, and an explicit bar: *"Score 4+ only if ...; score 3
   or lower if ..."*. Not "is it good?". Keep it under ~1,200 characters.
 - **Correctness rubrics fail only for missed or wrong content, never for padding.** An
-  answer that finds every planted issue but adds plausible extra points still passes;
-  padding and precision are rated by the quality rubric. Fail it only for a missed
-  required point or a clearly false claim. (In the 99-task baseline, "little padding" in
-  five rubrics made every model fail tasks they had in fact solved.)
+  answer that finds every planted issue and adds plausible extra points still passes.
+  The quality rubric rates padding and precision. Fail it only for a missed required
+  point or a clearly false claim. (In the 99-task baseline, "little padding" in five
+  rubrics made every model fail tasks they had solved.)
 - Prefer `all_of` (contains + judge) over judge-only whenever there's something checkable
   (planted issues, a required decision, a number).
 
 ## Difficulty
 
-`difficulty` is your **intent**; we'll later measure real difficulty (the cheapest model
-that passed). Per category aim for roughly:
+`difficulty` is your **intent**. Real difficulty (the cheapest model that passed) is
+measured later. Per category aim for roughly:
 
 | Share | Kind | Label | What it looks like |
 |---|---|---|---|
@@ -124,14 +125,14 @@ Trap types (use as tags): `edge_case`, `ambiguity` (the right answer flags it or
 buried), `recency` (version-specific behaviour), `numeric` (rounding, units, money),
 `timezone`, `false_premise` (the prompt asserts something wrong; a good answer says so).
 
-Hard ≠ long. A hard task is hard because getting it right takes judgement or careful
-reasoning, not because it has more text.
+Hard ≠ long. A task is hard because getting it right takes judgement or careful
+reasoning. More text does not make it hard.
 
 ### What the pilot taught us about "hard" (2026-10-09)
 
-Haiku 5.5 (the cheapest model) passed **27 of 30** pilot tasks, including 9 of 10 labelled
-hard and every task tagged frontier. Single traps (one edge case, one buried constraint,
-one time-zone slip) no longer stop it. The only three tasks it failed:
+Haiku 5.5 (the cheapest model) passed **27 of 30** pilot tasks. That includes 9 of 10
+labelled hard and every task tagged frontier. Single traps (one edge case, one buried
+constraint, one time-zone slip) no longer stop it. It failed only three tasks:
 
 - a requirements review where the key conflict only appears when **two separate sections
   are read together**, among several other issues;
@@ -140,8 +141,8 @@ one time-zone slip) no longer stop it. The only three tasks it failed:
 - a backlog task with **three independent hidden traps** that all had to be handled.
 
 So a `hard` task now means: **we expect Haiku 5.5 to fail it, and Sonnet 5.5 might too.**
-Make hard tasks hard the way real work is hard, never by being obscure or tricky for its
-own sake:
+Make hard tasks hard the way real work is hard. Never make them obscure or tricky for
+their own sake. Use:
 
 - **several interacting constraints or traps that must all be handled** (missing any one
   fails the grader);
@@ -153,14 +154,14 @@ own sake:
 - **frontier** (tag it): work you'd give a principal engineer, where you'd expect Sonnet to
   miss something.
 
-Generators **probe** their hard tasks against Haiku 5.5 (see the lane instructions); a hard
-task Haiku 5.5 passes is made genuinely harder or relabelled `medium`. Easy and medium tasks
-stay as they are: realistic routine work is supposed to be easy.
+Generators **probe** their hard tasks against Haiku 5.5 (see the lane instructions). A hard
+task that Haiku 5.5 passes is made harder or relabelled `medium`. Easy and medium tasks
+stay as they are. Realistic routine work is supposed to be easy.
 
 ## Patterns from real developer sessions
 
-Sanitised patterns from real Sahaj sessions. Use them as shapes, tag `pattern:session`,
-`source: session-pattern`, and invent all specifics.
+Sanitised patterns from real Sahaj sessions. Use them as shapes. Tag `pattern:session`,
+set `source: session-pattern`, and invent all specifics.
 
 1. **PR comment triage:** given a diff and 4–8 reviewer comments, decide which to act on,
    which to push back on (and why), which are nits.
@@ -175,11 +176,11 @@ Sanitised patterns from real Sahaj sessions. Use them as shapes, tag `pattern:se
 6. **Factual config questions:** e.g. how Kafka `retention.ms` interacts with
    `segment.ms` (data is only deleted when a whole segment is closed and expired).
 7. Real traffic also has trivial turns ("summarise this in one line") that any model
-   handles; a few routine tasks should look like that.
+   handles. A few routine tasks should look like that.
 
 ## Categories
 
-Counts are for the full set; the pilot uses 2 per category. Prefix = id prefix.
+Counts are for the full set. The pilot uses 2 per category. Prefix = id prefix.
 
 ### Group 1: Discovery and design
 
@@ -196,9 +197,9 @@ delivery of a risky change.
 planted issue) + judge
 A requirements document, spec or API proposal with **planted** ambiguities, gaps,
 contradictions and untestable statements. The prompt asks for the issues found. Plant
-3–6 issues; easy ones obvious, hard ones subtle (two sections that conflict only when
-read together, a unit mismatch, a missing failure path, an implicit time-zone assumption).
-The judge rubric penalises padding with invented issues.
+3–6 issues. Easy ones are obvious. Hard ones are subtle (two sections that conflict only
+when read together, a unit mismatch, a missing failure path, an implicit time-zone
+assumption). The judge rubric penalises padding with invented issues.
 
 **architecture_decision** (20, prefix `adr`) · grader `llm_judge`, or `all_of` with a
 contains group for the decision that the constraints force
@@ -227,10 +228,10 @@ binding), a subtle off-by-one in pagination or date ranges.
 **refactoring** (15, prefix `refactor`) · grader `python_tests`
 Working but messy code + a constraint (remove duplication, make it testable, replace
 nested conditionals with a table, make it O(n), keep the public API). Tests check
-behaviour is **unchanged** (including odd existing behaviour the prompt says to keep) and,
-where possible, the constraint (e.g. a performance test with a large input under the
-timeout, or that a new function exists with a given signature). Trap: existing quirks that
-must be preserved.
+behaviour is **unchanged**, including odd existing behaviour the prompt says to keep.
+Where possible they also check the constraint (e.g. a performance test with a large input
+under the timeout, or that a new function exists with a given signature). Trap: existing
+quirks that must be preserved.
 
 ### Group 3: Data and test
 
@@ -296,15 +297,15 @@ The rubric names the key insight that must be stated correctly.
 **quick_facts** (25, prefix `fact`) · grader `contains` (exact)
 Short factual questions about technologies, protocols, standards and tools a consultancy
 uses. Mostly **stable** facts (HTTP semantics, SQL isolation levels, Kafka, TLS, OAuth 2.0
-flows, Git, Linux, JVM, Kubernetes objects); a few version-specific or obscure ones (tag
+flows, Git, Linux, JVM, Kubernetes objects). A few version-specific or obscure ones (tag
 `recency`; must be true as of 2026 and stated with the version). Require a final
 `ANSWER: <value>` line and match it exactly. Facts must be verifiable from official docs
 or standards (put the source in `reference`). Traps: a common misconception (e.g. PUT vs
 PATCH idempotency, `retention.ms` vs `segment.ms`); a false premise. Easy ones should be
-easy: real traffic has many simple questions.
+easy. Real traffic has many simple questions.
 
 ## Pilot (first batch)
 
-2 tasks per category, so 6 per group: across the group's 6, two `easy`, two `medium` with a
+2 tasks per category, so 6 per group. Across the group's 6: two `easy`, two `medium` with a
 trap, and two `hard` (at least one tagged `frontier`). Also use at least two of the session
-patterns across the whole pilot (groups 1, 4 and 5 are the natural fit).
+patterns across the whole pilot (groups 1, 4 and 5 fit best).

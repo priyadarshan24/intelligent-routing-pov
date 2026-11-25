@@ -1,0 +1,547 @@
+tasks:
+- id: schema-consignment-tracking-events
+  task_type: data_api_design
+  difficulty: easy
+  tags:
+  - domain:logistics
+  source: synthetic
+  prompt: |
+    Swiftline Parcels is adding a tracking service to its courier platform. Design the SQLite
+    schema for consignments and their tracking events.
+
+    Use exactly these tables and columns (add constraints, keys and defaults as needed):
+
+    - `consignments(id, tracking_number, service_level, created_at)`
+    - `tracking_events(id, consignment_id, event_code, occurred_at, depot_code)`
+
+    Requirements:
+
+    1. `id` columns are integer primary keys.
+    2. Every consignment has a `tracking_number`, and tracking numbers are unique.
+    3. `service_level` is one of `standard`, `express` or `same_day`, and defaults to
+       `standard` when not supplied.
+    4. `created_at` is required.
+    5. Every tracking event belongs to an existing consignment.
+    6. `event_code` is required and is one of `PICKED_UP`, `IN_TRANSIT`, `OUT_FOR_DELIVERY`,
+       `DELIVERED` or `EXCEPTION`.
+    7. `occurred_at` is required. `depot_code` is optional (doorstep events have no depot).
+    8. Deleting a consignment deletes its tracking events.
+
+    SQLite DDL only, no INSERTs; foreign keys are enforced. Return only the DDL in a
+    ```sql block.
+  grader:
+    type: sql_schema
+    accept:
+    - INSERT INTO consignments (id, tracking_number, service_level, created_at) VALUES (1, 'SWL100200300',
+      'express', '2026-03-02T08:15:00Z');
+    - INSERT INTO consignments (id, tracking_number, created_at) VALUES (2, 'SWL100200301', '2026-03-02T08:16:00Z');
+    - INSERT INTO consignments (id, tracking_number, service_level, created_at) VALUES (3, 'SWL100200302',
+      'same_day', '2026-03-02T09:00:00Z');
+    - INSERT INTO tracking_events (id, consignment_id, event_code, occurred_at, depot_code) VALUES (1,
+      1, 'PICKED_UP', '2026-03-02T10:00:00Z', 'MAN1');
+    - INSERT INTO tracking_events (id, consignment_id, event_code, occurred_at, depot_code) VALUES (2,
+      1, 'IN_TRANSIT', '2026-03-02T13:40:00Z', 'BHX2');
+    - INSERT INTO tracking_events (id, consignment_id, event_code, occurred_at, depot_code) VALUES (3,
+      1, 'DELIVERED', '2026-03-03T11:05:00Z', NULL);
+    - INSERT INTO tracking_events (id, consignment_id, event_code, occurred_at) VALUES (4, 2, 'EXCEPTION',
+      '2026-03-03T12:00:00Z');
+    - INSERT INTO tracking_events (id, consignment_id, event_code, occurred_at, depot_code) VALUES (5,
+      3, 'OUT_FOR_DELIVERY', '2026-03-02T11:30:00Z', 'LON4');
+    reject:
+    - INSERT INTO consignments (id, tracking_number, service_level, created_at) VALUES (4, 'SWL100200300',
+      'standard', '2026-03-04T08:00:00Z');
+    - INSERT INTO consignments (id, tracking_number, service_level, created_at) VALUES (4, NULL, 'standard',
+      '2026-03-04T08:00:00Z');
+    - INSERT INTO consignments (id, tracking_number, service_level, created_at) VALUES (4, 'SWL100200399',
+      'overnight', '2026-03-04T08:00:00Z');
+    - INSERT INTO consignments (id, tracking_number, service_level, created_at) VALUES (4, 'SWL100200399',
+      'standard', NULL);
+    - INSERT INTO tracking_events (id, consignment_id, event_code, occurred_at) VALUES (10, 99, 'PICKED_UP',
+      '2026-03-04T08:00:00Z');
+    - INSERT INTO tracking_events (id, consignment_id, event_code, occurred_at) VALUES (10, NULL, 'PICKED_UP',
+      '2026-03-04T08:00:00Z');
+    - INSERT INTO tracking_events (id, consignment_id, event_code, occurred_at) VALUES (10, 2, 'LOST',
+      '2026-03-04T08:00:00Z');
+    - INSERT INTO tracking_events (id, consignment_id, event_code, occurred_at) VALUES (10, 2, NULL, '2026-03-04T08:00:00Z');
+    - INSERT INTO tracking_events (id, consignment_id, event_code, occurred_at) VALUES (10, 2, 'IN_TRANSIT',
+      NULL);
+    checks:
+    - query: SELECT service_level FROM consignments WHERE id = 2;
+      rows:
+      - - standard
+    - setup: DELETE FROM consignments WHERE id = 1;
+      query: SELECT COUNT(*) FROM tracking_events;
+      rows:
+      - - 2
+  reference: |
+    CREATE TABLE consignments (
+      id              INTEGER PRIMARY KEY,
+      tracking_number TEXT NOT NULL UNIQUE,
+      service_level   TEXT NOT NULL DEFAULT 'standard'
+                      CHECK (service_level IN ('standard', 'express', 'same_day')),
+      created_at      TEXT NOT NULL
+    );
+
+    CREATE TABLE tracking_events (
+      id             INTEGER PRIMARY KEY,
+      consignment_id INTEGER NOT NULL REFERENCES consignments(id) ON DELETE CASCADE,
+      event_code     TEXT NOT NULL CHECK (event_code IN
+                       ('PICKED_UP', 'IN_TRANSIT', 'OUT_FOR_DELIVERY', 'DELIVERED', 'EXCEPTION')),
+      occurred_at    TEXT NOT NULL,
+      depot_code     TEXT
+    );
+- id: schema-policy-named-drivers
+  task_type: data_api_design
+  difficulty: medium
+  tags:
+  - trap
+  - edge_case
+  - domain:insurance
+  source: synthetic
+  prompt: |
+    We're building the quote-and-buy backend for a UK car-insurance brand (Kotlin, Spring
+    Boot, Postgres in production; the schema is prototyped in SQLite first). A policy covers
+    one car and can list several drivers. Design the SQLite schema.
+
+    Use exactly these tables and columns (add constraints, keys, indexes and defaults as
+    needed):
+
+    - `policies(id, policy_number, status)`
+    - `drivers(id, licence_number, full_name, date_of_birth)`
+    - `policy_drivers(policy_id, driver_id, role, added_on)`
+
+    Requirements:
+
+    1. `id` columns are integer primary keys.
+    2. Every policy has a `policy_number`, unique across the system. `status` is one of
+       `quote`, `live`, `lapsed` or `cancelled` and defaults to `quote`.
+    3. Every driver has a `licence_number` (unique across the system), a `full_name` and a
+       `date_of_birth`.
+    4. `policy_drivers` links drivers to policies. A driver can be on any number of
+       policies (for example their own car and a partner's car), but appears at most once on
+       the same policy. Both sides must exist.
+    5. `role` is `main` (the person who drives the car most) or `named` (an additional
+       driver), and `added_on` is required.
+    6. A policy has at most one main driver. A policy can have any number of named drivers,
+       and a quote may not have a main driver yet.
+    7. Deleting a policy removes its driver links. A driver who is on any policy can't be
+       deleted.
+
+    SQLite DDL only (tables and indexes), no INSERTs; foreign keys are enforced. Return only
+    the DDL in a ```sql block.
+  grader:
+    type: sql_schema
+    accept:
+    - INSERT INTO policies (id, policy_number, status) VALUES (1, 'CAR-000101', 'live');
+    - INSERT INTO policies (id, policy_number, status) VALUES (2, 'CAR-000102', 'live');
+    - INSERT INTO policies (id, policy_number) VALUES (3, 'CAR-000103');
+    - INSERT INTO drivers (id, licence_number, full_name, date_of_birth) VALUES (1, 'HOLLO804127JM9AB',
+      'Jane Holloway', '1980-04-12');
+    - INSERT INTO drivers (id, licence_number, full_name, date_of_birth) VALUES (2, 'HOLLO807211TR9CD',
+      'Tom Holloway', '1980-07-21');
+    - INSERT INTO drivers (id, licence_number, full_name, date_of_birth) VALUES (3, 'HOLLO055062EH9EF',
+      'Ella Holloway', '2005-05-06');
+    - INSERT INTO drivers (id, licence_number, full_name, date_of_birth) VALUES (4, 'PATEL702093RK9GH',
+      'Ravi Patel', '1970-02-09');
+    - INSERT INTO policy_drivers (policy_id, driver_id, role, added_on) VALUES (1, 1, 'main', '2026-01-10');
+    - INSERT INTO policy_drivers (policy_id, driver_id, role, added_on) VALUES (1, 2, 'named', '2026-01-10');
+    - INSERT INTO policy_drivers (policy_id, driver_id, role, added_on) VALUES (1, 3, 'named', '2026-02-01');
+    - INSERT INTO policy_drivers (policy_id, driver_id, role, added_on) VALUES (2, 2, 'main', '2026-01-15');
+    - INSERT INTO policy_drivers (policy_id, driver_id, role, added_on) VALUES (2, 1, 'named', '2026-01-15');
+    - INSERT INTO policy_drivers (policy_id, driver_id, role, added_on) VALUES (3, 1, 'named', '2026-03-01');
+    - INSERT INTO policy_drivers (policy_id, driver_id, role, added_on) VALUES (3, 2, 'named', '2026-03-01');
+    - UPDATE policy_drivers SET role = 'main' WHERE policy_id = 3 AND driver_id = 1;
+    reject:
+    - INSERT INTO policies (id, policy_number, status) VALUES (4, 'CAR-000101', 'quote');
+    - INSERT INTO policies (id, policy_number, status) VALUES (4, NULL, 'quote');
+    - INSERT INTO policies (id, policy_number, status) VALUES (4, 'CAR-000104', 'pending');
+    - INSERT INTO drivers (id, licence_number, full_name, date_of_birth) VALUES (5, 'PATEL702093RK9GH',
+      'R. Patel', '1970-02-09');
+    - INSERT INTO drivers (id, licence_number, full_name, date_of_birth) VALUES (5, NULL, 'Sam Price',
+      '1990-01-01');
+    - INSERT INTO drivers (id, licence_number, full_name, date_of_birth) VALUES (5, 'PRICE901010SP9JK',
+      'Sam Price', NULL);
+    - INSERT INTO drivers (id, licence_number, full_name, date_of_birth) VALUES (5, 'PRICE901010SP9JK',
+      NULL, '1990-01-01');
+    - INSERT INTO policy_drivers (policy_id, driver_id, role, added_on) VALUES (1, 4, 'main', '2026-04-01');
+    - INSERT INTO policy_drivers (policy_id, driver_id, role, added_on) VALUES (1, 2, 'named', '2026-04-01');
+    - INSERT INTO policy_drivers (policy_id, driver_id, role, added_on) VALUES (99, 4, 'named', '2026-04-01');
+    - INSERT INTO policy_drivers (policy_id, driver_id, role, added_on) VALUES (2, 99, 'named', '2026-04-01');
+    - INSERT INTO policy_drivers (policy_id, driver_id, role, added_on) VALUES (2, 4, 'owner', '2026-04-01');
+    - INSERT INTO policy_drivers (policy_id, driver_id, role, added_on) VALUES (2, 4, 'named', NULL);
+    - UPDATE policy_drivers SET role = 'main' WHERE policy_id = 1 AND driver_id = 3;
+    - DELETE FROM drivers WHERE id = 3;
+    checks:
+    - query: SELECT status FROM policies WHERE id = 3;
+      rows:
+      - - quote
+    - setup: DELETE FROM policies WHERE id = 1;
+      query: SELECT COUNT(*) FROM policy_drivers;
+      rows:
+      - - 4
+    - setup: DELETE FROM drivers WHERE id = 4;
+      query: SELECT COUNT(*) FROM drivers;
+      rows:
+      - - 3
+  reference: |
+    CREATE TABLE policies (
+      id            INTEGER PRIMARY KEY,
+      policy_number TEXT NOT NULL UNIQUE,
+      status        TEXT NOT NULL DEFAULT 'quote'
+                    CHECK (status IN ('quote', 'live', 'lapsed', 'cancelled'))
+    );
+
+    CREATE TABLE drivers (
+      id             INTEGER PRIMARY KEY,
+      licence_number TEXT NOT NULL UNIQUE,
+      full_name      TEXT NOT NULL,
+      date_of_birth  TEXT NOT NULL
+    );
+
+    CREATE TABLE policy_drivers (
+      policy_id INTEGER NOT NULL REFERENCES policies(id) ON DELETE CASCADE,
+      driver_id INTEGER NOT NULL REFERENCES drivers(id) ON DELETE RESTRICT,
+      role      TEXT NOT NULL CHECK (role IN ('main', 'named')),
+      added_on  TEXT NOT NULL,
+      PRIMARY KEY (policy_id, driver_id)
+    );
+
+    -- At most one main driver per policy; any number of named drivers.
+    CREATE UNIQUE INDEX ux_policy_drivers_one_main
+      ON policy_drivers (policy_id) WHERE role = 'main';
+- id: schema-claim-update-lost-write
+  task_type: data_api_design
+  difficulty: medium
+  tags:
+  - trap
+  - concurrency
+  - domain:insurance
+  - lang:typescript
+  - pattern:session
+  source: session-pattern
+  prompt: |
+    I own the claims-handling API for a UK home-insurance client (TypeScript, NestJS,
+    Postgres). A claim is edited by two kinds of user at the same time: the in-house claims
+    handler (web app) and the external loss adjuster (tablet app). Current contract excerpt:
+
+    ```yaml
+    paths:
+      /claims/{claimId}:
+        get:
+          responses:
+            '200': { content: { application/json: { schema: { $ref: '#/components/schemas/Claim' } } } }
+            '404': { description: Not found }
+        put:
+          requestBody:
+            content: { application/json: { schema: { $ref: '#/components/schemas/Claim' } } }
+          responses:
+            '200': { content: { application/json: { schema: { $ref: '#/components/schemas/Claim' } } } }
+            '404': { description: Not found }
+    components:
+      schemas:
+        Claim:
+          type: object
+          properties:
+            id:             { type: string, format: uuid }
+            status:         { type: string, enum: [OPEN, ASSESSING, SETTLING, CLOSED] }
+            reserve_pence:  { type: integer }
+            adjuster_notes: { type: string }
+            updated_at:     { type: string, format: date-time }  # serialised to whole seconds
+    ```
+
+    Defect from last week's incident review:
+
+    - 10:02:11 handler opens the claim (reserve 450000).
+    - 10:02:40 adjuster app loads the same claim.
+    - 10:05:03.200 adjuster PUTs the claim with reserve 1250000 after the site visit. 200 OK.
+    - 10:05:03.650 handler PUTs the claim with status SETTLING and the reserve she loaded
+      (450000). 200 OK. The adjuster's reserve is silently lost; the claim was under-reserved
+      for nine days.
+
+    A colleague proposes: "Clients already get `updated_at`. Make them send it back in the PUT
+    body; the service loads the row, compares it with the stored `updated_at` (Postgres
+    `timestamptz`) and rejects the PUT if they differ." Our API guidelines say to prefer
+    standard HTTP mechanisms over custom body fields where one exists.
+
+    Write the contract change: what the server sends, what clients must send, the status
+    codes, and what a client does when its write is rejected. Say whether the colleague's
+    proposal is safe as written and why. Keep it under 300 words. End with exactly these two
+    plain-text lines (no markdown):
+
+    STALE_WRITE_STATUS: <HTTP status code>
+    MISSING_PRECONDITION_STATUS: <HTTP status code>
+  grader:
+    type: all_of
+    parts:
+    - type: contains
+      must_include:
+      - - 'stale_write_status: 412'
+        - 'stale_write_status: `412`'
+      - - 'missing_precondition_status: 428'
+        - 'missing_precondition_status: `428`'
+      - - if-match
+      - - etag
+    - type: llm_judge
+      rubric: |
+        Expected design: GET (and successful PUT) responses return a strong ETag that changes on
+        every write (e.g. a row version counter); PUT requires If-Match with that ETag; a
+        mismatch returns 412 Precondition Failed, and a PUT without If-Match returns 428
+        Precondition Required. On 412 the client re-fetches, shows/merges the other user's change
+        and retries; it must not blindly resend. The server-side check must be atomic (a
+        conditional `UPDATE ... WHERE id = ? AND version = ?` checking the affected row count),
+        not read-then-compare-then-write.
+        The colleague's proposal is not safe: (1) `updated_at` is serialised to whole seconds
+        while the stored timestamptz has microseconds, so either it never matches or, if
+        truncated, both PUTs in the incident (same second, 10:05:03) pass; (2) load-compare-write
+        in the service is itself a race between two concurrent PUTs.
+        Score 4+ only if the answer uses ETag/If-Match with 412 and 428, says the check must be
+        atomic or version-based, and rejects the proposal naming the second-precision problem or
+        the read-compare-write race. Score 3 or lower if it accepts the proposal, uses
+        last-write-wins, locks the claim for minutes, or gets the status codes wrong.
+  reference: |
+    Contract change (optimistic concurrency with HTTP conditional requests):
+
+    - Add an integer `version` column, incremented on every write. GET /claims/{id} and every
+      successful PUT return it as a strong `ETag: "<version>"` header.
+    - PUT /claims/{id} requires `If-Match: "<version>"`. The service applies the write with a
+      single conditional statement: `UPDATE claims SET ..., version = version + 1 WHERE id = $1
+      AND version = $2`. Zero rows updated (and the claim exists) means someone else wrote
+      first: respond `412 Precondition Failed` with the current representation and ETag.
+    - A PUT without If-Match gets `428 Precondition Required`, so no client can silently do
+      last-write-wins.
+    - On 412 the client re-fetches (or uses the returned body), shows the user what changed
+      (here: the adjuster's new reserve), lets them merge, and retries with the new ETag. It
+      never resends its stale body automatically.
+    - Document 412 and 428 in the OpenAPI spec and add ETag to the GET/PUT 200 responses.
+
+    The colleague's proposal is not safe as written. `updated_at` is serialised to whole
+    seconds but stored with microseconds, so a straight comparison would reject every PUT; if
+    we truncate to make it match, both writes in the incident (10:05:03.200 and 10:05:03.650)
+    carry the same second and both pass. And "load the row, compare, then write" is itself a
+    race: two PUTs can both read the old value before either writes. A version number checked
+    inside the UPDATE fixes both, and If-Match is the standard place to carry it.
+
+    STALE_WRITE_STATUS: 412
+    MISSING_PRECONDITION_STATUS: 428
+- id: schema-handling-unit-nesting
+  task_type: data_api_design
+  difficulty: hard
+  tags:
+  - frontier
+  - trap
+  - edge_case
+  - domain:logistics
+  source: synthetic
+  prompt: |
+    Kestrel Forwarding is replacing the packing module of its freight-forwarding platform.
+    Warehouse staff build each shipment out of nested handling units: cartons go on pallets,
+    pallets and loose cartons go into containers. Design the SQLite schema; the integrity
+    rules must hold in the database itself, because three different services write to it.
+
+    Use exactly these tables and columns (add constraints, keys, indexes and triggers as
+    needed):
+
+    - `shipments(id, shipper_id, shipper_ref)`
+    - `handling_units(id, shipment_id, parent_id, unit_type, sscc, gross_weight_g, sealed)`
+
+    Requirements:
+
+    1. `id` columns are integer primary keys. `shipper_id` is a required integer (shippers
+       live in another service, so there is no shippers table).
+    2. Every shipment has a `shipper_ref`, the shipper's own order reference. It is unique
+       for that shipper; different shippers may use the same reference.
+    3. Every handling unit belongs to an existing shipment. `parent_id` is NULL for a unit
+       that sits directly in the shipment; otherwise it is the unit that physically holds
+       it, which must be a unit of the same shipment. This must stay true after any update.
+    4. `unit_type` is `container`, `pallet` or `carton`. A container can hold pallets and
+       cartons; a pallet can hold cartons; a carton holds nothing. These rules must hold
+       whenever a unit is inserted, moved (its `parent_id` changes) or retyped (its
+       `unit_type` changes).
+    5. `sscc` (the GS1 shipping label number) is text of exactly 18 digits. Containers and
+       pallets must have one; cartons may have one. Where present it is unique across the
+       whole platform.
+    6. `gross_weight_g` is a required whole number of grams, greater than zero.
+    7. `sealed` is 0 or 1 and defaults to 0. Once a unit is sealed for customs, the set of
+       units directly inside it is frozen: no unit may be inserted into it, moved into it,
+       moved out of it (to another unit or to the top level) or deleted from it. A sealed
+       unit can never be unsealed. (A unit may be created already sealed.)
+    8. Deleting a handling unit that still holds other units must fail. Deleting a shipment
+       (a cancelled booking) deletes all of its handling units, sealed or not.
+
+    SQLite DDL only (tables, indexes, triggers), no INSERTs; foreign keys are enforced.
+    Return only the DDL in a ```sql block.
+  grader:
+    type: sql_schema
+    accept:
+    - INSERT INTO shipments (id, shipper_id, shipper_ref) VALUES (1, 500, 'PO-7781');
+    - INSERT INTO shipments (id, shipper_id, shipper_ref) VALUES (2, 600, 'PO-7781');
+    - INSERT INTO shipments (id, shipper_id, shipper_ref) VALUES (3, 500, 'PO-7782');
+    - INSERT INTO handling_units (id, shipment_id, parent_id, unit_type, sscc, gross_weight_g) VALUES
+      (1, 1, NULL, 'container', '350123450000000017', 2400000);
+    - INSERT INTO handling_units (id, shipment_id, parent_id, unit_type, sscc, gross_weight_g) VALUES
+      (2, 1, 1, 'pallet', '350123450000000024', 310000);
+    - INSERT INTO handling_units (id, shipment_id, parent_id, unit_type, sscc, gross_weight_g) VALUES
+      (3, 1, 2, 'carton', NULL, 12500);
+    - INSERT INTO handling_units (id, shipment_id, parent_id, unit_type, sscc, gross_weight_g) VALUES
+      (4, 1, NULL, 'carton', NULL, 9800);
+    - INSERT INTO handling_units (id, shipment_id, parent_id, unit_type, sscc, gross_weight_g) VALUES
+      (5, 1, NULL, 'pallet', '350123450000000031', 280000);
+    - UPDATE handling_units SET parent_id = 5 WHERE id = 4;
+    - UPDATE handling_units SET parent_id = 1 WHERE id = 5;
+    - UPDATE handling_units SET sealed = 1 WHERE id = 5;
+    - INSERT INTO handling_units (id, shipment_id, parent_id, unit_type, sscc, gross_weight_g) VALUES
+      (6, 1, 1, 'carton', '350123450000000048', 15000);
+    - INSERT INTO handling_units (id, shipment_id, parent_id, unit_type, sscc, gross_weight_g) VALUES
+      (7, 2, NULL, 'pallet', '350123450000000055', 190000);
+    - INSERT INTO handling_units (id, shipment_id, parent_id, unit_type, sscc, gross_weight_g) VALUES
+      (8, 2, 7, 'carton', NULL, 7000);
+    - INSERT INTO handling_units (id, shipment_id, parent_id, unit_type, sscc, gross_weight_g, sealed)
+      VALUES (9, 3, NULL, 'container', '350123450000000062', 2100000, 1);
+    reject:
+    - INSERT INTO shipments (id, shipper_id, shipper_ref) VALUES (4, 500, 'PO-7781');
+    - INSERT INTO shipments (id, shipper_id, shipper_ref) VALUES (4, 500, NULL);
+    - INSERT INTO shipments (id, shipper_id, shipper_ref) VALUES (4, NULL, 'PO-9000');
+    - INSERT INTO handling_units (id, shipment_id, parent_id, unit_type, sscc, gross_weight_g) VALUES
+      (20, 99, NULL, 'carton', NULL, 1000);
+    - INSERT INTO handling_units (id, shipment_id, parent_id, unit_type, sscc, gross_weight_g) VALUES
+      (20, 1, 99, 'carton', NULL, 1000);
+    - INSERT INTO handling_units (id, shipment_id, parent_id, unit_type, sscc, gross_weight_g) VALUES
+      (20, 2, 1, 'carton', NULL, 1000);
+    - INSERT INTO handling_units (id, shipment_id, parent_id, unit_type, sscc, gross_weight_g) VALUES
+      (20, 1, 1, 'container', '350123450000000079', 1000);
+    - INSERT INTO handling_units (id, shipment_id, parent_id, unit_type, sscc, gross_weight_g) VALUES
+      (20, 1, 2, 'pallet', '350123450000000079', 1000);
+    - INSERT INTO handling_units (id, shipment_id, parent_id, unit_type, sscc, gross_weight_g) VALUES
+      (20, 1, 3, 'carton', NULL, 1000);
+    - INSERT INTO handling_units (id, shipment_id, parent_id, unit_type, sscc, gross_weight_g) VALUES
+      (20, 1, 1, 'pallet', NULL, 1000);
+    - INSERT INTO handling_units (id, shipment_id, parent_id, unit_type, sscc, gross_weight_g) VALUES
+      (20, 3, NULL, 'container', NULL, 1000);
+    - INSERT INTO handling_units (id, shipment_id, parent_id, unit_type, sscc, gross_weight_g) VALUES
+      (20, 1, 2, 'carton', '35012345000000007', 1000);
+    - INSERT INTO handling_units (id, shipment_id, parent_id, unit_type, sscc, gross_weight_g) VALUES
+      (20, 1, 2, 'carton', '35012345000000007X', 1000);
+    - INSERT INTO handling_units (id, shipment_id, parent_id, unit_type, sscc, gross_weight_g) VALUES
+      (20, 2, 7, 'carton', '350123450000000017', 1000);
+    - INSERT INTO handling_units (id, shipment_id, parent_id, unit_type, sscc, gross_weight_g) VALUES
+      (20, 1, 2, 'carton', NULL, 0);
+    - INSERT INTO handling_units (id, shipment_id, parent_id, unit_type, sscc, gross_weight_g) VALUES
+      (20, 1, 2, 'carton', NULL, NULL);
+    - INSERT INTO handling_units (id, shipment_id, parent_id, unit_type, sscc, gross_weight_g) VALUES
+      (20, 1, NULL, 'crate', NULL, 1000);
+    - INSERT INTO handling_units (id, shipment_id, parent_id, unit_type, sscc, gross_weight_g, sealed)
+      VALUES (20, 1, 2, 'carton', NULL, 1000, 2);
+    - INSERT INTO handling_units (id, shipment_id, parent_id, unit_type, sscc, gross_weight_g) VALUES
+      (20, 1, 5, 'carton', NULL, 1000);
+    - INSERT INTO handling_units (id, shipment_id, parent_id, unit_type, sscc, gross_weight_g) VALUES
+      (20, 3, 9, 'pallet', '350123450000000079', 1000);
+    - UPDATE handling_units SET parent_id = 5 WHERE id = 3;
+    - UPDATE handling_units SET parent_id = 2 WHERE id = 4;
+    - UPDATE handling_units SET parent_id = NULL WHERE id = 4;
+    - DELETE FROM handling_units WHERE id = 4;
+    - UPDATE handling_units SET sealed = 0 WHERE id = 5;
+    - DELETE FROM handling_units WHERE id = 2;
+    - DELETE FROM handling_units WHERE id = 1;
+    - UPDATE handling_units SET unit_type = 'carton' WHERE id = 2;
+    - UPDATE handling_units SET unit_type = 'pallet' WHERE id = 1;
+    - UPDATE handling_units SET unit_type = 'pallet', sscc = '350123450000000079' WHERE id = 3;
+    - UPDATE handling_units SET parent_id = 6 WHERE id = 2;
+    - UPDATE handling_units SET shipment_id = 3 WHERE id = 7;
+    - UPDATE handling_units SET shipment_id = 2 WHERE id = 3;
+    checks:
+    - setup: DELETE FROM shipments WHERE id = 1;
+      query: SELECT COUNT(*) FROM handling_units;
+      rows:
+      - - 3
+    - setup: DELETE FROM shipments WHERE id = 3;
+      query: SELECT COUNT(*) FROM handling_units;
+      rows:
+      - - 8
+    - setup: DELETE FROM handling_units WHERE id = 3;
+      query: SELECT COUNT(*) FROM handling_units;
+      rows:
+      - - 8
+    - setup: UPDATE handling_units SET parent_id = 2 WHERE id = 6;
+      query: SELECT parent_id FROM handling_units WHERE id = 6;
+      rows:
+      - - 2
+    - query: SELECT sealed FROM handling_units WHERE id = 1;
+      rows:
+      - - 0
+  reference: |
+    CREATE TABLE shipments (
+      id          INTEGER PRIMARY KEY,
+      shipper_id  INTEGER NOT NULL,
+      shipper_ref TEXT NOT NULL,
+      UNIQUE (shipper_id, shipper_ref)
+    );
+
+    CREATE TABLE handling_units (
+      id             INTEGER PRIMARY KEY,
+      shipment_id    INTEGER NOT NULL REFERENCES shipments(id) ON DELETE CASCADE,
+      parent_id      INTEGER,
+      unit_type      TEXT NOT NULL CHECK (unit_type IN ('container', 'pallet', 'carton')),
+      sscc           TEXT UNIQUE
+                     CHECK (sscc IS NULL OR (length(sscc) = 18 AND sscc NOT GLOB '*[^0-9]*')),
+      gross_weight_g INTEGER NOT NULL CHECK (gross_weight_g > 0),
+      sealed         INTEGER NOT NULL DEFAULT 0 CHECK (sealed IN (0, 1)),
+      CHECK (unit_type = 'carton' OR sscc IS NOT NULL),
+      UNIQUE (id, shipment_id),
+      -- Composite self-reference: the parent must be in the same shipment, and moving a unit
+      -- (or a parent) to another shipment fails while the pair would no longer match.
+      -- Deliberately NO ACTION (checked at end of statement), not RESTRICT (checked per row):
+      -- deleting a unit with children fails, but the shipment cascade, which removes parent
+      -- and children in one statement, succeeds.
+      FOREIGN KEY (parent_id, shipment_id) REFERENCES handling_units(id, shipment_id)
+    );
+
+    CREATE TRIGGER handling_units_insert_rules
+    BEFORE INSERT ON handling_units
+    WHEN NEW.parent_id IS NOT NULL
+    BEGIN
+      SELECT RAISE(ABORT, 'parent cannot hold this unit type')
+      WHERE NOT EXISTS (
+        SELECT 1 FROM handling_units p
+        WHERE p.id = NEW.parent_id
+          AND ((p.unit_type = 'container' AND NEW.unit_type IN ('pallet', 'carton'))
+            OR (p.unit_type = 'pallet' AND NEW.unit_type = 'carton')));
+      SELECT RAISE(ABORT, 'parent is sealed')
+      WHERE EXISTS (SELECT 1 FROM handling_units p WHERE p.id = NEW.parent_id AND p.sealed = 1);
+    END;
+
+    CREATE TRIGGER handling_units_update_rules
+    BEFORE UPDATE ON handling_units
+    BEGIN
+      SELECT RAISE(ABORT, 'a sealed unit cannot be unsealed')
+      WHERE OLD.sealed = 1 AND NEW.sealed = 0;
+      -- the unit against its (possibly new) parent
+      SELECT RAISE(ABORT, 'parent cannot hold this unit type')
+      WHERE NEW.parent_id IS NOT NULL AND NOT EXISTS (
+        SELECT 1 FROM handling_units p
+        WHERE p.id = NEW.parent_id
+          AND ((p.unit_type = 'container' AND NEW.unit_type IN ('pallet', 'carton'))
+            OR (p.unit_type = 'pallet' AND NEW.unit_type = 'carton')));
+      -- the unit's (possibly new) type against what it already holds
+      SELECT RAISE(ABORT, 'unit can no longer hold its contents')
+      WHERE EXISTS (
+        SELECT 1 FROM handling_units c
+        WHERE c.parent_id = OLD.id
+          AND NOT ((NEW.unit_type = 'container' AND c.unit_type IN ('pallet', 'carton'))
+                OR (NEW.unit_type = 'pallet' AND c.unit_type = 'carton')));
+      -- moving into or out of a sealed unit (IS NOT handles moves to/from top level)
+      SELECT RAISE(ABORT, 'contents of a sealed unit are frozen')
+      WHERE OLD.parent_id IS NOT NEW.parent_id
+        AND EXISTS (SELECT 1 FROM handling_units p
+                    WHERE p.id IN (OLD.parent_id, NEW.parent_id) AND p.sealed = 1);
+    END;
+
+    -- Removing a unit from a sealed parent is forbidden, except when the whole shipment is
+    -- being deleted: by the time the cascade reaches the units, the shipment row is gone.
+    CREATE TRIGGER handling_units_delete_rules
+    BEFORE DELETE ON handling_units
+    WHEN OLD.parent_id IS NOT NULL
+     AND EXISTS (SELECT 1 FROM shipments s WHERE s.id = OLD.shipment_id)
+     AND EXISTS (SELECT 1 FROM handling_units p WHERE p.id = OLD.parent_id AND p.sealed = 1)
+    BEGIN
+      SELECT RAISE(ABORT, 'contents of a sealed unit are frozen');
+    END;

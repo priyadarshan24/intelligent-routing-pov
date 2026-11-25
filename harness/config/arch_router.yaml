@@ -4,24 +4,20 @@
 # Licence: Katanemo Community License; commercial use needs a separate licence from
 # DigitalOcean (section 4). Fine for this internal evaluation only after that is confirmed.
 model: katanemo/Arch-Router-1.5B
+# --router arch-router: the 15 task types of the SDLC sets (data/sdlc.yaml, data/sdlc_hard.yaml).
+# Only routes that exist in the task set are offered: a route with no tasks has no examples for
+# the leave-one-out rule and would fall back to the strongest model.
 routes:
   - name: code_generation
     description: Writing new code (functions, classes, scripts or algorithms) from a description or requirements
   - name: unit_test_generation
     description: Writing unit tests or test cases for existing code
-  - name: code_review
-    description: Reviewing existing code for bugs, security vulnerabilities, performance or maintainability issues
   - name: sql_generation
     description: Writing SQL queries against a given database schema
-  - name: user_story
-    description: Writing user stories, acceptance criteria or requirements for a product feature
-  - name: incident_summary
-    description: Summarising a production incident, outage or logs, including impact, timeline, root cause and follow-ups
   - name: rag_qa
     description: Answering a question using only the provided documents or context
   - name: code_explanation
     description: Explaining what existing code does or how it works
-  # SDLC set (data/sdlc.yaml)
   - name: stories_and_backlog
     description: Writing or splitting epics, user stories, acceptance criteria and subtasks for a backlog
   - name: requirements_review
@@ -42,3 +38,23 @@ routes:
     description: Docker, CI pipelines, Kubernetes, Terraform, dependency upgrades or security-scan findings
   - name: quick_facts
     description: A short factual question about a technology, standard or tool
+
+# --router arch-router-seed: the 8 task types of the original 24-task set (data/seed.yaml,
+# run w1-api). Until 2026-11-22 both lists were offered together on the SDLC sets.
+seed_routes:
+  - name: code_generation
+    description: Writing new code (functions, classes, scripts or algorithms) from a description or requirements
+  - name: unit_test_generation
+    description: Writing unit tests or test cases for existing code
+  - name: code_review
+    description: Reviewing existing code for bugs, security vulnerabilities, performance or maintainability issues
+  - name: sql_generation
+    description: Writing SQL queries against a given database schema
+  - name: user_story
+    description: Writing user stories, acceptance criteria or requirements for a product feature
+  - name: incident_summary
+    description: Summarising a production incident, outage or logs, including impact, timeline, root cause and follow-ups
+  - name: rag_qa
+    description: Answering a question using only the provided documents or context
+  - name: code_explanation
+    description: Explaining what existing code does or how it works

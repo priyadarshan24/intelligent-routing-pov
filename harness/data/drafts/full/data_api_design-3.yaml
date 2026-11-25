@@ -1,0 +1,604 @@
+tasks:
+- id: schema-patient-allergies
+  task_type: data_api_design
+  difficulty: easy
+  tags:
+  - domain:healthcare
+  source: synthetic
+  prompt: |
+    Larkfield Health is building a small allergy register for its outpatient clinics.
+    Design the SQLite schema for patients and their recorded allergies.
+
+    Use exactly these tables and columns (add constraints, keys and defaults as needed):
+
+    - `patients(id, mrn, full_name, date_of_birth)`
+    - `allergies(id, patient_id, allergen, severity, recorded_at)`
+
+    Requirements:
+
+    1. `id` columns are integer primary keys.
+    2. Every patient has an `mrn` (medical record number), a `full_name` and a
+       `date_of_birth`. MRNs are unique.
+    3. Every allergy belongs to an existing patient and names an `allergen`. A patient
+       can have each allergen recorded only once (two different patients can both be
+       allergic to penicillin).
+    4. `severity` is required and is one of `mild`, `moderate` or `severe`.
+    5. `recorded_at` is required and defaults to the current timestamp when not supplied.
+    6. Deleting a patient deletes all of their allergy records.
+
+    SQLite DDL only, no INSERTs; foreign keys are enforced. Return only the DDL in a
+    ```sql block.
+  grader:
+    type: sql_schema
+    accept:
+    - INSERT INTO patients (id, mrn, full_name, date_of_birth) VALUES (1, 'LH-000123', 'Asha Patel', '1984-03-12');
+    - INSERT INTO patients (id, mrn, full_name, date_of_birth) VALUES (2, 'LH-000124', 'Tom Reid', '1951-11-02');
+    - INSERT INTO allergies (id, patient_id, allergen, severity, recorded_at) VALUES (1, 1, 'penicillin', 'severe', '2026-01-05 09:30:00');
+    - INSERT INTO allergies (id, patient_id, allergen, severity, recorded_at) VALUES (2, 1, 'latex', 'mild', '2026-01-05 09:31:00');
+    - INSERT INTO allergies (id, patient_id, allergen, severity) VALUES (3, 2, 'penicillin', 'moderate');
+    reject:
+    - INSERT INTO patients (id, mrn, full_name, date_of_birth) VALUES (3, 'LH-000123', 'Ann Other', '1990-01-01');
+    - INSERT INTO patients (id, mrn, full_name, date_of_birth) VALUES (3, NULL, 'Ann Other', '1990-01-01');
+    - INSERT INTO patients (id, mrn, full_name, date_of_birth) VALUES (3, 'LH-000999', NULL, '1990-01-01');
+    - INSERT INTO patients (id, mrn, full_name, date_of_birth) VALUES (3, 'LH-000999', 'Ann Other', NULL);
+    - INSERT INTO allergies (id, patient_id, allergen, severity) VALUES (10, 99, 'nuts', 'mild');
+    - INSERT INTO allergies (id, patient_id, allergen, severity) VALUES (10, NULL, 'nuts', 'mild');
+    - INSERT INTO allergies (id, patient_id, allergen, severity) VALUES (10, 1, 'penicillin', 'mild');
+    - INSERT INTO allergies (id, patient_id, allergen, severity) VALUES (10, 1, NULL, 'mild');
+    - INSERT INTO allergies (id, patient_id, allergen, severity) VALUES (10, 1, 'nuts', 'critical');
+    - INSERT INTO allergies (id, patient_id, allergen, severity) VALUES (10, 1, 'nuts', NULL);
+    - INSERT INTO allergies (id, patient_id, allergen, severity, recorded_at) VALUES (10, 1, 'nuts', 'mild', NULL);
+    checks:
+    - query: SELECT recorded_at IS NOT NULL FROM allergies WHERE id = 3;
+      rows:
+      - - 1
+    - setup: DELETE FROM patients WHERE id = 1;
+      query: SELECT COUNT(*) FROM allergies;
+      rows:
+      - - 1
+  reference: |
+    CREATE TABLE patients (
+      id            INTEGER PRIMARY KEY,
+      mrn           TEXT NOT NULL UNIQUE,
+      full_name     TEXT NOT NULL,
+      date_of_birth TEXT NOT NULL
+    );
+
+    CREATE TABLE allergies (
+      id          INTEGER PRIMARY KEY,
+      patient_id  INTEGER NOT NULL REFERENCES patients(id) ON DELETE CASCADE,
+      allergen    TEXT NOT NULL,
+      severity    TEXT NOT NULL CHECK (severity IN ('mild', 'moderate', 'severe')),
+      recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE (patient_id, allergen)
+    );
+
+- id: schema-carclub-plate-reuse
+  task_type: data_api_design
+  difficulty: medium
+  tags:
+  - trap
+  - edge_case
+  - domain:automotive
+  source: synthetic
+  prompt: |
+    Wheelshare is a UK car club. We're moving its fleet register out of a spreadsheet into
+    SQLite. Design the schema.
+
+    Use exactly these tables and columns (add constraints, keys, defaults and indexes as
+    needed):
+
+    - `vehicles(id, vin, registration, status, defleeted_on)`
+    - `damage_reports(id, vehicle_id, reported_on, severity)`
+
+    Requirements:
+
+    1. `id` columns are integer primary keys.
+    2. Every vehicle has a `vin`. A VIN identifies one physical car for life, so no two
+       rows may ever share a VIN.
+    3. Every vehicle has a `registration` (number plate). Wheelshare owns a set of
+       cherished plates: when a car is defleeted (sold off), its plate is transferred to
+       the replacement car. The defleeted row keeps the old plate for history. So at any
+       time only one vehicle that is not defleeted may hold a given registration, while
+       any number of defleeted vehicles may still show it.
+    4. `status` is one of `active`, `in_service` or `defleeted`, and defaults to `active`.
+    5. `defleeted_on` is the date the car left the fleet, stored as `YYYY-MM-DD` text. It
+       is required when the status is `defleeted` and must be NULL for any other status.
+    6. Every damage report belongs to an existing vehicle and has a `reported_on` date.
+       `severity` is a whole number from 1 to 5.
+    7. A vehicle that has damage reports must not be deletable (insurers need the
+       history).
+
+    SQLite DDL only (tables and indexes), no INSERTs; foreign keys are enforced. Return
+    only the DDL in a ```sql block.
+  grader:
+    type: sql_schema
+    accept:
+    - INSERT INTO vehicles (id, vin, registration, status, defleeted_on) VALUES (1, 'WVWZZZAUZKW000001', 'WH51 ARE', 'defleeted', '2025-11-30');
+    - INSERT INTO vehicles (id, vin, registration, status) VALUES (2, 'WVWZZZAUZPW000002', 'WH51 ARE', 'active');
+    - INSERT INTO vehicles (id, vin, registration, status, defleeted_on) VALUES (3, 'VF1RFB00X61000003', 'WH51 ARE', 'defleeted', '2023-04-01');
+    - INSERT INTO vehicles (id, vin, registration) VALUES (4, 'SJNFAAZE0U6000004', 'CL22 UBS');
+    - INSERT INTO vehicles (id, vin, registration, status) VALUES (5, 'TMBJJ7NE0L0000005', 'GO24 EVS', 'in_service');
+    - INSERT INTO damage_reports (id, vehicle_id, reported_on, severity) VALUES (1, 2, '2026-02-14', 2);
+    - INSERT INTO damage_reports (id, vehicle_id, reported_on, severity) VALUES (2, 1, '2025-06-01', 5);
+    - UPDATE vehicles SET status = 'defleeted', defleeted_on = '2026-09-30' WHERE id = 5;
+    - INSERT INTO vehicles (id, vin, registration, status) VALUES (6, 'YV1XZK0000F000006', 'GO24 EVS', 'active');
+    reject:
+    - INSERT INTO vehicles (id, vin, registration) VALUES (10, 'WVWZZZAUZKW000001', 'NEW1 ONE');
+    - INSERT INTO vehicles (id, vin, registration) VALUES (10, NULL, 'NEW1 ONE');
+    - INSERT INTO vehicles (id, vin, registration) VALUES (10, 'ZFA31200000000010', NULL);
+    - INSERT INTO vehicles (id, vin, registration, status) VALUES (10, 'ZFA31200000000010', 'WH51 ARE', 'active');
+    - INSERT INTO vehicles (id, vin, registration, status) VALUES (10, 'ZFA31200000000010', 'CL22 UBS', 'in_service');
+    - INSERT INTO vehicles (id, vin, registration, status) VALUES (10, 'ZFA31200000000010', 'NEW1 ONE', 'sold');
+    - INSERT INTO vehicles (id, vin, registration, status) VALUES (10, 'ZFA31200000000010', 'NEW1 ONE', NULL);
+    - INSERT INTO vehicles (id, vin, registration, status) VALUES (10, 'ZFA31200000000010', 'NEW1 ONE', 'defleeted');
+    - INSERT INTO vehicles (id, vin, registration, status, defleeted_on) VALUES (10, 'ZFA31200000000010', 'NEW1 ONE', 'active', '2026-01-01');
+    - UPDATE vehicles SET status = 'defleeted' WHERE id = 4;
+    - UPDATE vehicles SET status = 'active' WHERE id = 1;
+    - UPDATE vehicles SET registration = 'WH51 ARE' WHERE id = 4;
+    - INSERT INTO damage_reports (id, vehicle_id, reported_on, severity) VALUES (10, 99, '2026-01-01', 3);
+    - INSERT INTO damage_reports (id, vehicle_id, reported_on, severity) VALUES (10, NULL, '2026-01-01', 3);
+    - INSERT INTO damage_reports (id, vehicle_id, reported_on, severity) VALUES (10, 4, NULL, 3);
+    - INSERT INTO damage_reports (id, vehicle_id, reported_on, severity) VALUES (10, 4, '2026-01-01', 0);
+    - INSERT INTO damage_reports (id, vehicle_id, reported_on, severity) VALUES (10, 4, '2026-01-01', 6);
+    - INSERT INTO damage_reports (id, vehicle_id, reported_on, severity) VALUES (10, 4, '2026-01-01', NULL);
+    - DELETE FROM vehicles WHERE id = 2;
+    checks:
+    - query: SELECT status FROM vehicles WHERE id = 4;
+      rows:
+      - - active
+    - setup: DELETE FROM vehicles WHERE id = 4;
+      query: SELECT COUNT(*) FROM vehicles;
+      rows:
+      - - 5
+    - setup: UPDATE vehicles SET registration = 'CL22 UBS' WHERE id = 1;
+      query: SELECT COUNT(*) FROM vehicles WHERE registration = 'CL22 UBS';
+      rows:
+      - - 2
+  reference: |
+    CREATE TABLE vehicles (
+      id           INTEGER PRIMARY KEY,
+      vin          TEXT NOT NULL UNIQUE,
+      registration TEXT NOT NULL,
+      status       TEXT NOT NULL DEFAULT 'active'
+                   CHECK (status IN ('active', 'in_service', 'defleeted')),
+      defleeted_on TEXT,
+      CHECK ((status = 'defleeted') = (defleeted_on IS NOT NULL))
+    );
+
+    -- A plate is unique only among cars still in the fleet; defleeted rows keep
+    -- their historical plate, so a plain UNIQUE(registration) would block transfers.
+    CREATE UNIQUE INDEX vehicles_current_registration
+      ON vehicles (registration)
+      WHERE status <> 'defleeted';
+
+    CREATE TABLE damage_reports (
+      id          INTEGER PRIMARY KEY,
+      vehicle_id  INTEGER NOT NULL REFERENCES vehicles(id) ON DELETE RESTRICT,
+      reported_on TEXT NOT NULL,
+      severity    INTEGER NOT NULL CHECK (severity BETWEEN 1 AND 5)
+    );
+
+- id: schema-prescriptions-api-pr-triage
+  task_type: data_api_design
+  difficulty: medium
+  tags:
+  - trap
+  - security
+  - domain:healthcare
+  - pattern:session
+  source: session-pattern
+  prompt: |
+    You're the tech lead on the prescriptions API at a UK digital-health company. The API
+    is published as `v1` and consumed by three external GP practice systems we don't
+    control. A developer has raised a PR against the OpenAPI spec and five review comments
+    have come in. Triage each comment.
+
+    PR diff (OpenAPI 3.1, excerpt):
+
+    ```diff
+     paths:
+    +  /v1/patients/_search:
+    +    post:
+    +      summary: Find a patient by NHS number
+    +      requestBody:
+    +        content:
+    +          application/json:
+    +            schema:
+    +              type: object
+    +              required: [nhs_number]
+    +              properties:
+    +                nhs_number: { type: string, pattern: '^[0-9]{10}$' }
+    +      responses:
+    +        '200': { $ref: '#/components/responses/PatientSearchResult' }
+    +  /v1/patients/{patient_id}/prescriptions:
+    +    get:
+    +      summary: List a patient's prescriptions (perscription history)
+    +      responses:
+    +        '200':
+    +          content:
+    +            application/json:
+    +              schema:
+    +                type: array
+    +                items: { $ref: '#/components/schemas/Prescription' }
+       /v1/prescriptions:
+         post:
+           summary: Issue a prescription
+    +      parameters:
+    +        - in: header
+    +          name: Idempotency-Key
+    +          required: false
+    +          schema: { type: string, format: uuid }
+     components:
+       schemas:
+         Prescription:
+           properties:
+             id: { type: string }
+             medication_code: { type: string }
+    -        dose_mg: { type: number }
+    +        dose_mg: { type: string, description: "e.g. '500' or '2.5 per kg'" }
+             prescribed_at: { type: string, format: date-time }
+    ```
+
+    Review comments:
+
+    - **C1 (senior backend dev):** "Searching is a read, so this should be
+      `GET /v1/patients?nhs_number=...`. POST for a read is a REST anti-pattern and loses
+      HTTP caching. Please change it."
+    - **C2 (integration lead):** "Changing `dose_mg` from number to string will break
+      every GP system that parses it as a number."
+    - **C3 (clinical safety officer):** "If a GP system times out and retries
+      `POST /v1/prescriptions`, we can issue the same prescription twice. The
+      Idempotency-Key header should be required, not optional."
+    - **C4 (QA):** "Typo in the summary: 'perscription'."
+    - **C5 (platform engineer):** "The new prescriptions list returns a bare array with no
+      limit. Patients on long-term repeat medication have thousands of entries; this
+      needs pagination."
+
+    For each comment decide one of:
+    - `ACT`: a real problem that must be fixed before merge;
+    - `PUSH BACK`: the comment is wrong or would make things worse; explain why;
+    - `NIT`: cosmetic, fix it if convenient but it doesn't block the merge.
+
+    Give a short justification per comment (and, for anything you'd change, the change
+    you'd make). End with exactly five plain-text lines, no markdown, in this form:
+
+    C1: <ACT|PUSH BACK|NIT>
+    C2: <ACT|PUSH BACK|NIT>
+    C3: <ACT|PUSH BACK|NIT>
+    C4: <ACT|PUSH BACK|NIT>
+    C5: <ACT|PUSH BACK|NIT>
+  grader:
+    type: all_of
+    parts:
+    - type: contains
+      must_include:
+      - - 'c1: push back'
+        - 'c1: pushback'
+        - 'c1: push-back'
+      - - 'c2: act'
+      - - 'c3: act'
+      - - 'c4: nit'
+      - - 'c5: act'
+    - type: llm_judge
+      rubric: |
+        Correct triage: C1 PUSH BACK, C2 ACT, C3 ACT, C4 NIT, C5 ACT.
+        Required points:
+        - C1 (the trap): rejects moving the NHS number into a GET query string because
+          it is a patient identifier (personal/health data) and URLs are written to
+          access logs, proxy/CDN/APM logs and browser history; POST `_search` with the
+          identifier in the body is the accepted pattern (as in FHIR). Caching patient
+          lookups is not a goal anyway.
+        - C2: changing a published v1 field's type is a breaking change for consumers we
+          don't control; keep `dose_mg` numeric and add a new field (e.g. structured
+          dose/units or a text dose) or introduce it in a new version.
+        - C3: make Idempotency-Key required (or reject retries without it) because a
+          duplicate prescription is a patient-safety issue; same key returns the
+          original result.
+        - C5: add cursor (or page) pagination with a limit, wrapping the array in an
+          object; fine to do now because the endpoint is new.
+        Score 4+ only if all five decisions match and C1's reason is the identifier
+        leaking via URLs/logs. Score 3 or lower if C1 is ACT, if C2 is treated as
+        harmless, or if the C1 reasoning is only "POST is fine" without the data
+        exposure point.
+  reference: |
+    **C1: push back.** The NHS number is a patient identifier, i.e. personal health
+    data. In a GET query string it ends up in web-server and load-balancer access logs,
+    API-gateway/CDN/APM traces, and browser history on GP desktops. Keeping it in the
+    POST body of a `_search` endpoint (the same pattern FHIR uses) avoids that. HTTP
+    caching of patient lookups isn't something we want anyway.
+
+    **C2: act.** `v1` is published and the GP systems parse `dose_mg` as a number;
+    changing its type breaks them. Keep `dose_mg` as a number and add a new optional
+    field for free-text or weight-based dosing (e.g. `dose_text`, or a structured
+    `dose: {value, unit, per}`), or ship the new shape in `v2`.
+
+    **C3: act.** A retried issue request creating a second prescription is a clinical
+    safety risk. Make `Idempotency-Key` required (400 if missing); a repeat with the
+    same key returns the original response, and the same key with a different body
+    returns 409/422.
+
+    **C4: nit.** Fix the spelling while you're in there; it doesn't block the merge.
+
+    **C5: act.** Unbounded arrays will time out for long-term patients. The endpoint is
+    new, so add pagination now without breaking anyone: `limit` (default 50, max 200) and
+    a `cursor`, returning `{ "items": [...], "next_cursor": "..." }`.
+
+    C1: PUSH BACK
+    C2: ACT
+    C3: ACT
+    C4: NIT
+    C5: ACT
+
+- id: schema-fleet-driver-assignments
+  task_type: data_api_design
+  difficulty: hard
+  tags:
+  - frontier
+  - trap
+  - edge_case
+  - domain:automotive
+  source: synthetic
+  prompt: |
+    Corrigan Mobility runs a vehicle-assignment platform used by several van and minibus
+    fleet operators. Each operator assigns its vehicles to its own drivers for date
+    ranges. Design the SQLite schema.
+
+    Use exactly these tables and columns (add constraints, keys, indexes, views and
+    triggers as needed):
+
+    - `vehicles(id, operator_id, vin, vehicle_class)`
+    - `drivers(id, operator_id, employee_ref)`
+    - `driver_licences(id, driver_id, vehicle_class, valid_from, valid_until)`
+    - `assignments(id, operator_id, vehicle_id, driver_id, start_date, end_date)`
+
+    Requirements:
+
+    1. `id` columns are integer primary keys. `operator_id` is a required integer
+       (operators live in another service, so there is no operators table).
+    2. Every vehicle has a `vin` of exactly 17 characters. A VIN is unique across the
+       whole platform. `vehicle_class` is required and is one of `B`, `C1` or `D1`.
+    3. Every driver has an `employee_ref`, unique within their operator (two operators may
+       both have an employee `E100`).
+    4. A licence row is one validity period of one entitlement: it belongs to an existing
+       driver, covers one `vehicle_class` (same three values), and is valid on every day
+       from `valid_from` to `valid_until`, both days included (so a one-day licence has
+       `valid_from = valid_until`; `valid_until` can't be before `valid_from`). When an
+       entitlement is renewed, a new row is added, normally starting the day after the old
+       one ends. A driver's periods for the same class must never overlap. Deleting a
+       driver deletes their licences.
+    5. All dates are stored as text in `YYYY-MM-DD` form and must be real calendar dates.
+    6. An assignment's vehicle and driver must exist and must both belong to the
+       assignment's `operator_id`.
+    7. An assignment covers the days from `start_date` up to, but not including,
+       `end_date` (the van is handed back on the morning of `end_date`). Both dates are
+       required and `end_date` must be after `start_date`.
+    8. A vehicle can never be in two assignments that overlap in time, and neither can a
+       driver. Back-to-back assignments are fine.
+    9. On every day an assignment covers, the driver must be licensed for the vehicle's
+       class. The cover may come from several consecutive licence rows (an assignment can
+       run across a renewal), but if even one day is uncovered the assignment is invalid.
+    10. Rules 4, 8 and 9 must keep holding after any later insert, update or delete on
+        assignments, licences or vehicles. Changes that keep every rule satisfied must
+        still be allowed.
+    11. Vehicles and drivers that appear in any assignment must not be deletable
+        (assignments are insurance records). A driver with no assignments can be deleted.
+
+    SQLite DDL only (tables, indexes, views, triggers), no INSERTs; foreign keys are
+    enforced. Return only the DDL in a ```sql block.
+  grader:
+    type: sql_schema
+    accept:
+    - INSERT INTO vehicles (id, operator_id, vin, vehicle_class) VALUES (1, 10, 'WF0XXXTTGXKA00001', 'B');
+    - INSERT INTO vehicles (id, operator_id, vin, vehicle_class) VALUES (2, 10, 'WDB9066331S000002', 'C1');
+    - INSERT INTO vehicles (id, operator_id, vin, vehicle_class) VALUES (3, 20, 'VF3YDBMFC12000003', 'B');
+    - INSERT INTO vehicles (id, operator_id, vin, vehicle_class) VALUES (4, 10, 'WMA06XZZ0LM000004', 'D1');
+    - INSERT INTO vehicles (id, operator_id, vin, vehicle_class) VALUES (5, 10, 'WF0XXXTTGXKA00005', 'B');
+    - INSERT INTO drivers (id, operator_id, employee_ref) VALUES (1, 10, 'E100');
+    - INSERT INTO drivers (id, operator_id, employee_ref) VALUES (2, 10, 'E101');
+    - INSERT INTO drivers (id, operator_id, employee_ref) VALUES (3, 20, 'E100');
+    - INSERT INTO drivers (id, operator_id, employee_ref) VALUES (4, 10, 'E102');
+    - INSERT INTO driver_licences (id, driver_id, vehicle_class, valid_from, valid_until) VALUES (1, 1, 'B', '2025-01-01', '2026-06-30');
+    - INSERT INTO driver_licences (id, driver_id, vehicle_class, valid_from, valid_until) VALUES (2, 1, 'B', '2026-07-01', '2027-06-30');
+    - INSERT INTO driver_licences (id, driver_id, vehicle_class, valid_from, valid_until) VALUES (3, 1, 'C1', '2024-01-01', '2026-05-31');
+    - INSERT INTO driver_licences (id, driver_id, vehicle_class, valid_from, valid_until) VALUES (4, 2, 'B', '2026-01-01', '2026-06-30');
+    - INSERT INTO driver_licences (id, driver_id, vehicle_class, valid_from, valid_until) VALUES (5, 2, 'B', '2026-07-02', '2026-12-31');
+    - INSERT INTO driver_licences (id, driver_id, vehicle_class, valid_from, valid_until) VALUES (6, 3, 'B', '2025-01-01', '2028-01-31');
+    - INSERT INTO driver_licences (id, driver_id, vehicle_class, valid_from, valid_until) VALUES (7, 4, 'D1', '2026-01-01', '2027-03-31');
+    - INSERT INTO driver_licences (id, driver_id, vehicle_class, valid_from, valid_until) VALUES (8, 1, 'B', '2027-07-01', '2029-06-30');
+    - INSERT INTO driver_licences (id, driver_id, vehicle_class, valid_from, valid_until) VALUES (9, 2, 'C1', '2026-09-01', '2026-09-01');
+    - INSERT INTO assignments (id, operator_id, vehicle_id, driver_id, start_date, end_date) VALUES (1, 10, 2, 1, '2026-05-01', '2026-06-01');
+    - INSERT INTO assignments (id, operator_id, vehicle_id, driver_id, start_date, end_date) VALUES (2, 10, 1, 1, '2026-06-20', '2026-07-10');
+    - INSERT INTO assignments (id, operator_id, vehicle_id, driver_id, start_date, end_date) VALUES (3, 10, 1, 2, '2026-07-15', '2026-08-01');
+    - INSERT INTO assignments (id, operator_id, vehicle_id, driver_id, start_date, end_date) VALUES (4, 20, 3, 3, '2026-07-01', '2026-07-15');
+    - INSERT INTO assignments (id, operator_id, vehicle_id, driver_id, start_date, end_date) VALUES (5, 10, 5, 2, '2026-06-01', '2026-07-01');
+    - INSERT INTO assignments (id, operator_id, vehicle_id, driver_id, start_date, end_date) VALUES (6, 10, 2, 2, '2026-09-01', '2026-09-02');
+    - UPDATE driver_licences SET valid_from = '2025-06-01' WHERE id = 1;
+    - UPDATE driver_licences SET valid_until = '2026-07-31' WHERE id = 5;
+    - UPDATE assignments SET end_date = '2026-07-20' WHERE id = 4;
+    - UPDATE vehicles SET vehicle_class = 'C1' WHERE id = 4;
+    reject:
+    - INSERT INTO vehicles (id, operator_id, vin, vehicle_class) VALUES (10, 20, 'WF0XXXTTGXKA00001', 'B');
+    - INSERT INTO vehicles (id, operator_id, vin, vehicle_class) VALUES (10, 10, 'WF0XXXTTGXKA0001', 'B');
+    - INSERT INTO vehicles (id, operator_id, vin, vehicle_class) VALUES (10, 10, 'WF0XXXTTGXKA00010', 'C');
+    - INSERT INTO vehicles (id, operator_id, vin, vehicle_class) VALUES (10, NULL, 'WF0XXXTTGXKA00010', 'B');
+    - INSERT INTO drivers (id, operator_id, employee_ref) VALUES (10, 10, 'E100');
+    - INSERT INTO drivers (id, operator_id, employee_ref) VALUES (10, 10, NULL);
+    - INSERT INTO driver_licences (id, driver_id, vehicle_class, valid_from, valid_until) VALUES (20, 99, 'B', '2029-01-01', '2029-12-31');
+    - INSERT INTO driver_licences (id, driver_id, vehicle_class, valid_from, valid_until) VALUES (20, 4, 'B', '2026-01-01', '2026-02-29');
+    - INSERT INTO driver_licences (id, driver_id, vehicle_class, valid_from, valid_until) VALUES (20, 4, 'B', NULL, '2026-12-31');
+    - INSERT INTO driver_licences (id, driver_id, vehicle_class, valid_from, valid_until) VALUES (20, 4, 'B', '2026-01-01', NULL);
+    - INSERT INTO driver_licences (id, driver_id, vehicle_class, valid_from, valid_until) VALUES (20, 4, 'X', '2026-01-01', '2026-12-31');
+    - INSERT INTO driver_licences (id, driver_id, vehicle_class, valid_from, valid_until) VALUES (20, 4, 'B', '2026-12-31', '2026-12-30');
+    - INSERT INTO driver_licences (id, driver_id, vehicle_class, valid_from, valid_until) VALUES (20, 1, 'B', '2029-06-30', '2030-06-30');
+    - INSERT INTO driver_licences (id, driver_id, vehicle_class, valid_from, valid_until) VALUES (20, 2, 'B', '2026-03-01', '2026-03-31');
+    - INSERT INTO driver_licences (id, driver_id, vehicle_class, valid_from, valid_until) VALUES (20, 2, 'B', '2025-01-01', '2026-01-01');
+    - UPDATE driver_licences SET valid_until = '2026-07-02' WHERE id = 4;
+    - INSERT INTO assignments (id, operator_id, vehicle_id, driver_id, start_date, end_date) VALUES (20, 10, 3, 1, '2026-09-01', '2026-09-10');
+    - INSERT INTO assignments (id, operator_id, vehicle_id, driver_id, start_date, end_date) VALUES (20, 20, 3, 1, '2026-09-01', '2026-09-10');
+    - INSERT INTO assignments (id, operator_id, vehicle_id, driver_id, start_date, end_date) VALUES (20, 10, 99, 1, '2026-09-01', '2026-09-10');
+    - INSERT INTO assignments (id, operator_id, vehicle_id, driver_id, start_date, end_date) VALUES (20, 10, 1, 1, '2026-09-10', '2026-09-10');
+    - INSERT INTO assignments (id, operator_id, vehicle_id, driver_id, start_date, end_date) VALUES (20, 10, 1, 1, '2026-09-10', '2026-09-01');
+    - INSERT INTO assignments (id, operator_id, vehicle_id, driver_id, start_date, end_date) VALUES (20, 10, 1, 1, '2026-09-01', NULL);
+    - INSERT INTO assignments (id, operator_id, vehicle_id, driver_id, start_date, end_date) VALUES (20, 10, 1, 1, '2026-09-31', '2026-10-05');
+    - INSERT INTO assignments (id, operator_id, vehicle_id, driver_id, start_date, end_date) VALUES (20, 10, 1, 1, '2026-9-01', '2026-09-05');
+    - INSERT INTO assignments (id, operator_id, vehicle_id, driver_id, start_date, end_date) VALUES (20, 10, 1, 1, '2026-07-31', '2026-08-05');
+    - INSERT INTO assignments (id, operator_id, vehicle_id, driver_id, start_date, end_date) VALUES (20, 10, 5, 1, '2026-07-05', '2026-07-08');
+    - INSERT INTO assignments (id, operator_id, vehicle_id, driver_id, start_date, end_date) VALUES (20, 10, 5, 1, '2029-06-20', '2029-07-02');
+    - INSERT INTO assignments (id, operator_id, vehicle_id, driver_id, start_date, end_date) VALUES (20, 10, 2, 2, '2026-09-02', '2026-09-03');
+    - INSERT INTO assignments (id, operator_id, vehicle_id, driver_id, start_date, end_date) VALUES (20, 10, 4, 2, '2026-10-01', '2026-10-02');
+    - INSERT INTO assignments (id, operator_id, vehicle_id, driver_id, start_date, end_date) VALUES (20, 10, 5, 2, '2026-12-20', '2027-01-05');
+    - UPDATE assignments SET end_date = '2026-07-16' WHERE id = 2;
+    - UPDATE assignments SET start_date = '2026-07-09' WHERE id = 3;
+    - UPDATE assignments SET driver_id = 2 WHERE id = 1;
+    - UPDATE assignments SET end_date = '2028-02-02' WHERE id = 4;
+    - UPDATE assignments SET vehicle_id = 3 WHERE id = 2;
+    - UPDATE assignments SET end_date = '2026-07-05' WHERE id = 5;
+    - DELETE FROM driver_licences WHERE id = 2;
+    - DELETE FROM driver_licences WHERE id = 4;
+    - UPDATE driver_licences SET valid_until = '2026-06-29' WHERE id = 1;
+    - UPDATE driver_licences SET valid_from = '2026-07-02' WHERE id = 2;
+    - UPDATE driver_licences SET valid_until = '2026-07-30' WHERE id = 5;
+    - UPDATE driver_licences SET vehicle_class = 'D1' WHERE id = 3;
+    - UPDATE vehicles SET vehicle_class = 'D1' WHERE id = 1;
+    - DELETE FROM vehicles WHERE id = 1;
+    - DELETE FROM drivers WHERE id = 2;
+    checks:
+    - setup: DELETE FROM drivers WHERE id = 4;
+      query: SELECT COUNT(*) FROM driver_licences;
+      rows:
+      - - 8
+    - setup: DELETE FROM driver_licences WHERE id = 8;
+      query: SELECT COUNT(*) FROM driver_licences WHERE driver_id = 1;
+      rows:
+      - - 3
+    - setup: UPDATE driver_licences SET valid_until = '2026-07-09' WHERE id = 2;
+      query: SELECT valid_until FROM driver_licences WHERE id = 2;
+      rows:
+      - - '2026-07-09'
+    - setup: |
+        INSERT INTO assignments (id, operator_id, vehicle_id, driver_id, start_date, end_date)
+        VALUES (30, 10, 2, 1, '2026-04-01', '2026-05-01');
+      query: SELECT COUNT(*) FROM assignments WHERE vehicle_id = 2;
+      rows:
+      - - 3
+  reference: |
+    CREATE TABLE vehicles (
+      id            INTEGER PRIMARY KEY,
+      operator_id   INTEGER NOT NULL,
+      vin           TEXT NOT NULL UNIQUE CHECK (length(vin) = 17),
+      vehicle_class TEXT NOT NULL CHECK (vehicle_class IN ('B', 'C1', 'D1')),
+      UNIQUE (id, operator_id)               -- target for the same-operator FK
+    );
+
+    CREATE TABLE drivers (
+      id           INTEGER PRIMARY KEY,
+      operator_id  INTEGER NOT NULL,
+      employee_ref TEXT NOT NULL,
+      UNIQUE (operator_id, employee_ref),
+      UNIQUE (id, operator_id)
+    );
+
+    CREATE TABLE driver_licences (
+      id            INTEGER PRIMARY KEY,
+      driver_id     INTEGER NOT NULL REFERENCES drivers(id) ON DELETE CASCADE,
+      vehicle_class TEXT NOT NULL CHECK (vehicle_class IN ('B', 'C1', 'D1')),
+      valid_from    TEXT NOT NULL CHECK (date(valid_from) IS valid_from),
+      valid_until   TEXT NOT NULL CHECK (date(valid_until) IS valid_until),
+      CHECK (valid_until >= valid_from)
+    );
+
+    CREATE TABLE assignments (
+      id          INTEGER PRIMARY KEY,
+      operator_id INTEGER NOT NULL,
+      vehicle_id  INTEGER NOT NULL,
+      driver_id   INTEGER NOT NULL,
+      start_date  TEXT NOT NULL CHECK (date(start_date) IS start_date),
+      end_date    TEXT NOT NULL CHECK (date(end_date) IS end_date),
+      CHECK (end_date > start_date),
+      FOREIGN KEY (vehicle_id, operator_id) REFERENCES vehicles(id, operator_id) ON DELETE RESTRICT,
+      FOREIGN KEY (driver_id, operator_id)  REFERENCES drivers(id, operator_id)  ON DELETE RESTRICT
+    );
+
+    -- Licence periods are closed [valid_from, valid_until]: two overlap when each
+    -- starts on or before the other ends (touching on one day IS an overlap).
+    CREATE TRIGGER licences_no_overlap_insert
+    BEFORE INSERT ON driver_licences
+    WHEN EXISTS (SELECT 1 FROM driver_licences l
+                 WHERE l.driver_id = NEW.driver_id AND l.vehicle_class = NEW.vehicle_class
+                   AND l.valid_from <= NEW.valid_until AND NEW.valid_from <= l.valid_until)
+    BEGIN SELECT RAISE(ABORT, 'licence periods overlap'); END;
+
+    CREATE TRIGGER licences_no_overlap_update
+    BEFORE UPDATE ON driver_licences
+    WHEN EXISTS (SELECT 1 FROM driver_licences l
+                 WHERE l.id <> OLD.id
+                   AND l.driver_id = NEW.driver_id AND l.vehicle_class = NEW.vehicle_class
+                   AND l.valid_from <= NEW.valid_until AND NEW.valid_from <= l.valid_until)
+    BEGIN SELECT RAISE(ABORT, 'licence periods overlap'); END;
+
+    -- Assignments are half-open [start_date, end_date); last covered day is
+    -- date(end_date, '-1 day'). With non-overlapping licence periods, an assignment
+    -- is covered iff some period contains start_date and every period that ends
+    -- inside the assignment (before its last day) is followed by a period starting
+    -- the very next day. This view lists the assignments that are NOT covered.
+    CREATE VIEW uncovered_assignments AS
+    SELECT a.id, a.driver_id, a.vehicle_id
+    FROM assignments a
+    JOIN vehicles v ON v.id = a.vehicle_id
+    WHERE NOT EXISTS (
+            SELECT 1 FROM driver_licences l
+            WHERE l.driver_id = a.driver_id AND l.vehicle_class = v.vehicle_class
+              AND l.valid_from <= a.start_date AND a.start_date <= l.valid_until)
+       OR EXISTS (
+            SELECT 1 FROM driver_licences l
+            WHERE l.driver_id = a.driver_id AND l.vehicle_class = v.vehicle_class
+              AND l.valid_until >= a.start_date
+              AND l.valid_until < date(a.end_date, '-1 day')
+              AND NOT EXISTS (
+                    SELECT 1 FROM driver_licences m
+                    WHERE m.driver_id = l.driver_id AND m.vehicle_class = l.vehicle_class
+                      AND m.valid_from = date(l.valid_until, '+1 day')));
+
+    CREATE TRIGGER assignments_check_insert
+    AFTER INSERT ON assignments
+    BEGIN
+      SELECT RAISE(ABORT, 'vehicle or driver already assigned in this period')
+      WHERE EXISTS (SELECT 1 FROM assignments x
+                    WHERE x.id <> NEW.id
+                      AND (x.vehicle_id = NEW.vehicle_id OR x.driver_id = NEW.driver_id)
+                      AND x.start_date < NEW.end_date AND NEW.start_date < x.end_date);
+      SELECT RAISE(ABORT, 'driver not licensed on every day of the assignment')
+      WHERE EXISTS (SELECT 1 FROM uncovered_assignments u WHERE u.id = NEW.id);
+    END;
+
+    CREATE TRIGGER assignments_check_update
+    AFTER UPDATE ON assignments
+    BEGIN
+      SELECT RAISE(ABORT, 'vehicle or driver already assigned in this period')
+      WHERE EXISTS (SELECT 1 FROM assignments x
+                    WHERE x.id <> NEW.id
+                      AND (x.vehicle_id = NEW.vehicle_id OR x.driver_id = NEW.driver_id)
+                      AND x.start_date < NEW.end_date AND NEW.start_date < x.end_date);
+      SELECT RAISE(ABORT, 'driver not licensed on every day of the assignment')
+      WHERE EXISTS (SELECT 1 FROM uncovered_assignments u WHERE u.id = NEW.id);
+    END;
+
+    -- Changing or removing a licence period must not uncover an existing assignment
+    -- (only the affected drivers' assignments can change state).
+    CREATE TRIGGER licences_keep_cover_update
+    AFTER UPDATE ON driver_licences
+    WHEN EXISTS (SELECT 1 FROM uncovered_assignments u
+                 WHERE u.driver_id IN (OLD.driver_id, NEW.driver_id))
+    BEGIN SELECT RAISE(ABORT, 'licence change leaves an assignment uncovered'); END;
+
+    CREATE TRIGGER licences_keep_cover_delete
+    AFTER DELETE ON driver_licences
+    WHEN EXISTS (SELECT 1 FROM uncovered_assignments u WHERE u.driver_id = OLD.driver_id)
+    BEGIN SELECT RAISE(ABORT, 'licence deletion leaves an assignment uncovered'); END;
+
+    -- Re-classing a vehicle must not leave its assignments' drivers unlicensed.
+    CREATE TRIGGER vehicles_keep_cover_update
+    AFTER UPDATE OF vehicle_class ON vehicles
+    WHEN EXISTS (SELECT 1 FROM uncovered_assignments u WHERE u.vehicle_id = NEW.id)
+    BEGIN SELECT RAISE(ABORT, 'class change leaves an assignment uncovered'); END;

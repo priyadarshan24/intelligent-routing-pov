@@ -1,6 +1,6 @@
 # PoV Plan — Intelligent Model Routing for Engineering Workloads
 
-> **Historical document (written 2026-10-05/07).** It records the original plan and hypotheses. What we actually did and found is in [GUIDE.md](GUIDE.md) and [FINDINGS.md](FINDINGS.md); open work is in [TODO.md](TODO.md).
+> **Historical document (written 2026-10-05/07).** It records the original plan and hypotheses. What we did and found is in [GUIDE.md](GUIDE.md) and [FINDINGS.md](FINDINGS.md). Open work is in [TODO.md](TODO.md).
 
 **Owner:** Priyadarshan P (Sahaj — Intelligent Engineering)
 **Started:** 2026-10-05
@@ -13,12 +13,12 @@
 > **"Intelligent model routing for engineering workloads: how much it really saves,
 > and when to use a managed router or build your own."**
 
-We are deliberately *not* writing a generic "router A vs router B" comparison — public
-benchmarks (RouterBench, RouterArena) already exist and tool details change every quarter.
-Our edge is **evidence on Sahaj-style delivery workloads** (code generation, test generation,
-code review, SQL, user stories, incident summaries, RAG Q&A, agentic tasks) plus a
-**decision framework** clients can use. The tool comparison is the evidence behind the PoV,
-not the headline.
+This is not a generic "router A vs router B" comparison. Public benchmarks (RouterBench,
+RouterArena) already exist, and tool details change every quarter. The PoV provides
+**evidence on Sahaj-style delivery workloads** (code generation, test generation, code
+review, SQL, user stories, incident summaries, RAG Q&A, agentic tasks) and a
+**decision framework** for clients. The tool comparison is the evidence behind the PoV.
+It is not the headline.
 
 ### Hypotheses (each one could turn out false)
 
@@ -79,8 +79,8 @@ not the headline.
 - [ ] Grow the dataset to 300–500 prompts: sanitised internal prompts + public slices
       (BigCodeBench, SWE-bench Lite subset)
 - [ ] Human-grade ~50 judge-graded items and run `routing-eval calibrate`
-- [x] Anthropic API provider added (2026-10-07): Bedrock model access blocked by an AWS
-      billing issue (INVALID_PAYMENT_INSTRUMENT); same models, first-party prices
+- [x] Anthropic API provider added (2026-10-07). Bedrock model access is blocked by an AWS
+      billing issue (INVALID_PAYMENT_INSTRUMENT). Same models, first-party prices
 - [x] First real baseline run (api-cheap, api-mid, api-strong) → first oracle numbers
       (see [FINDINGS.md](FINDINGS.md); next actions in [TODO.md](TODO.md))
 
@@ -108,7 +108,7 @@ not the headline.
 
 1. PoV paper (internal + client-facing version)
 2. Cost-vs-quality charts per task type and per router
-3. Decision framework: when to use managed vs third-party vs DIY vs "just tune effort/caching"
+3. Decision framework: when to use managed vs third-party vs DIY vs "tune effort/caching only"
 4. Reusable evaluation harness → client assessment offering
 
 ---
@@ -116,29 +116,30 @@ not the headline.
 ## 6. Risks and open questions
 
 > **Finding (2026-10-07):** Bedrock's default Anthropic prompt router only routes between
-> Claude 3 Haiku and Claude 3.5 Sonnet, two generations behind the current models (Haiku 4.5,
-> Sonnet 5.5, Opus 5.5 are all available in the same account). Claude 3.5 Sonnet is not even
-> in the account's active inference-profile list. Managed routers lag model releases.
+> Claude 3 Haiku and Claude 3.5 Sonnet. Both are two generations behind the current models
+> (Haiku 4.5, Sonnet 5.5 and Opus 5.5 are all available in the same account). Claude 3.5
+> Sonnet is not in the account's active inference-profile list. Managed routers lag model
+> releases.
 >
-> **Finding (2026-10-07): Bedrock IPR cannot route between current Claude models at all.**
-> - The default Anthropic router fails every request: "This model version has reached the
->   end of its life" (it still points at retired Claude 3.5 Sonnet). Smoke run: 3/3 errors.
-> - Custom routers with Haiku 4.5 + Sonnet 5.5 or Haiku 4.5 + Sonnet 4.5 are rejected:
->   "Prompt routing is not supported for the specified model identifier" (tried both
->   foundation-model and inference-profile ARNs).
-> - Control: the identical request with Nova Lite + Nova Pro is accepted, so the rejection is
+> **Finding (2026-10-07): Bedrock IPR cannot route between current Claude models.**
+> - The default Anthropic router fails every request with "This model version has reached the
+>   end of its life". It still points at retired Claude 3.5 Sonnet. Smoke run: 3/3 errors.
+> - Custom routers with Haiku 4.5 + Sonnet 5.5 or Haiku 4.5 + Sonnet 4.5 are rejected with
+>   "Prompt routing is not supported for the specified model identifier". Both
+>   foundation-model and inference-profile ARNs were tried.
+> - Control: the identical request with Nova Lite + Nova Pro is accepted. The rejection is
 >   about the models, not the request. Evidence script: `harness/scripts/probe_prompt_router.py`.
 > - AWS docs list only Claude 3 Haiku, 3.5 Haiku, 3.5 Sonnet, 3.5 Sonnet v2 as supported.
 >
-> Implication for the PoV: for Claude-based workloads, Bedrock IPR is not a usable option
-> today. Routing for current Claude models has to come from third-party or DIY routers.
+> Implication for the PoV: for Claude-based workloads, Bedrock IPR is not usable today.
+> Routing for current Claude models has to come from third-party or DIY routers.
 
-- **Bedrock IPR scope**: may only route within one model family and support a limited set of
-  models; the comparison has to be fair about that.
-- **Judge bias**: LLM-as-judge may favour the judge's own model family → calibrate against
-  human grades; prefer objective graders (tests, SQL results) wherever possible.
-- **Dataset representativeness**: seed prompts are synthetic; internal prompts must be
+- **Bedrock IPR scope**: it may only route within one model family and support a limited set
+  of models. The comparison has to account for that.
+- **Judge bias**: LLM-as-judge may favour the judge's own model family. Calibrate against
+  human grades. Use objective graders (tests, SQL results) wherever possible.
+- **Dataset representativeness**: seed prompts are synthetic. Internal prompts must be
   sanitised (no client code or data) before use.
-- **Pricing drift**: Bedrock pricing differs from Anthropic first-party pricing and changes;
-  keep prices in config and record the date they were checked.
-- **Fast-moving market**: tool features may change during the PoV; record versions and dates.
+- **Pricing drift**: Bedrock pricing differs from Anthropic first-party pricing and changes.
+  Keep prices in config and record the date they were checked.
+- **Fast-moving market**: tool features may change during the PoV. Record versions and dates.

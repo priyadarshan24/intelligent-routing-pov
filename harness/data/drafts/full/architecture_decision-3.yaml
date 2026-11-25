@@ -1,0 +1,663 @@
+tasks:
+- id: adr-council-staff-sign-in
+  task_type: architecture_decision
+  difficulty: easy
+  tags:
+  - routine
+  - domain:public_sector
+  source: synthetic
+  prompt: |
+    Write a short ADR (context, decision, consequences, rejected options) for this choice,
+    and end with a final plain-text line `DECISION: <option number>` (no markdown on that
+    line).
+
+    We're a team of four C#/.NET developers building an internal housing-repairs triage
+    app for a UK district council. It's an ASP.NET Core 8 web app on Azure App Service in
+    UK South, used by about 300 council staff (call-centre agents, surveyors and repairs
+    supervisors). We need to decide how staff sign in.
+
+    What we know:
+    - Every member of staff already has a Microsoft Entra ID account in the council's
+      tenant, with MFA enforced by conditional access. Staff groups (e.g. "Repairs
+      Supervisors") are maintained in Entra by the IT service desk.
+    - When someone leaves, HR's leaver process disables their Entra account the same day.
+      Internal audit requires that leavers lose access to every council system that day.
+    - The council's information governance policy says staff identity data must be
+      stored in the UK or EU.
+    - There's no budget for new per-user licences.
+
+    Options:
+    1. ASP.NET Core Identity with our own user table, passwords and TOTP-based MFA, with
+       accounts created and removed by an admin screen in the app.
+    2. OpenID Connect sign-in against the council's existing Entra ID tenant (an app
+       registration), with app roles mapped from Entra groups.
+    3. "KeyPass Cloud", a third-party identity SaaS (£3 per user per month, hosted only in
+       the US), federated with Entra.
+  grader:
+    type: all_of
+    parts:
+    - type: contains
+      must_include:
+      - - 'decision: 2'
+        - 'decision: option 2'
+        - decision:** 2
+        - 'decision: **2'
+    - type: llm_judge
+      rubric: |
+        Required: chooses option 2 (OIDC against the existing Entra ID tenant) because
+        staff already have accounts with MFA enforced, the HR leaver process disabling the
+        Entra account removes app access the same day with no extra work, roles come from
+        the groups IT already maintains, and it costs nothing extra. Rejects option 1
+        because it creates a separate password store and MFA to build and secure, and
+        leavers would depend on someone remembering to remove them in the app (audit
+        risk). Rejects option 3 for the per-user cost (no licence budget) and US-only
+        hosting (breaks the UK/EU identity data rule). Consequences mention something
+        real (dependency on Entra availability, need for an app registration and group
+        claims or app roles, token/session lifetime affecting how fast a disabled user is
+        cut off). Score 4+ only if the decision is 2 and both rejections are justified by
+        the stated constraints. Score 3 or lower if it picks 1 or 3.
+  reference: |
+    **Context.** 300 council staff need to sign in to an ASP.NET Core 8 app on Azure UK
+    South. All staff already have Entra ID accounts with MFA enforced; groups are
+    maintained by IT; HR disables leavers in Entra the same day and audit requires same-day
+    loss of access everywhere. Identity data must stay in the UK/EU; no licence budget.
+
+    **Decision.** Sign in with OpenID Connect against the council's Entra ID tenant
+    (Microsoft.Identity.Web), with app roles assigned from Entra groups.
+
+    **Rejected.**
+    - Own ASP.NET Core Identity store: a second set of passwords and MFA to build, secure
+      and support, and leavers keep access unless someone also removes them in our admin
+      screen, which fails the audit requirement.
+    - KeyPass Cloud: £900 a month in licences we have no budget for, and identity data
+      hosted only in the US breaks the governance policy.
+
+    **Consequences.** No passwords stored by us; MFA and leaver handling come from
+    existing council processes. We depend on Entra availability. Keep app sessions short
+    (or re-validate) so a disabled account is cut off within the day, and agree the group
+    to role mapping with the service desk.
+
+    DECISION: 2
+- id: adr-podcast-episode-delivery
+  task_type: architecture_decision
+  difficulty: easy
+  tags:
+  - routine
+  - domain:media
+  source: synthetic
+  prompt: |
+    Recommend one option, ADR style (context, decision, consequences, rejected options).
+    End with a final plain-text line `DECISION: <option number>` (no markdown on that
+    line).
+
+    We're two Node.js developers at an independent podcast network (about 60 shows). Our
+    website and API run on two small EC2 instances in eu-west-1 behind a load balancer,
+    with episode metadata in PostgreSQL on RDS. We need to decide how episode MP3 files
+    (20–120 MB each) are stored and delivered to listeners.
+
+    What we know:
+    - About 3 million downloads a month, from listeners all over the world (roughly 40%
+      North America, 35% Europe, 25% elsewhere).
+    - When a popular show publishes, downloads spike to about 20 times normal for the
+      first hour, as podcast apps fetch the new episode automatically.
+    - Podcast apps use HTTP range requests to resume and seek.
+    - Our advertising partner needs per-download access logs (time, IP, user agent,
+      bytes) delivered daily.
+    - We don't want to do capacity planning; pay-as-you-go pricing is preferred.
+
+    Options:
+    1. Keep the MP3s on the EC2 instances' EBS volumes and stream them through our
+       Express app.
+    2. Store the MP3s in Amazon S3 and serve them through Amazon CloudFront, with
+       standard access logging turned on.
+    3. Store the MP3s as large objects in our PostgreSQL database and serve them through
+       an API endpoint.
+  grader:
+    type: all_of
+    parts:
+    - type: contains
+      must_include:
+      - - 'decision: 2'
+        - 'decision: option 2'
+        - decision:** 2
+        - 'decision: **2'
+    - type: llm_judge
+      rubric: |
+        Required: chooses option 2 (S3 + CloudFront) because a CDN caches files close to
+        a worldwide audience, absorbs the 20x publish spike without capacity planning,
+        supports range requests, and CloudFront access logs give the ad partner the
+        per-download data; pricing is pay-as-you-go. Rejects option 1 because two small
+        instances would saturate (bandwidth, connections) during spikes, files on EBS
+        aren't shared across instances, and every byte crosses the app. Rejects option 3
+        because serving large binaries through the database loads RDS, bloats backups and
+        has the same scaling problem. Consequences mention a real point (egress/CDN cost
+        dominates, cache invalidation or versioned file names when an episode is replaced,
+        log processing for the partner, possibly signed URLs if needed). Score 4+ only if
+        the decision is 2 with both rejections justified. Score 3 or lower if it picks 1
+        or 3.
+  reference: |
+    **Context.** ~3M downloads a month of 20–120 MB MP3s, worldwide audience, 20x spikes
+    in the hour after a popular episode publishes. Apps need range requests. The ad
+    partner needs daily per-download logs. Two developers; no appetite for capacity
+    planning.
+
+    **Decision.** Store episodes in S3 and deliver them through CloudFront with standard
+    access logs written to an S3 bucket; a small daily job delivers the logs to the
+    partner.
+
+    **Rejected.**
+    - EBS + Express: every byte goes through two small instances, which will saturate on
+      bandwidth and connections during publish spikes; files on EBS aren't shared between
+      instances, so uploads must be copied to both.
+    - Postgres large objects: pushes hundreds of terabytes of reads through RDS, bloats
+      backups, and still bottlenecks on the app servers.
+
+    **Consequences.** Edge caching handles the spike and global latency; range requests
+    work out of the box; no servers to scale. Cost is mostly data transfer, so monitor it.
+    Use versioned object keys (or invalidations) when an episode file is replaced.
+
+    DECISION: 2
+- id: adr-rail-gate-ticket-validation
+  task_type: architecture_decision
+  difficulty: medium
+  tags:
+  - trap
+  - long_context
+  - domain:travel
+  source: synthetic
+  prompt: |
+    Recommend one option, ADR style (context, decision, consequences, rejected options with
+    reasons). End with a final plain-text line `DECISION: <option number>` (no markdown on
+    that line).
+
+    We're the ticketing team at a regional train operator (Go services on AWS, eu-west-2).
+    Customers buy e-tickets in our app and show a QR code at the station. We're installing
+    new automatic ticket gates at 85 stations and need to decide how a gate decides whether
+    to open.
+
+    Background: the gates are supplied by a hardware vendor and run embedded Linux with a
+    QR reader, 2 GB of local storage and a 4G modem; the vendor's SDK lets us run our own
+    validation module on the gate. The rollout starts with the valley line next spring;
+    roughly a third of our stations, including most of that line, sit in deep valleys
+    where the 4G connection regularly drops for several hours and sometimes for a whole
+    day. Station staff are only present at 12 of the 85 stations.
+
+    Requirements:
+    - The gate must decide within 500 ms of a scan.
+    - Fraudulent or altered QR codes must be rejected.
+    - Refunded or cancelled tickets must stop opening gates within one hour at any gate
+      that is online.
+    - There are about 8 million valid tickets at any time (season tickets, advance and
+      open returns); a ticket record is about 1.5 KB.
+    - Our current Ticket API (Go, behind API Gateway, with a Redis cache) answers a ticket
+      lookup in about 40 ms from inside AWS.
+
+    Options:
+    1. The gate sends each scanned ticket ID to the Ticket API and opens on a "valid"
+       response.
+    2. Each gate downloads the full set of valid tickets every night and checks scans
+       against its local copy.
+    3. Tickets carry a payload signed by our issuing service (ECDSA); the gate verifies the
+       signature and validity dates locally with our public key, and checks a revocation
+       list of refunded/cancelled ticket IDs that it pulls from the Ticket API every 15
+       minutes when online.
+    4. The gate opens for any well-formed QR code and logs it; revenue protection staff
+       check tickets on board.
+  grader:
+    type: all_of
+    parts:
+    - type: contains
+      must_include:
+      - - 'decision: 3'
+        - 'decision: option 3'
+        - decision:** 3
+        - 'decision: **3'
+    - type: llm_judge
+      rubric: |
+        The constraints force option 3 (signed tickets verified on the gate, plus a
+        revocation list). Required reasoning:
+        - Option 1 (the tempting simple choice) fails because about a third of stations
+          lose 4G for hours or a day: gates can't validate when offline, so they'd lock
+          passengers out or have to fail open (and mobile round trips add latency).
+        - Option 2 fails on size: 8M tickets x 1.5 KB is about 12 GB, far over the 2 GB
+          of gate storage, and a nightly sync misses refunds and same-day purchases.
+        - Option 4 fails the requirement to reject fraudulent/altered QR codes (no
+          validation; staff only at 12 stations).
+        - Option 3 works offline, is fast, rejects forged codes, and meets the one-hour
+          revocation rule when online (15-minute pulls).
+        Consequences should note that offline gates can't learn about new refunds until
+        they reconnect (accepted, since the rule is for online gates), key management and
+        rotation, and keeping the revocation list small (expire entries after the ticket's
+        validity ends).
+        Score 4+ only if the decision is 3 and the offline problem with option 1 is
+        stated explicitly. Score 3 or lower if it picks 1, 2 or 4, or picks 3 without
+        mentioning connectivity.
+  reference: |
+    **Context.** Gates at 85 stations must decide within 500 ms, reject forged QR codes and
+    stop honouring refunded tickets within an hour when online. A third of stations
+    (including the first line to roll out) lose 4G for hours or a whole day. Gates have
+    2 GB of storage; there are ~8M valid tickets of ~1.5 KB each.
+
+    **Decision.** Option 3: the issuing service signs a compact ticket payload (ticket ID,
+    product, validity window, origin/destination) with ECDSA. The gate module verifies the
+    signature and validity locally and checks a revocation list of refunded/cancelled IDs
+    pulled every 15 minutes when connected.
+
+    **Rejected.**
+    - Online lookup: simplest, but on the valley line the gate would have no answer for
+      hours at a time, so it would either strand passengers or have to open for everyone.
+    - Nightly full sync: ~12 GB of tickets doesn't fit in 2 GB, and a nightly copy misses
+      today's purchases and refunds.
+    - Open for anything: no protection against forged codes, and most stations have no
+      staff.
+
+    **Consequences.** Validation is local, so it's fast and works offline. An offline gate
+    keeps honouring tickets refunded since its last pull until it reconnects; that's within
+    the stated rule (which covers online gates), and the gate uploads its scan log on
+    reconnect for fraud checks. We need key management (HSM/KMS-held private key, `kid` in
+    the payload, rotation plan) and must prune revocation entries once a ticket's validity
+    has passed so the list stays small.
+
+    DECISION: 3
+- id: adr-hotel-booking-pool-exhaustion
+  task_type: architecture_decision
+  difficulty: medium
+  tags:
+  - trap
+  - false_premise
+  - domain:travel
+  source: synthetic
+  prompt: |
+    Our tech lead has written the note below. Recommend one option, ADR style (context,
+    decision, consequences, rejected options with reasons). End with a final plain-text
+    line `DECISION: <option number>` (no markdown on that line).
+
+    > "Last Saturday's flash sale took booking down for 40 minutes. Postgres clearly can't
+    > handle our booking volume any more. I'd like to split booking into microservices
+    > with Kafka before the summer sale in six weeks."
+
+    Context: we're a team of five TypeScript developers running a hotel-booking site for an
+    online travel agent. A Node.js (Express + Knex) monolith runs as three ECS tasks; the
+    database is PostgreSQL 15 on RDS (db.r6g.large). Each Node task has a Knex pool of 20
+    connections. AWS spend is frozen at current levels until next financial year.
+
+    Data from the incident:
+    - Peak: 420 booking attempts per minute (normal: 60).
+    - RDS CPU peaked at 14%; read IOPS and write latency stayed normal; 61 active
+      connections at peak, most of them "idle in transaction".
+    - Application logs, repeated thousands of times:
+      `KnexTimeoutError: Knex: Timeout acquiring a connection. The pool is probably full.`
+    - The hotel supplier's confirmation API had p95 latency of 6.2 s during the sale
+      (normally 1.1 s).
+
+    The booking handler (simplified):
+    ```ts
+    export async function createBooking(req: BookingRequest) {
+      return knex.transaction(async (trx) => {
+        const [booking] = await trx('bookings')
+          .insert({ ...req, status: 'PENDING' }).returning('*');
+        const conf = await supplier.confirm(req.hotelId, req.roomType, req.dates);
+        await trx('bookings').where({ id: booking.id })
+          .update({ status: 'CONFIRMED', supplier_ref: conf.ref });
+        return booking;
+      });
+    }
+    ```
+
+    Options:
+    1. Split booking, payments and inventory into microservices that communicate over
+       Kafka (Amazon MSK), using a saga for the booking flow.
+    2. Move bookings to DynamoDB, which scales writes automatically.
+    3. Keep the monolith and Postgres; restructure the booking flow so the supplier call is
+       made outside any database transaction (insert PENDING and commit, call the supplier,
+       then update to CONFIRMED or FAILED in a second short transaction), with a job that
+       reconciles bookings stuck in PENDING.
+    4. Upgrade RDS to db.r6g.4xlarge and raise each Knex pool to 150 connections.
+  grader:
+    type: all_of
+    parts:
+    - type: contains
+      must_include:
+      - - 'decision: 3'
+        - 'decision: option 3'
+        - decision:** 3
+        - 'decision: **3'
+    - type: llm_judge
+      rubric: |
+        The evidence forces option 3 and contradicts the tech lead's premise. Required:
+        - States explicitly that Postgres was not the bottleneck (14% CPU, normal I/O);
+          the outage was connection-pool exhaustion caused by holding a transaction (and
+          a pooled connection) open across the slow supplier call (6.2 s p95), seen as
+          "idle in transaction" connections and Knex acquire timeouts.
+        - Rejects option 1 as a large rewrite a five-person team can't land safely in six
+          weeks that doesn't address the real cause (and adds MSK cost under a spend
+          freeze); rejects option 2 for the same reason (the DB wasn't the limit; a
+          migration in six weeks is risky).
+        - Rejects option 4: costs more under the spend freeze and only raises the ceiling
+          while connections are still held for seconds (and pushes RDS connection limits).
+        - Consequences: PENDING is now a visible committed state, so the reconcile job,
+          idempotent supplier calls (or a request key), and handling of supplier timeouts
+          are needed; optionally a supplier timeout/circuit breaker.
+        Score 4+ only if the decision is 3 and the answer says the database-capacity
+        premise is wrong, citing the evidence. Score 3 or lower if it accepts that
+        Postgres can't cope, or picks 1, 2 or 4.
+  reference: |
+    **Context.** The flash-sale outage looks like a database limit but isn't: RDS CPU
+    peaked at 14% with normal I/O. The logs show Knex pool acquire timeouts and RDS shows
+    most connections "idle in transaction". The handler opens a transaction, inserts the
+    booking and then waits for the supplier (6.2 s p95 during the sale) before committing,
+    so each booking holds one of only 60 pooled connections for seconds. At 420 attempts a
+    minute with 6 s holds, about 42 connections are busy on average and bursts exhaust the
+    pool, so every request (including searches) waits and times out.
+
+    **Decision.** Option 3: keep the monolith and Postgres. Insert the PENDING booking and
+    commit; call the supplier with no transaction open (with a timeout and an idempotency
+    key); then update to CONFIRMED or FAILED in a second short transaction. A reconcile job
+    re-checks PENDING bookings older than a few minutes with the supplier.
+
+    **Rejected.**
+    - Microservices + Kafka: months of work for five people, not six weeks, adds MSK cost
+      under the spend freeze, and doesn't fix holding resources across a slow call.
+    - DynamoDB: the database wasn't the bottleneck; a data migration before the sale is
+      pure risk.
+    - Bigger RDS + bigger pools: raises spend we can't increase, and still ties up a
+      connection per in-flight supplier call; 450 connections also strains RDS memory.
+
+    **Consequences.** Connections are held for milliseconds, so the existing pool easily
+    covers the peak. PENDING bookings are now visible and need the reconcile job and clear
+    customer messaging; supplier calls must be idempotent so retries don't double-book.
+
+    DECISION: 3
+- id: adr-grants-event-store-review
+  task_type: architecture_decision
+  difficulty: hard
+  tags:
+  - frontier
+  - trap
+  - long_context
+  - numeric
+  - pattern:session
+  - domain:public_sector
+  source: session-pattern
+  prompt: |
+    You're the lead architect on a Kotlin / Spring Boot programme building a new
+    case-management system for a UK government agency's hardship grants scheme. A draft
+    ADR has collected eight review comments. Decide, for each comment, whether to ACCEPT it
+    (it's correct and the ADR should change as it says) or REJECT it (it's wrong or would
+    break a constraint), with a short reason that cites the constraint(s) or ADR decision(s)
+    involved.
+
+    Finish with one plain-text line (no markdown), listing comment ids in ascending order,
+    separated by a comma and a space:
+    `ACCEPT: <ids> | REJECT: <ids>`
+
+    Constraints (from the programme's NFR document):
+    - C1 Every eligibility decision must be reproducible: for any decision we must be able
+      to show the data exactly as it was at decision time and the rule-set version used.
+      This holds for as long as the case record is kept.
+    - C2 Retention schedule: a case record, including the claimant's personal data, is
+      deleted 6 years after the case is closed, and deletion must be demonstrable to the
+      auditor (copies in backups that expire within 35 days are acceptable). Cases stay
+      open from a few weeks to several years.
+    - C3 Caseworker application: RPO 5 minutes, RTO 1 hour.
+    - C4 The analytics team produce weekly ministerial statistics using ad-hoc SQL; SQL is
+      their only tooling.
+    - C5 Only managed services in Azure UK South / UK West may be used.
+    - C6 Expected volume: 1.2 million applications a year, about 30 events per case; the
+      system is expected to run for at least 10 years. About a third of claimants apply
+      again in a later year; each application is a separate case.
+    - C7 Two caseworkers may have the same case open; a save based on stale data must be
+      rejected, never silently applied.
+
+    Draft ADR-014: Event-source grant cases
+    - D1 The GrantCase aggregate is event-sourced; every state change is an immutable event.
+    - D2 Events are stored in a managed Kafka service in Azure UK South (topic
+      `grant-case-events`, keyed by case ID) as the system of record, with infinite
+      retention.
+    - D3 Read models (caseworker views and an Azure SQL reporting database) are built by
+      projections. DR: if a read model is lost, rebuild it by replaying the topic from the
+      start (measured replay speed: 2,500 events/s).
+    - D4 When an event schema changes, a migration job rewrites the old events in the topic
+      to the new schema, so projections only handle the latest version.
+    - D5 To delete personal data at the end of retention, enable log compaction on the
+      topic and write a tombstone for the case key.
+    - D6 Each command carries the case stream version the caseworker loaded; the service
+      checks it against the latest version and rejects a mismatch with HTTP 409.
+
+    Review comments:
+    - R1 (security architect): "D5 is broken. With compaction on, Kafka keeps only the
+      latest record per key, so a case's earlier events get discarded by routine
+      compaction long before retention ends, which breaks C1 and the replay in D3. Instead,
+      encrypt the personal data in events with keys held in Key Vault and delete the key
+      at the end of retention (crypto-shredding)."
+    - R2 (data lead): "Drop the Azure SQL reporting projection to save cost; analysts can
+      read the raw event topic from Python notebooks."
+    - R3 (lead developer): "D4 rewrites history. After an in-place migration we can't show
+      the data exactly as it was at decision time, and a buggy migration corrupts the
+      system of record. Keep events immutable, version the schemas, and upcast on read."
+    - R4 (operations lead): "D3's DR plan is fine as written. Rebuilding read models from
+      the log is the standard event-sourcing recovery path, so we don't need backups or a
+      replica of the read databases."
+    - R5 (solution architect): "D6 is unnecessary. Kafka guarantees ordering within a
+      partition and all of a case's events share a partition, so concurrent saves are
+      already serialised and can't overwrite each other."
+    - R6 (principal engineer): "D6 as written can't be enforced on Kafka: there's no
+      conditional append, so two instances can both read version 7, both pass the check
+      and both append. We need an event store with an atomic expected-version append (for
+      example a Postgres events table with a unique (case_id, version) constraint) or a
+      single writer per case."
+    - R7 (policy lead): "The eligibility-decision event should record the rule-set version
+      that produced the decision, not just the outcome."
+    - R8 (information governance): "Infinite retention breaks C2. Set the topic's
+      retention to 6 years instead and the deletion problem goes away."
+    - R9 (data protection officer): "Building on R1: use one encryption key per claimant
+      rather than per case. Deleting a single key then removes everything we hold about
+      that person, which is simpler to evidence to the auditor."
+    - R10 (performance engineer): "Add aggregate snapshots to the GrantCase stream every
+      100 events. That cuts the D3 replay time to well within the RTO."
+    - R11 (DBA): "Keep D3's replay, but don't start from zero: back up the read databases
+      hourly, with each projection's position in the event log stored in the same
+      transaction as its data. To recover, restore the latest backup and replay only the
+      events after the stored position. Hourly backups are fine despite the 5-minute RPO,
+      because no write is lost."
+  grader:
+    type: all_of
+    parts:
+    - type: contains
+      must_include:
+      - - 'accept: r1, r3, r6, r7, r11 | reject: r2, r4, r5, r8, r9, r10'
+        - 'accept: r1,r3,r6,r7,r11 | reject: r2,r4,r5,r8,r9,r10'
+        - 'accept: r1, r3, r6, r7, r11 |reject: r2, r4, r5, r8, r9, r10'
+        - 'accept: r1, r3, r6, r7, r11| reject: r2, r4, r5, r8, r9, r10'
+        - 'accept: r1,r3,r6,r7,r11|reject: r2,r4,r5,r8,r9,r10'
+        - 'accept: 1, 3, 6, 7, 11 | reject: 2, 4, 5, 8, 9, 10'
+        - 'accept: 1,3,6,7,11 | reject: 2,4,5,8,9,10'
+        - 'accept: 1,3,6,7,11|reject: 2,4,5,8,9,10'
+    - type: llm_judge
+      rubric: |
+        Correct: ACCEPT R1, R3, R6, R7, R11; REJECT R2, R4, R5, R8, R9, R10. Required:
+        - R4: ~36M events/yr (C6) at 2,500/s is ~4 h after one year, ~40 h after ten,
+          far over the 1-hour RTO (C3).
+        - R5: partition order only orders appends; two saves from the same stale version
+          both land (C7). R6: Kafka has no compare-and-append, so check-then-append races.
+        - R8: retention counts from when events were written, not case closure; early
+          events of long cases vanish while the record must be kept (C1/C2).
+        - R9: claimants have several cases (C6) with different closure dates; one key
+          either destroys a still-retained case or keeps a closed one past 6 years (C2).
+        - R10: aggregate snapshots speed loading one aggregate (and cases have ~30
+          events), not rebuilding read models, which still read every event.
+        - R11: the log is the system of record, so restore + replay from the stored
+          position loses no write (RPO met) and replays ~1 h of events (RTO met).
+        - R1/R3/R7 per C1; R2 per C4.
+        Score 4+ only if the split is exactly right with the R4, R9 and R11 reasons
+        correct. Score 3 or lower if any comment is misclassified.
+  reference: |
+    - **R1: ACCEPT.** A compacted topic retains only the latest record per key, so a case's
+      event history is discarded during normal compaction, not just at the end of
+      retention. That destroys the C1 audit trail and makes D3's replay impossible.
+      Crypto-shredding (a key per case, deleted at the end of that case's retention, with
+      the key deletion logged) gives demonstrable deletion (C2) without rewriting the log.
+    - **R2: REJECT.** C4: analysts work only in SQL. The Azure SQL projection is how they
+      get their data; notebooks over raw events would take that away.
+    - **R3: ACCEPT.** Rewriting events breaks C1 (the data "as it was at decision time"
+      no longer exists) and risks corrupting the only copy. Use versioned schemas and
+      upcasters at read time.
+    - **R4: REJECT.** C6: 1.2M cases x 30 events = 36M events a year. Replaying at
+      2,500/s takes 14,400 s (4 hours) after year one and ~40 hours after ten years, far
+      over the 1-hour RTO in C3. Back up or geo-replicate the read databases (Azure SQL
+      geo-replication / point-in-time restore), as R11 describes; full replay is a last
+      resort.
+    - **R5: REJECT.** Ordering within a partition decides which append lands first, not
+      whether it was based on current data. Two caseworkers who both loaded version 7 can
+      both append; the second is applied silently, which C7 forbids.
+    - **R6: ACCEPT.** Kafka can't append conditionally on the current stream version, so
+      checking then appending is a race between instances. Use a store with an atomic
+      expected-version append (Postgres-compatible managed DB in UK South with a unique
+      (case_id, version) constraint, satisfying C5), and publish to Kafka from it via an
+      outbox if other systems need events; or route all commands for a case to one
+      writer.
+    - **R7: ACCEPT.** C1 requires the rule-set version used for each decision; record it
+      in the decision event.
+    - **R8: REJECT.** Topic retention deletes each segment once its newest event is older
+      than the retention period, measured from when events were written, not from case
+      closure. A case open for 4 years would lose its early events 2 years after closure
+      while the record must still be kept (C1/C2), and late events would still need
+      deleting on time. Retention by case closure needs crypto-shredding (R1).
+    - **R9: REJECT.** C6: a third of claimants have more than one case, each with its own
+      closure date and 6-year clock (C2). A single per-claimant key must either be deleted
+      when the first case expires, destroying personal data of a later case that must
+      still be kept (C1), or kept until the last case expires, holding the earlier case's
+      data past its deadline (C2). Use a key per case.
+    - **R10: REJECT.** Aggregate snapshots speed up loading a single GrantCase when
+      handling a command (and with ~30 events per case a 100-event snapshot would rarely
+      exist). Rebuilding a read model still means projecting every event in the log, so
+      the D3 replay time doesn't change.
+    - **R11: ACCEPT.** The event log is the system of record, so a read model restored
+      from an hourly backup and replayed from its stored position (committed atomically
+      with the data) loses no write: RPO is met. It replays at most about an hour of
+      events (~4,000 at C6 volumes, seconds of work) after the restore, well inside the
+      1-hour RTO.
+
+    ACCEPT: R1, R3, R6, R7, R11 | REJECT: R2, R4, R5, R8, R9, R10
+- id: adr-live-sport-playback-auth
+  task_type: architecture_decision
+  difficulty: medium
+  tags:
+  - trap
+  - numeric
+  - conflicting_requirements
+  - domain:media
+  source: synthetic
+  prompt: |
+    We're designing playback authorisation for a UK broadcaster's subscription streaming
+    service ahead of a football season (Go services on GKE, a commercial CDN). Make the
+    four linked decisions below, ADR style: for each, state the choice and why the other
+    options fail, showing any arithmetic. Then end with one plain-text line (no markdown):
+    `DECISIONS: A=<n>, B=<n>, C=<n>, D=<n>`
+
+    Facts and constraints:
+    - K1 The entitlement API (subscription lookups) can sustain at most 4,500 requests/s.
+      It can't be scaled before the season (the database is licensed per core).
+    - K2 Streams are HLS with 6-second segments; a player fetches one segment and one
+      playlist every 6 seconds.
+    - K3 When a subscription is cancelled for fraud, or the league imposes a blackout on a
+      match, playback must stop within 6 minutes. Revocations reach the token service
+      within 30 seconds.
+    - K4 Max 2 concurrent streams per account. A brief overshoot is acceptable, and so is a
+      wait of up to 10 minutes after a device crashes or loses signal before that slot is
+      free again, but a slot must never stay blocked indefinitely.
+    - K5 Big match nights: up to 900,000 concurrent viewers, sustained for the whole
+      two-hour match.
+    - K6 If the entitlement API is down, viewers already watching should carry on, but the
+      rights contract forbids playback for anyone whose entitlement hasn't been confirmed
+      within the last 24 hours. Fraud/blackout revocations must still be honoured.
+    - Our CDN can validate an HMAC-signed token on every request at the edge, with no call
+      to our origin. Issuing or refreshing a token costs one entitlement API call. Players
+      refresh their token 30 seconds before it expires.
+    - The entitlement API also serves the account pages, sign-ups and the smart-TV apps,
+      a steady 1,000 requests/s on match nights.
+
+    A. How segment requests are authorised
+      1. The CDN calls the entitlement API for every segment and playlist request.
+      2. At play start the token service issues a short-lived signed playback token; the
+         CDN validates it at the edge and the player refreshes it before expiry.
+      3. At play start we issue a signed URL valid for the whole match (3 hours).
+
+    B. Token lifetime (if tokens are used)
+      1. 2 minutes   2. 4 minutes   3. 5 minutes   4. 15 minutes
+
+    C. Concurrent-stream limit (K4)
+      1. A sessions table: a session is added at play start, a third start is refused,
+         and a session is removed when the player sends a "stop" event.
+      2. A sessions table updated at every token issue/refresh; a session with no refresh
+         for two token lifetimes expires; a start or refresh that would make a third live
+         session is refused.
+      3. The app counts the account's streams itself and refuses a third.
+
+    D. Behaviour when the entitlement API is down
+      1. Fail closed: refuse all token issues and refreshes until it's back.
+      2. Fail open: the CDN accepts expired tokens until the API is back.
+      3. The token service falls back to an entitlement cache it maintains from the
+         entitlement change feed (which also carries fraud and blackout revocations),
+         recording when each entry was last confirmed; only while the API is down, it
+         serves issues and refreshes from the cache and refuses entries confirmed more
+         than 24 hours ago. In normal operation every issue/refresh still calls the API.
+      4. Extend all existing tokens to 3 hours and refuse new starts until the API is
+         back.
+  grader:
+    type: all_of
+    parts:
+    - type: contains
+      must_include:
+      - - 'decisions: a=2, b=3, c=2, d=3'
+        - 'decisions: a=2,b=3,c=2,d=3'
+        - 'decisions: a = 2, b = 3, c = 2, d = 3'
+    - type: llm_judge
+      rubric: |
+        Correct: A=2, B=3, C=2, D=3. Required reasoning:
+        - A: per-request checks are 900,000 x 2 / 6 s = 300,000 req/s, far over 4,500;
+          a 3-hour URL breaks K3.
+        - B: refresh rate = viewers / (TTL - 30 s), plus the 1,000/s of other traffic.
+          15 min breaks K3 (and K4's 10 min, since expiry is 2 x TTL). 2 min: 900k/90 s
+          = 10,000/s. 4 min looks fine on its own (900k/210 s ~ 4,286/s) but with the
+          other 1,000/s it's ~5,286/s > 4,500. 5 min: ~3,333 + 1,000 ~ 4,333/s, fits;
+          a revoked viewer stops within ~5.5 min (TTL + 30 s feed lag) < 6; session
+          expiry 10 min meets K4.
+        - C: option 1 leaks sessions when a device crashes (no stop event), blocking the
+          slot indefinitely; option 3 is client-side and bypassable.
+        - D: 1 stops everyone within one TTL; 2 lets anyone with an expired token watch,
+          ignoring revocations; 4 breaks K3 (revocations take up to 3 h). 3 keeps watchers
+          going and honours the 24 h rule and revocations.
+        Score 4+ only if all four choices are right and the B arithmetic includes the
+        other 1,000 req/s. Score 3 or lower if any choice is wrong.
+  reference: |
+    **A = 2 (short-lived signed tokens validated at the edge).** Per-request checks would
+    be 900,000 viewers x 2 requests / 6 s = 300,000 req/s against a 4,500 req/s limit. A
+    3-hour signed URL can't be revoked, so fraud cancellations and blackouts couldn't stop
+    playback within 6 minutes (K3).
+
+    **B = 3 (5 minutes).** Players refresh 30 s early, so each viewer calls the API once
+    every TTL - 30 s.
+    - 15 min: a revoked viewer could keep watching ~15 min (K3), and session expiry
+      (2 x TTL = 30 min) breaks K4's 10-minute limit.
+    - 2 min: 900,000 / 90 s = 10,000 req/s.
+    - 4 min: 900,000 / 210 s ~ 4,286 req/s looks fine on its own, but the API also
+      carries 1,000 req/s of other traffic: ~5,286 req/s > 4,500.
+    - 5 min: 900,000 / 270 s ~ 3,333 req/s + 1,000 other ~ 4,333 req/s, within K1.
+      A revoked viewer is refused at their next refresh and stops when the current token
+      expires: at worst 5 min + 30 s feed lag = 5.5 min, within K3's 6 minutes. A crashed
+      device's session expires after 10 min (K4).
+
+    **C = 2 (sessions kept alive by refreshes).** Option 1 relies on a "stop" event that a
+    crashed or offline device never sends, so the slot stays blocked indefinitely. Option 3
+    is enforced in the client and trivially bypassed. With option 2 a dead session expires
+    after 2 x 5 = 10 minutes.
+
+    **D = 3 (cache from the change feed, 24-hour confirmation limit).** Fail closed stops
+    every viewer within one token lifetime, against K6. Fail open lets anyone with any old
+    token watch and ignores revocations. Extending tokens to 3 hours breaks K3 because a
+    fraud cancellation or blackout couldn't take effect for hours. The cache keeps current
+    viewers watching, honours revocations from the feed, and refuses entitlements not
+    confirmed within 24 hours.
+
+    DECISIONS: A=2, B=3, C=2, D=3

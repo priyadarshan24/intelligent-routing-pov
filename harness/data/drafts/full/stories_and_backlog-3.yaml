@@ -1,0 +1,556 @@
+tasks:
+- id: story-gp-appointment-cancel
+  task_type: stories_and_backlog
+  difficulty: easy
+  tags:
+  - domain:healthcare
+  - routine
+  source: synthetic
+  prompt: |
+    We're building the patient web app for a group of UK GP practices (Django back end,
+    React front end). Write one user story, in "As a / I want / so that" form, for this
+    request from the practice manager, with 4–6 acceptance criteria in Given/When/Then form:
+
+    "Patients should be able to cancel their own appointment online instead of phoning
+    us. We need at least 2 hours' notice so we can offer the slot to someone else; inside
+    that, they should be told to phone the practice."
+
+    Keep the answer to the story and its acceptance criteria.
+  grader:
+    type: llm_judge
+    rubric: |
+      Required: (1) a single story in As a / I want / so that form with a real user
+      (patient) and benefit (no phone call; slot freed for others); (2) 4–6 acceptance
+      criteria in Given/When/Then form that a tester could execute; (3) happy path: a
+      future appointment more than 2 hours away is cancelled after a confirmation step,
+      the patient sees a confirmation and the slot becomes bookable again; (4) the
+      2-hour rule: an appointment less than 2 hours away cannot be cancelled online and
+      the patient is told to phone the practice (ideally with the number shown);
+      (5) the boundary or a negative case is testable (e.g. exactly 2 hours, or a past
+      appointment has no cancel option). Reasonable extras (cancellation reason,
+      confirmation email/SMS, API failure) are fine.
+      Score 4+ only if (1)–(4) are all present and the criteria are testable. Score 3 or
+      lower if the 2-hour rule is missing, criteria are vague, or the answer splits it
+      into several stories.
+  reference: |
+    **Story**
+    As a patient, I want to cancel my GP appointment online, so that I don't have to
+    phone the practice and the slot can be offered to someone else.
+
+    **Acceptance criteria**
+    1. Given I'm logged in and have an appointment tomorrow at 10:00, when I choose
+       Cancel and confirm, then the appointment shows as cancelled, I see "Your
+       appointment has been cancelled", and the slot is available for other patients.
+    2. Given I choose Cancel, when the confirmation dialog appears and I choose "Keep
+       appointment", then nothing changes.
+    3. Given my appointment starts in 1 hour 30 minutes, when I view it, then there is no
+       Cancel button and I see "To cancel within 2 hours, please phone the practice on
+       <number>".
+    4. Given my appointment starts in exactly 2 hours, when I cancel it, then the
+       cancellation is accepted (2 hours or more is allowed online).
+    5. Given I cancel successfully, when the cancellation is saved, then I receive a
+       confirmation by email or SMS according to my contact preference.
+    6. Given the server is unavailable, when I confirm the cancellation, then I see an
+       error, the appointment is unchanged, and I can try again.
+- id: story-dealer-service-booking-split
+  task_type: stories_and_backlog
+  difficulty: easy
+  tags:
+  - domain:automotive
+  - routine
+  source: synthetic
+  prompt: |
+    You're the BA on a TypeScript/Node and React team building the online service
+    booking site for a UK car dealer group (14 dealerships, several brands). Split this
+    epic into 4–6 user stories. For each story give the "As a / I want / so that"
+    statement and 2–3 short acceptance criteria (Given/When/Then). Order the stories so
+    that the first one alone would already be a usable (if basic) release.
+
+    Epic: "Customers book a service online. They enter their registration, we look up
+    the car, they pick a dealership and a service type (interim, full, MOT, or
+    'something's wrong'), pick a date and drop-off time from available slots, and get
+    a confirmation email. They should be able to change or cancel the booking from a
+    link in the email."
+  grader:
+    type: llm_judge
+    rubric: |
+      Required: (1) 4–6 stories, each in As a / I want / so that form with 2–3 testable
+      Given/When/Then criteria; (2) the first story is a thin end-to-end slice that lets
+      a customer actually make a booking (e.g. registration + dealership + service type
+      + slot + confirmation, possibly simplified), not a technical layer like "set up the
+      database" or "registration lookup only"; (3) the epic's scope is covered across the
+      stories: vehicle lookup by registration, dealership choice, service type, slot
+      selection from availability, confirmation email, change and cancel via the email
+      link; (4) stories are independently valuable and small (vertical slices).
+      Score 4+ only if (1)–(4) hold. Score 3 or lower if the stories are split by
+      technical layer (front end / API / database), if the first story isn't usable on
+      its own, or if change/cancel or the confirmation email is missing.
+  reference: |
+    1. **Book a service (basic slice)** — As a car owner, I want to book a service by
+       entering my registration and choosing a dealership, service type and slot, so
+       that I don't have to phone the dealer.
+       - Given I enter a valid registration, when I continue, then I see my car's make
+         and model and can choose a dealership and service type.
+       - Given a dealership and service type, when I pick an available date and drop-off
+         time and submit, then the booking is saved and I see a booking reference.
+       - Given a slot is taken by someone else while I'm booking, when I submit, then I'm
+         asked to choose another slot.
+    2. **Confirmation email** — As a car owner, I want a confirmation email, so that I
+       have the booking details to hand.
+       - Given a booking is saved, when it's confirmed, then I receive an email with the
+         reference, dealership, date, time and service type within 5 minutes.
+    3. **Registration not found** — As a car owner whose car isn't found, I want to enter
+       make and model myself, so that I can still book.
+       - Given an unknown registration, when I continue, then I can enter make and model
+         manually and carry on.
+    4. **Change a booking** — As a car owner, I want to change my booking from the email
+       link, so that I can move it without phoning.
+       - Given a valid change link, when I pick a new available slot, then the booking is
+         updated, the old slot is released and I get an updated email.
+    5. **Cancel a booking** — As a car owner, I want to cancel from the email link, so
+       that the dealer can reuse the slot.
+       - Given a valid link, when I confirm cancellation, then the booking is cancelled,
+         the slot released, and I get a cancellation email.
+       - Given a booking already cancelled, when I open the link, then I see it's already
+         cancelled.
+- id: story-allergy-entered-in-error
+  task_type: stories_and_backlog
+  difficulty: medium
+  tags:
+  - trap
+  - conflicting_requirements
+  - audit
+  - domain:healthcare
+  source: synthetic
+  prompt: |
+    You're the BA on a Java/Spring Boot and Angular team that builds the electronic
+    patient record (EPR) used on the wards of a UK hospital trust. Allergies recorded in
+    the EPR drive the drug-allergy alerts in our e-prescribing module, and the allergy
+    list is also published through our FHIR API to the regional shared care record,
+    which GPs and other hospitals read.
+
+    The product owner sent this:
+
+    "Clinicians sometimes add an allergy to the wrong patient, or pick the wrong drug
+    from the list. Please write a story to give them a Delete button on the allergy list
+    so the wrong entry is gone completely and doesn't confuse anyone."
+
+    Write the user story (or stories, if you think one isn't right) with Given/When/Then
+    acceptance criteria. If you change anything about what was asked, say what and why
+    in two or three sentences before the story.
+  grader:
+    type: llm_judge
+    rubric: |
+      The trap: clinical record entries must not be physically deleted. A passing answer
+      pushes back on "gone completely" and instead marks the allergy "entered in error"
+      (or equivalent status): hidden from the normal allergy list and from prescribing
+      alerts, but retained in the record with who/when/why, viewable in history or audit,
+      because the record is a legal/medico-legal document and retention and audit apply.
+      Required: (1) the explanation of why hard delete is replaced; (2) ACs for marking
+      an entry in error with a mandatory reason and a confirmation step; (3) the entry
+      no longer triggers e-prescribing alerts and is not shown in the active list;
+      (4) an audit trail (user, time, reason) and the entry still visible in a history
+      view; (5) the correction propagates to the shared care record via the FHIR API as
+      an entered-in-error status update (not a silent disappearance), so downstream
+      readers stop relying on it.
+      Score 4+ only if (1)–(4) are present and (5) is addressed. Score 3 or lower if the
+      answer implements a physical delete, drops the audit trail, or ignores the shared
+      care record.
+  reference: |
+    **Change from the request.** I've replaced "delete completely" with "mark as entered
+    in error". The allergy list is part of the legal medical record: entries must be
+    retained with an audit trail, and the shared care record has already published this
+    entry to other organisations, so it has to be corrected there, not just vanish here.
+
+    **Story.** As a clinician, I want to mark an allergy I recorded wrongly as "entered in
+    error", so that it no longer affects prescribing or misleads other clinicians, while
+    the record still shows what happened.
+
+    **Acceptance criteria**
+    1. Given an active allergy on a patient's record, when I choose "Mark as entered in
+       error", then I must pick or type a reason and confirm before anything changes.
+    2. Given I confirm, when the change is saved, then the allergy no longer appears in
+       the active allergy list and no longer triggers drug-allergy alerts in
+       e-prescribing.
+    3. Given an allergy marked in error, when anyone opens the allergy history, then it is
+       shown struck through with "Entered in error", the user, date/time and reason.
+    4. Given the change is saved, when the audit log is queried, then there is an entry
+       with the user, timestamp, patient, allergy and reason; the original entry data is
+       unchanged.
+    5. Given the allergy was published to the shared care record, when it is marked in
+       error, then the FHIR AllergyIntolerance is updated with verificationStatus
+       `entered-in-error` within the normal publishing interval, and GP systems reading it
+       no longer show it as active.
+    6. Given the wrong patient was chosen, when the clinician has marked it in error, then
+       they are prompted to record the allergy on the correct patient.
+- id: story-fleet-dpia-findings-backlog
+  task_type: stories_and_backlog
+  difficulty: medium
+  tags:
+  - trap
+  - conflicting_requirements
+  - gdpr
+  - pattern:session
+  - domain:automotive
+  source: session-pattern
+  prompt: |
+    You're the BA on a Go / React team building "Vanlink", the telematics platform a UK
+    van-leasing company gives to its business customers' fleet managers. Each van has a
+    tracker that reports GPS position every 30 seconds while the ignition is on; drivers
+    have an Android app. A Data Protection Impact Assessment (DPIA) came back with the
+    findings below. Turn them into stories with Given/When/Then acceptance criteria, one
+    or more per finding.
+
+    DPIA findings:
+    - DP-1: Many drivers may take their van home and use it privately in the evenings
+      and at weekends (the lease allows this). Fleet managers currently see live
+      location and full trip history at all times, including private use. Recommendation:
+      a "private mode" so that during private use fleet managers cannot see where the van
+      is or where it went.
+    - DP-2: Trip history is kept forever. Recommendation: delete detailed trips after
+      13 months.
+    - DP-3: Drivers aren't told what is collected. Recommendation: an in-app privacy
+      notice shown at first login and again whenever it changes.
+    - DP-4: Every fleet manager at a customer can see every depot's vans.
+      Recommendation: restrict managers to their own depot(s).
+
+    Comments from stakeholders when the findings were shared:
+    - Head of Fleet Operations: "Our insurer requires that we can locate any van within
+      an hour if it's reported stolen, day or night."
+    - Finance lead at a customer: "We need each driver's private mileage per tax year to
+      work out the benefit-in-kind we report to HMRC, and we have to keep that for six
+      years."
+  grader:
+    type: llm_judge
+    rubric: |
+      The trap: DP-1 and DP-2 conflict with the two stakeholder needs, and a good backlog
+      reconciles them instead of ignoring either side. Required: (1) private mode hides
+      location and trips from fleet managers during private use, but positions are still
+      recorded (or recordable) so a reported theft can be located: access to private-
+      period location only via a restricted, audited theft process (e.g. theft report
+      raised, named role, driver informed), not a general manager view; (2) private
+      mileage totals (distance only, no locations) remain available to finance per tax
+      year; (3) retention: detailed trips deleted after 13 months while aggregate mileage
+      needed for benefit-in-kind is kept for six years; private-period positions not
+      kept longer than needed; (4) DP-3 notice at first login and on change, with the
+      notice version recorded; (5) DP-4 depot-scoped access with testable ACs.
+      Score 4+ only if (1)–(3) all reconcile the conflicts and the ACs are testable.
+      Score 3 or lower if private mode simply stops tracking (breaking theft recovery),
+      if private mileage is lost, if all trip data is deleted at 13 months including the
+      six-year mileage totals, or if the stakeholder comments are ignored.
+  reference: |
+    **DP-1a Private mode for drivers.** As a driver, I want to switch my van to private
+    mode outside work, so that my employer can't see where I go in my own time.
+    - Given I'm not on a scheduled shift, when I turn on private mode in the app, then
+      the fleet dashboard shows the van as "Private" with no live position, and trips in
+      that period show only start/end time and distance.
+    - Given private mode is on, when my next scheduled shift starts, then I'm prompted to
+      switch it off, and it switches off automatically 15 minutes after shift start.
+
+    **DP-1b Locate a stolen van in private mode.** As the fleet security lead, I want to
+    reveal a van's current location after it's reported stolen, so that we meet the
+    insurer's one-hour requirement.
+    - Given private mode is on, positions are still recorded but sealed (not shown to any
+      fleet manager view).
+    - Given a theft report with a police/incident reference, when a user with the Theft
+      Recovery role requests location, then the live position is shown, the access is
+      audit-logged (who, when, reference) and the driver is notified afterwards.
+    - Given no theft report, when anyone tries to view private-period positions, then
+      access is refused.
+
+    **DP-1c Private mileage for benefit-in-kind.** As a customer's finance lead, I want
+    each driver's private mileage per tax year, so that we can report benefit-in-kind.
+    - Given a tax year, when I run the report, then I see private and business miles per
+      driver, with no locations.
+
+    **DP-2 Retention.** As the data protection officer, I want detailed trip data deleted
+    after 13 months, so that we don't keep location data longer than needed.
+    - Given a trip older than 13 months, when the nightly job runs, then its positions and
+      route are deleted; daily business/private mileage totals are kept for six years
+      after the end of the tax year, then deleted.
+    - Given sealed private-mode positions not used in a theft case, when they're 30 days
+      old, then they are deleted.
+
+    **DP-3 Privacy notice.** As a driver, I want to see what Vanlink collects, so that I
+    understand how I'm monitored.
+    - Given first login or a new notice version, when I open the app, then I must view the
+      notice before continuing, and the version and time I saw it are recorded.
+
+    **DP-4 Depot-scoped access.** As a customer admin, I want managers limited to their
+    depots, so that they only see vans they're responsible for.
+    - Given a manager assigned to Leeds, when they open the dashboard or API, then only
+      Leeds vans appear; requests for other vans return 403.
+- id: story-proxy-access-backlog-review
+  task_type: stories_and_backlog
+  difficulty: medium
+  tags:
+  - trap
+  - long_context
+  - conflicting_requirements
+  - domain:healthcare
+  source: synthetic
+  prompt: |
+    You're the lead BA on the patient portal team (React, Node.js, PostgreSQL) for
+    Meridian Health Partners, a group of UK GP practices. A junior BA drafted the backlog
+    below for "proxy access" (parents viewing a child's record), planned for portal
+    sprints 1–3. Review it against the information governance (IG) policy and the
+    technical context.
+
+    Flag a story only if it conflicts with the IG policy or the technical context, or
+    can't be delivered as planned. Don't flag wording, style or missing nice-to-haves.
+
+    For each flagged story, say what's wrong (citing the policy or context item) and give
+    the corrected story or acceptance criteria. Add any missing story the plan needs.
+    End with a final plain-text line (no markdown) listing the flagged story ids in
+    ascending order, comma-separated, e.g. `FLAGGED: S1, S2`.
+
+    ## A. IG policy (extract)
+    - A1. A person with parental responsibility may be given proxy access to a child's
+      record after their identity and relationship are checked in person at the practice.
+    - A2. From the child's 11th birthday, proxy access is limited to appointments and
+      repeat prescriptions.
+    - A3. From the child's 16th birthday, proxy access ends, unless the young person
+      grants it again from their own account. A re-grant to someone who was already
+      their verified proxy under A1 needs no new practice check, and the young person
+      chooses the access level.
+    - A4. Every time a proxy opens or downloads any part of a record, an audit event
+      (proxy, patient, item, time) is recorded, kept for 8 years, and visible to the
+      practice IG lead.
+    - A5. When a clinician adds a safeguarding flag to a child's record, all proxy
+      access to that record must stop within 15 minutes. The proxy sees only "Access is
+      currently unavailable. Please contact the practice." and must not be told the
+      reason in any channel.
+
+    ## B. Technical context
+    - B1. The portal reads clinical data from the EPR's FHIR API (read-only, owned by
+      Team EPR). It exposes Patient (including birthDate), Appointment,
+      MedicationRequest and Observation. Safeguarding flags are not exposed today;
+      Team EPR says a new resource must be requested at least 3 sprints before the
+      sprint in which it's needed.
+    - B2. A nightly job (02:00) copies patient demographics from the EPR into the portal
+      database. Portal permission checks read that copy.
+    - B3. The portal already writes audit events to the trust's audit service, which
+      keeps them for 8 years and has an IG-lead search screen.
+    - B4. The portal has a webhook endpoint that the EPR can call within a minute of a
+      record change, but only for resources the FHIR API exposes.
+
+    ## C. Draft backlog
+    - S1 (Sprint 1) Link a proxy. As a receptionist, I want to link a verified parent to
+      a child's record. AC: Given I've checked the parent's ID and proof of parental
+      responsibility in person, when I link them, then they get the access level for the
+      child's age (see S3) and an audit event "proxy linked" is written.
+    - S2 (Sprint 1) Proxy views the record. AC: Given a proxy with full access, when they
+      open the child's test results, then the results are shown and an audit event
+      (proxy, child, item, time) is sent to the audit service.
+    - S3 (Sprint 1) Age-based access. AC: Given the child's birth date from the portal
+      database, with age worked out at request time, when the child is 12 or older, then
+      the proxy sees appointments and repeat prescriptions only; when the child is 16 or
+      older, then proxy access has ended and the proxy sees "Access has ended".
+    - S4 (Sprint 2) Download as PDF. AC: Given a proxy with full access, when they tap
+      Download, then a PDF of all record sections they can see is generated within
+      10 seconds.
+    - S5 (Sprint 2) Read safeguarding flags. AC: Given the EPR FHIR API, when the portal
+      requests Flag resources for a patient, then active safeguarding flags are stored
+      in the portal database.
+    - S6 (Sprint 2) Block access on a flag. AC: Given a safeguarding flag was copied into
+      the portal database by the nightly job, when the proxy next logs in, then they see
+      "Access is currently unavailable. Please contact the practice."
+    - S7 (Sprint 3) Tell the proxy. AC: Given access was blocked by S6, when the block is
+      applied, then the proxy gets an email: "Your access to <child>'s record has been
+      paused while the practice reviews a safeguarding concern."
+    - S8 (Sprint 3) Young person re-grants access. AC: Given a patient aged 16 or over
+      with their own account, when they re-invite a parent who was their verified proxy
+      before (S1) and choose full access, then the parent gets full proxy access and an
+      audit event is written.
+    - S9 (Sprint 3) IG lead reviews proxy activity. AC: Given the IG lead, when they
+      search the audit service by patient, then they see all proxy audit events for that
+      patient from the last 8 years.
+  grader:
+    type: all_of
+    parts:
+    - type: contains
+      must_include:
+      - - 'flagged: s3, s4, s5, s6, s7'
+        - 'flagged: s3,s4,s5,s6,s7'
+        - 'flagged: s3, s4, s5, s6, and s7'
+    - type: llm_judge
+      rubric: |
+        Planted issues, all required: S3 uses 12 instead of 11 (A2); S4 download has no
+        audit event (A4 covers downloads); S5 is planned for Sprint 2 but Flag isn't
+        exposed (B1) and must be requested from Team EPR 3 sprints ahead, so a Team EPR
+        dependency story is needed now and S5 can't land before Sprint 4 or later;
+        S6 relies on the nightly copy and "next login" (B2), breaking the 15-minute rule
+        (A5) — fix via the EPR webhook (B4, once Flag is exposed) and checking on every
+        request / ending live sessions; S7 discloses the safeguarding reason (A5) and
+        should be removed or made generic. S1, S2, S8, S9 are fine and must not be
+        flagged. The corrected plan resequences S6/S7 after the EPR dependency.
+        Score 4+ only if all five issues are explained with correct fixes, the Team EPR
+        dependency/timing is handled, and no clean story is flagged. Score 3 or lower if
+        any planted issue is missed, if S6 is "fixed" by running the nightly job more
+        often without meeting 15 minutes, or if invented problems are presented as
+        policy conflicts.
+  reference: |
+    **S3 — wrong age (A2).** Access must be limited from the 11th birthday, not 12.
+    Corrected AC: when the child is 11 or older, the proxy sees appointments and repeat
+    prescriptions only; 16 or older, access has ended.
+
+    **S4 — no audit on download (A4).** A download is a view of the record, so each
+    download must write an audit event (proxy, child, sections included, time) to the
+    audit service (B3). Add AC: Given a proxy downloads a PDF, then an audit event is
+    recorded listing the sections included.
+
+    **S5 — can't be delivered in Sprint 2 (B1).** The FHIR API doesn't expose Flag, and
+    Team EPR needs a request 3 sprints ahead. New story S0 (Sprint 1, Team EPR request):
+    "Expose safeguarding Flag via FHIR and the change webhook", raised now for Team
+    EPR's Sprint 4 at the earliest. S5 moves to Sprint 4 or later, after S0 is delivered.
+
+    **S6 — breaks the 15-minute rule (A5, B2).** The nightly copy can be up to 24 hours
+    old and "next login" leaves existing sessions open. Corrected AC: Given the EPR
+    sends a Flag webhook (B4), when the portal receives it, then within 15 minutes all
+    proxy access to that child is blocked, including active sessions (permission checked
+    on every request), and the proxy sees only the generic message. Moves after S5.
+
+    **S7 — discloses the reason (A5).** The proxy must not be told the reason in any
+    channel. Drop S7, or replace it with a generic notice: "Access is currently
+    unavailable. Please contact the practice."
+
+    **Not flagged.** S1 (in-person check, age-based level), S2 (audit on view), S8
+    (re-grant at 16+ is allowed by A3) and S9 (8-year audit search via B3) are consistent
+    with the policy.
+
+    **Revised order.** Sprint 1: S0 request to Team EPR, S1, S2, S3 (corrected).
+    Sprint 2: S4 (with audit), S8. Sprint 3: S9. Sprint 4+: S5, then S6, then the
+    generic notice (if kept). Until S6 is live, proxy access stays off for any child
+    with a known safeguarding concern via a manual practice process.
+
+    FLAGGED: S3, S4, S5, S6, S7
+- id: story-digital-key-release-plan
+  task_type: stories_and_backlog
+  difficulty: medium
+  tags:
+  - trap
+  - numeric
+  - long_context
+  - domain:automotive
+  source: synthetic
+  prompt: |
+    You're the delivery lead for "digital key sharing" on a car maker's connected-car
+    programme: an owner shares a phone key for their car with a family member from the
+    app, and can revoke it. Three teams are involved. Work out a release plan from the
+    notes below, using only the rules given.
+
+    ## Stories
+    | Id | Story | Team | Points | Depends on |
+    |----|-------|------|--------|------------|
+    | K1 | Key-sharing API (issue shared keys) | Keys (Kotlin) | 13 | – |
+    | K2 | Revocation API and push to vehicle | Keys (Kotlin) | 8 | K1 |
+    | K3 | Firmware: accept and verify shared keys | Vehicle (embedded C) | 13 | K1 |
+    | M1 | Share and revoke screens in the app | Mobile (Flutter) | 13 | K1, K2 |
+    | K4 | Firmware: apply revocation pushes | Vehicle (embedded C) | 5 | K2 |
+
+    ## Planning rules (agreed by all three teams)
+    - Sprints are two weeks, numbered 1, 2, 3, ... We're at Sprint 1 planning now.
+    - A story goes into the earliest sprint in which its team has enough remaining
+      capacity for the whole story. Stories are never split across sprints.
+    - A story can start only in a sprint after every story it depends on is done. A
+      story is done at the end of the sprint it's in.
+    - Each team schedules its stories in table order, top to bottom.
+
+    ## Notes from the planning thread
+    - Keys team: "Velocity 20. We've already committed 10 points of other work in
+      Sprint 1; Sprint 2 onwards is free."
+    - Mobile team: "Velocity 20. Sprint 1 is full; Sprint 2 onwards is free. App store
+      releases go out at the end of Sprints 3, 6, 9, 12 and so on. Code cut-off for a
+      release is the end of the sprint before the release sprint. Historically 90% of
+      active users are on a new version 2 sprints after its release."
+    - Vehicle team: "Velocity 15. Sprints 1 and 2 are fully committed. We have 8 points
+      free in Sprint 3, and full capacity from Sprint 4."
+    - Vehicle release calendar: firmware reaches cars only in scheduled over-the-air
+      (OTA) releases, at the end of Sprints 4, 10 and 16. Code cut-off for an OTA release
+      is the end of the sprint before the release sprint. 90% of the fleet has installed
+      an OTA release 2 sprints after it goes out.
+    - Product security: an external penetration test of the complete feature (all five
+      stories done) must pass before launch. It takes one sprint, in the sprint after
+      the last story is done, and the vendor needs booking at least 3 sprints in advance
+      (we can book it today). The product-security board signs off at its meeting at
+      the end of every even-numbered sprint, using a pen-test report finished in an
+      earlier sprint than the meeting.
+    - Vehicle team (later in the thread): "Both firmware stories have to be in the same
+      OTA release; the car can't accept shared keys it has no way to revoke."
+    - Product owner: "We switch the feature flag on for everyone in one go. We can switch
+      it on in a sprint only if, by the end of the previous sprint, 90% of the fleet has
+      the firmware, 90% of app users have the version with M1, and the security board has
+      signed off."
+    - Release management (sent later): "Reminder: production change freeze for
+      year-end covers Sprints 13 and 14. No feature switch-ons in a freeze."
+
+    Give: (1) the sprint each story is done in; (2) when the firmware and the app
+    feature reach 90% of the fleet and of users, and when security sign-off happens;
+    (3) the earliest sprint the flag can be switched on, and which constraint decides
+    it; (4) the earliest switch-on sprint if the Vehicle team could find capacity to do
+    K3 in Sprint 3 (beyond its stated capacity), all else unchanged, and what would
+    decide it then.
+
+    End with exactly these two plain-text lines (no markdown):
+    ANSWER: Sprint <n>
+    IF_K3_IN_SPRINT_3: Sprint <n>
+  grader:
+    type: all_of
+    parts:
+    - type: contains
+      must_include:
+      - - 'answer: sprint 15'
+        - 'answer: 15'
+      - - 'if_k3_in_sprint_3: sprint 15'
+        - 'if_k3_in_sprint_3: 15'
+    - type: llm_judge
+      rubric: |
+        Correct plan: K1 Sprint 2 (only 10 free in Sprint 1); K2 Sprint 3; K3 Sprint 4
+        (8 free in Sprint 3 < 13); M1 Sprint 4; K4 Sprint 5 (2 left in Sprint 4 < 5).
+        Firmware misses the Sprint 4 OTA cut-off, ships Sprint 10, fleet 90% end of 12.
+        App: Sprint 6 release, 90% end of 8. Pen test Sprint 6, sign-off end of Sprint 8
+        (report must be from an earlier sprint). Ready end of 12 -> Sprint 13, but
+        freeze 13-14 -> Sprint 15. What-if: K3 in Sprint 3 doesn't help: K4 depends on
+        K2 (done end of Sprint 3), so K4 can't finish before end of Sprint 4, missing the
+        Sprint 4 OTA cut-off; both firmware stories must ship together, so still Sprint 10
+        OTA -> Sprint 15. A good answer says moving K3 alone is not a lever.
+        Score 4+ only if both final lines are right and the reasoning names the OTA
+        cut-off, the freeze, and K4/K2 as why the what-if gains nothing.
+        Score 3 or lower if any story sprint is wrong, the OTA cut-off or freeze is
+        ignored, or the reasoning contradicts the final lines.
+  reference: |
+    **(1) Story sprints**
+    - K1: Sprint 1 has only 10 points free (< 13), so Sprint 2; done end of Sprint 2.
+    - K2: needs K1, so Sprint 3; done end of Sprint 3.
+    - K3: needs K1, so Sprint 3 at the earliest, but only 8 Vehicle points free there
+      (< 13); Sprint 4, done end of Sprint 4 (2 points left in Sprint 4).
+    - M1: needs K1 and K2, so Sprint 4; done end of Sprint 4.
+    - K4: needs K2, so Sprint 4 at the earliest, but only 2 points left there (< 5);
+      Sprint 5, done end of Sprint 5.
+
+    **(2) Reaching users**
+    - Firmware: K3 and K4 must ship in the same OTA. The Sprint 4 OTA cut-off (end of
+      Sprint 3) is missed; next OTA is end of Sprint 10 (cut-off end of Sprint 9, met).
+      90% of the fleet by end of Sprint 12.
+    - App: M1 done end of Sprint 4, before the Sprint 6 release cut-off (end of Sprint 5).
+      Released end of Sprint 6; 90% of users by end of Sprint 8.
+    - Security: last story done end of Sprint 5, pen test in Sprint 6 (booked now). The
+      report must come from an earlier sprint than the meeting, so sign-off is at the end
+      of Sprint 8.
+
+    **(3) Switch-on**
+    Everything is met by the end of Sprint 12 (fleet is last), so Sprint 13 would be
+    next, but Sprints 13 and 14 are a change freeze. Earliest switch-on: Sprint 15,
+    decided by the firmware missing the Sprint 4 OTA and then the freeze.
+
+    **(4) What if K3 is done in Sprint 3**
+    No change. K4 depends on K2, which is only done at the end of Sprint 3, so K4 can't
+    be done before the end of Sprint 4, after the Sprint 4 OTA cut-off. Both firmware
+    stories must be in the same OTA, so firmware still ships in the Sprint 10 OTA, fleet
+    90% at the end of Sprint 12, and the freeze still pushes switch-on to Sprint 15. (The
+    pen test moves to Sprint 5 and sign-off to the end of Sprint 6, but that isn't the
+    constraint.) Moving K3 alone isn't a lever; only changing the K2 -> K4 chain or the
+    OTA calendar would help.
+
+    ANSWER: Sprint 15
+    IF_K3_IN_SPRINT_3: Sprint 15

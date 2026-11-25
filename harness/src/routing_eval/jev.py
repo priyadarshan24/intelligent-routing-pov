@@ -142,19 +142,29 @@ class JevScorer:
 
 
 class JevPicker:
-    """``jev``: Jev picks the model itself, among our setups (label router, direct)."""
+    """``jev``: Jev picks the model itself, among our setups (label router, direct).
 
-    name = cache_name = "jev"
+    ``variant`` names the config section with the question: ``choice`` (cost-aware wording,
+    router ``jev``) or ``choice_neutral`` (correctness-first wording, router ``jev-neutral``).
+    Both offer the same models with the same descriptions; only the instruction differs.
+    Jev's probability for each model is kept in ``last_extra`` and saved with the label.
+    """
+
     direct = True
+    VARIANTS = {"choice": "jev", "choice_neutral": "jev-neutral"}
 
-    def __init__(self, client: JevClient | None = None):
+    def __init__(self, client: JevClient | None = None, variant: str = "choice"):
         self._client = client or JevClient()
-        spec = self._client.config["choice"]
+        spec = self._client.config[variant]
+        self.name = self.cache_name = self.VARIANTS[variant]
         self.models = list(spec["models"])
         self._question = {"model": {"type": "choice", "instructions": spec["instructions"],
                                     "criteria": spec["models"]}}
+        self.last_extra: dict = {}
 
     def label(self, task: Task) -> str:
         answer = self._client.ask(jev_messages(task.prompt, task.system), self._question)["model"]
         probs = level_probabilities(answer, self.models)
+        self.last_extra = {"jev_probs": {m: round(p, 4) for m, p in probs.items()},
+                           "jev_confidence": answer.get("confidence")}
         return answer["choice"] if answer.get("choice") in self.models else max(probs, key=probs.get)

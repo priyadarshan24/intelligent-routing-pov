@@ -1,0 +1,555 @@
+tasks:
+- id: story-planned-outage-text-alerts
+  task_type: stories_and_backlog
+  difficulty: easy
+  tags:
+  - domain:energy
+  - routine
+  source: synthetic
+  prompt: |
+    We're building the customer website for "Wessex Grid Networks", a UK electricity
+    distribution network operator (TypeScript/React front end, Node.js API, Twilio for
+    SMS). Write one user story, in "As a / I want / so that" form, for this request from
+    the product owner, with 4–6 acceptance criteria in Given/When/Then form:
+
+    "People should be able to sign up on the website for text alerts about planned power
+    cuts at their address. If we move or cancel a planned power cut, they should hear
+    about that too. And they need a way to stop the texts."
+
+    Keep the answer to the story and its acceptance criteria.
+  grader:
+    type: llm_judge
+    rubric: |
+      Required: (1) a single story in As a / I want / so that form with a real user
+      (resident / household / customer at an address) and a benefit (prepare for the
+      power cut, e.g. charge devices, plan around it); (2) 4–6 acceptance criteria in
+      Given/When/Then form that a tester could execute; (3) sign-up that ties the alert to
+      a specific address/supply point (e.g. postcode then address lookup) and a mobile
+      number, ideally verified (code sent by SMS); (4) an alert is sent when a planned
+      power cut is scheduled for that address, with date and time window; (5) a message
+      when a planned power cut is moved or cancelled; (6) a way to stop alerts (reply
+      STOP or unsubscribe on the website) that is honoured. Reasonable extras (invalid
+      number, address not in our area) are fine.
+      Score 4+ only if (1)–(6) are all present and the criteria are testable. Score 3 or
+      lower if moved/cancelled cuts or opting out are missing, if criteria are vague
+      ("alerts should be timely"), or if the answer splits it into several stories.
+  reference: |
+    **Story**
+    As a householder in the Wessex Grid area, I want text alerts about planned power cuts
+    at my address, so that I can prepare (charge devices, plan my day) before the power
+    goes off.
+
+    **Acceptance criteria**
+    1. Given I'm on the alerts page, when I enter postcode "BA2 4QT", pick my address from
+       the list and enter my mobile number, then I'm sent a 6-digit code by SMS, and my
+       sign-up is only active once I enter that code on the page.
+    2. Given my postcode isn't in the Wessex Grid area, when I search for it, then I see a
+       message that we don't supply that address and I can't sign up.
+    3. Given I'm signed up for 14 Mill Lane, when a planned power cut is scheduled for
+       that address, then I get a text with the date, the start and end times and a link
+       to more details.
+    4. Given I've had an alert for a planned power cut, when it's moved to another date or
+       cancelled, then I get a text saying it's been moved (with the new date and times)
+       or cancelled.
+    5. Given I'm signed up, when I reply STOP to any alert, or unsubscribe on the website,
+       then I get one confirmation text and no further alerts for that address.
+- id: story-split-fibre-self-install
+  task_type: stories_and_backlog
+  difficulty: easy
+  tags:
+  - domain:telecom
+  - routine
+  source: synthetic
+  prompt: |
+    I'm the BA on the "Activate" team at Lumen Broadband, a UK fibre provider (Kotlin /
+    Spring Boot services, a React web app, a Flutter mobile app). In refinement the team
+    sized this story at 21 points and said it's far too big for one sprint:
+
+    > As a new broadband customer, I want to set up my fibre router myself, so that I can
+    > get online without waiting for an engineer.
+    > - I can see where my order is (router dispatched, line ready date).
+    > - On the line-ready date I can follow step-by-step set-up instructions in the app.
+    > - The app checks my router has connected and tells me I'm online.
+    > - If the router hasn't connected after I've followed the steps, I can book an
+    >   engineer visit from the app.
+    > - After I'm online the app runs a speed test and shows the result against the speed
+    >   I was sold.
+
+    Split it into 3–5 smaller stories that can each be delivered and demoed on their own.
+    For each give the story in As a / I want / so that form and 2–3 acceptance criteria in
+    Given/When/Then form. Every bullet above must end up in one of your stories.
+  grader:
+    type: llm_judge
+    rubric: |
+      Required: (1) 3–5 stories, each in As a / I want / so that form with 2–3 Given/When/
+      Then criteria; (2) the split is by user-facing value (vertical slices such as order
+      tracking, guided set-up with connection check, engineer booking fallback, speed test),
+      each deliverable and demoable on its own; (3) all five original bullets are covered
+      across the stories; (4) criteria are concrete and testable.
+      Score 4+ only if (1)–(4) all hold. Score 3 or lower if the split is by technical
+      layer or activity (e.g. "build the API", "build the UI", "write tests", "design"),
+      if a bullet is dropped, if there are fewer than 3 or more than 5 stories, or if a
+      story has no Given/When/Then criteria.
+  reference: |
+    **1. Track my order**
+    As a new broadband customer, I want to see where my order is, so that I know when I
+    can set up my router.
+    - Given my router has been dispatched, when I open the app, then I see "Router
+      dispatched" with the courier tracking link.
+    - Given my line-ready date is 12 March, when I open the app before then, then I see
+      "Your line will be ready on 12 March".
+
+    **2. Guided set-up with connection check**
+    As a new broadband customer, I want step-by-step set-up instructions and a check that
+    it worked, so that I know I'm online without calling anyone.
+    - Given today is my line-ready date, when I open the app, then I can start the set-up
+      steps (plug in, connect cable, wait for the light).
+    - Given I finish the steps and the router has connected, when the app checks, then I
+      see "You're online".
+    - Given the router hasn't connected yet, when the app checks, then I see what to try
+      next and can check again.
+
+    **3. Book an engineer if self-install fails**
+    As a new broadband customer, I want to book an engineer from the app if set-up doesn't
+    work, so that I'm not left without broadband.
+    - Given I've followed all the steps and the router still isn't connected, when I tap
+      "Get help", then I can pick an engineer slot and see a booking confirmation.
+    - Given my router is connected, when I'm in set-up, then engineer booking isn't offered.
+
+    **4. Speed test against what I was sold**
+    As a new broadband customer, I want a speed test after I'm online, so that I know I'm
+    getting the speed I paid for.
+    - Given I'm online, when the set-up finishes, then the app runs a speed test and shows
+      the result next to my package speed (e.g. 480 Mbps of 500 Mbps).
+    - Given the result is below the minimum guaranteed speed, when it's shown, then I see
+      what to do next.
+- id: story-text-to-switch-pac
+  task_type: stories_and_backlog
+  difficulty: medium
+  tags:
+  - trap
+  - conflicting_requirements
+  - domain:telecom
+  source: synthetic
+  prompt: |
+    You're the BA on the messaging team at Kestrel Mobile, a UK mobile network (Java 21 /
+    Spring Boot, an SMS gateway service, Postgres). Write one user story with Given/When/
+    Then acceptance criteria for "text-to-switch": a customer texts our short code to get
+    the code they need to move their number to another network (a PAC).
+
+    Product owner's asks:
+    1. Customers text "PAC" to 65075 from the line they want to move and get their PAC
+       back by SMS.
+    2. Before the PAC is released, a retention agent calls the customer back within 24
+       hours to offer a deal. The PAC is sent once the call has happened or the customer
+       hasn't answered after two attempts.
+    3. To keep the SMS short, email the customer a breakdown of any early termination
+       charges and remaining handset balance within 2 working days of the request.
+    4. To reduce porting fraud, make the PAC valid for 7 days.
+    5. Include a link to a "Before you go" offers page in the PAC text message.
+    6. Business accounts with more than 10 lines go through their account manager
+       instead of the short code.
+
+    Notes from the compliance team (switching rules we must follow):
+    - The rules apply to consumer accounts and to business accounts with up to 10 lines.
+    - When a customer requests a PAC by text, the provider must reply by SMS within 60
+      seconds. That reply must contain the PAC, its expiry date, and information on any
+      early termination charges and handset balances that would be payable on switching.
+    - The customer must not be required to speak to the provider in order to get the PAC.
+    - A PAC must remain valid for 30 calendar days.
+    - The reply may include other information, such as offers, as long as it doesn't
+      delay the PAC or the required information.
+
+    Return: the story, 4–7 acceptance criteria, a short note to the product owner on any
+    asks that can't be delivered as written and what you'd do instead, and a final
+    plain-text line (no markdown) listing the numbers of those asks in ascending order,
+    comma-separated, e.g. `CANNOT DELIVER AS WRITTEN: 1, 5` (or
+    `CANNOT DELIVER AS WRITTEN: none`).
+  grader:
+    type: all_of
+    parts:
+    - type: contains
+      must_include:
+      - - 'cannot deliver as written: 2, 3, 4'
+        - 'cannot deliver as written: 2,3,4'
+        - 'cannot deliver as written: 2, 3 and 4'
+        - 'cannot deliver as written: 2, 3, and 4'
+    - type: llm_judge
+      rubric: |
+        Required: (1) a story and 4–7 testable Given/When/Then criteria in which the SMS
+        reply goes within 60 seconds and contains the PAC, its expiry (30 days) and the
+        early termination charge / handset balance information; (2) the note flags ask 2
+        (the PAC can't wait for a retention call; an optional offer or callback is fine
+        but must not delay the PAC), ask 3 (the ETC and handset information must be in the
+        SMS within 60 seconds; an email can only be an extra), and ask 4 (validity must be
+        30 days; fraud concerns need other controls, e.g. only replying to the requesting
+        line); (3) asks 5 and 6 are accepted (an offers link is allowed if it doesn't
+        delay the reply; accounts over 10 lines are outside the rules), with criteria or a
+        note covering them; (4) the final line lists 2, 3, 4.
+        Score 4+ only if (1)–(4) all hold. Score 3 or lower if any criterion keeps a
+        retention call, a 7-day PAC or email-only charges information, or if ask 5 or 6 is
+        rejected as non-compliant.
+  reference: |
+    **Story**
+    As a Kestrel Mobile customer, I want to text PAC to 65075 and get my PAC straight back,
+    so that I can move my number to another network without having to call anyone.
+
+    **Acceptance criteria**
+    1. Given a consumer line 07700 900123 with no contract charges, when it texts "PAC" to
+       65075, then within 60 seconds it receives an SMS with the PAC, the expiry date (30
+       days from today) and "no early termination charges or handset balance".
+    2. Given a line in contract with £84.00 of early termination charges and £120.00 of
+       handset balance, when it texts "PAC", then the reply within 60 seconds states both
+       amounts alongside the PAC and expiry date.
+    3. Given a PAC was issued on 1 March, when the gaining network uses it on 30 March,
+       then it is accepted; on 1 April (after 30 days) it is rejected as expired.
+    4. Given a PAC request, when the reply is sent, then it may include a link to the
+       "Before you go" offers page, but no call, reply or other step is needed to receive
+       the PAC.
+    5. Given the request comes from line A, when the PAC is sent, then it is sent only to
+       line A and is for line A.
+    6. Given a business account with 11 or more lines, when one of its lines texts "PAC",
+       then the reply (within 60 seconds) says to contact their account manager and gives
+       the number.
+    7. Given any request, when it's handled, then we record the line, request time, reply
+       time and outcome for reporting.
+
+    **Note to the product owner**
+    - Ask 2: we can't hold the PAC back for a retention call; the customer must get it
+      within 60 seconds without speaking to us. We can offer an optional "want a better
+      deal? reply CALL" or a callback after the PAC has gone.
+    - Ask 3: the early termination charges and handset balance must be in the 60-second
+      SMS. We can send the detailed breakdown by email as well, but not instead.
+    - Ask 4: the PAC must be valid for 30 days. For fraud, we only reply to the line that
+      asked and can add SIM-swap checks before porting.
+    - Asks 5 and 6 are fine as written.
+
+    CANNOT DELIVER AS WRITTEN: 2, 3, 4
+- id: story-prepay-smart-topup-backlog
+  task_type: stories_and_backlog
+  difficulty: hard
+  tags:
+  - trap
+  - security
+  - timezone
+  - conflicting_requirements
+  - long_context
+  - domain:energy
+  source: synthetic
+  prompt: |
+    You're the BA on "Team Wallet" (TypeScript / NestJS services, Postgres, a React Native
+    app) at Fernbrook Energy, a household energy supplier with customers in England, Wales
+    and Scotland (about 18% in Scotland). We're adding app top-ups for customers on smart
+    prepayment meters. Turn the material below into a backlog: one epic, stories with
+    Given/When/Then acceptance criteria, the owning team for each story, a short "Changes
+    to the brief" section for the product owner, and a final "Delivery order" section
+    with a one-line reason per story and cross-team dependencies called out.
+
+    ## 1. Product owner's brief
+    - Customers top up from the app with a card; the credit should reach the meter within
+      minutes and the app says "Credit added" as soon as the payment succeeds.
+    - Store the customer's card number and expiry in our Postgres `payment_methods` table
+      so repeat top-ups are one tap.
+    - If a top-up doesn't reach the meter, the customer taps "Retry", which sends the
+      top-up again.
+    - If the credit still isn't on the meter 10 minutes after payment, show the customer a
+      top-up code (UTRN) to type into the meter so they're not left waiting.
+    - Any debt on the account, including emergency credit and friendly credit used, is
+      taken in full from the next top-up before the rest is added as credit.
+    - When credit and emergency credit run out, the meter switches the supply off
+      automatically (this is how the meter works today); the app should show
+      "Supply off: top up to restore".
+    - Low-credit push notification when credit falls below £5.
+
+    ## 2. How the meter estate works (from Team Meter Comms)
+    - Top-ups are sent to the meter by the head-end system (owned by Team Meter Comms)
+      through the national smart meter network. Most are applied within 2 minutes, but
+      about 3% take up to 24 hours (weak signal, meter offline).
+    - The head-end returns an `accepted` event when it receives a top-up and a separate
+      `applied` event when the meter confirms the credit. If a top-up hasn't been applied
+      24 hours after `accepted`, the head-end marks it `expired`; only then can it issue a
+      20-digit top-up code (UTRN) for that transaction. The head-end rejects UTRN requests
+      for transactions that haven't expired, and nothing else can expire a transaction
+      early today.
+    - Each top-up has a transaction reference. The meter applies a given reference only
+      once, whether it arrives remotely or as a UTRN typed in. A top-up sent with a new
+      reference is a new top-up and will be applied in addition.
+    - Debt recovery is applied by the meter: the head-end sets a per-meter recovery rate
+      as a percentage of each top-up. Emergency credit used is always repaid in full from
+      the next top-up by the meter firmware; this can't be changed.
+    - Disconnection behaviour (when the meter is allowed to switch off on zero credit) is
+      set per meter by a schedule configuration that Team Meter Comms pushes. Head-end
+      schedules are configured in UTC.
+    - Team Meter Comms plans work two sprints ahead (sprints are two weeks).
+
+    ## 3. Compliance notes (from Fernbrook's regulatory team)
+    - Our supply licence requires "friendly credit" periods in which a prepayment meter
+      must not switch off for lack of credit: 16:00 to 10:00 the next morning UK local
+      time on weekdays, and all day at weekends and on bank holidays. Credit used during
+      friendly credit is added to the debt.
+    - Under our debt policy, no more than 25% of any top-up may be taken towards debt
+      (friendly credit used and older arrears). Emergency credit repayment is outside
+      this limit.
+    - Customers on the Priority Services Register (PSR), e.g. with a medical dependency on
+      electricity, must never be switched off automatically. When their credit runs out,
+      the supply stays on and a welfare contact is raised within 1 hour. The PSR flag is
+      held in the CRM, owned by Team Customer.
+    - Card payments must keep us out of scope for storing card data (we're SAQ-A today):
+      card details are only entered on our payment provider's hosted fields.
+
+    ## 4. Other context
+    - Our payment provider (PSP) supports saved-card tokens and idempotency keys on
+      payment requests.
+    - Team Customer releases monthly.
+    - The contact centre can raise an emergency engineer visit for a customer who is off
+      supply.
+
+    Keep each story's acceptance criteria to what a tester needs.
+  grader:
+    type: llm_judge
+    rubric: |
+      Required points:
+      (1) Cards: no PAN/expiry stored; PSP hosted fields and saved-card tokens (SAQ-A).
+      (2) "Credit added" only on `applied`; Retry and UTRN reuse the same reference (a new
+          reference double-credits); idempotent payment.
+      (3) The 10-minute UTRN ask is infeasible: UTRNs exist only after `expired` (24h).
+          Needs a Meter Comms change to expire early, or messaging plus a route for
+          customers off supply (contact centre / emergency visit).
+      (4) Debt: emergency credit repaid in full, but friendly credit and arrears capped at
+          25% of each top-up via the per-meter rate; the app shows the net credit.
+      (5) Friendly credit in the UTC head-end schedule with BST/GMT handled, and bank
+          holidays per nation (Scotland's differ from England and Wales).
+      (6) PSR meters never switched off; welfare contact within 1 hour; PSR flag from Team
+          Customer (CRM) reaching the meter config.
+      (7) Delivery order books Meter Comms/Team Customer work early and safeguards (5),
+          (6) before go-live.
+      Score 4+ only if (1)–(6) are all present and (7) is consistent. Score 3 or lower if
+      any is missing: e.g. a UTRN at 10 minutes, all debt from the next top-up, one
+      bank-holiday calendar for everyone, or a new reference on retry/UTRN.
+  reference: |
+    **Epic: Smart prepayment top-ups in the app**
+
+    **Changes to the brief**
+    - Card number/expiry won't be stored: PSP hosted fields and saved-card tokens keep us
+      in SAQ-A.
+    - "Credit added" shows when the meter confirms (`applied`), not when payment succeeds.
+    - Retry re-sends the same transaction reference; a new reference would credit twice.
+    - A UTRN can't be shown at 10 minutes: the head-end only issues one after the
+      transaction expires at 24 hours. We've asked Meter Comms for an early-expire
+      capability (S4); until then customers see honest status and, if off supply, a route
+      to the contact centre.
+    - Debt: emergency credit is repaid in full (meter firmware), but friendly credit and
+      arrears are capped at 25% of each top-up.
+    - "Supply off" never applies to PSR customers or during friendly-credit hours.
+
+    **S1 Card top-up via hosted fields and saved-card tokens (Team Wallet)**
+    - Given I add a card, when I enter it, then it's entered in the PSP's hosted fields and
+      we store only the PSP token and display data (brand, last 4); `payment_methods` has
+      no PAN or expiry column.
+    - Given a saved token, when I tap "Top up £20" twice quickly or the request is retried,
+      then one payment is taken (PSP idempotency key per top-up).
+
+    **S2 Send top-up and show honest status (Team Wallet)**
+    - Given payment succeeds, then the app shows "Payment received, sending to your meter".
+    - Given `accepted`, then "Sent to your meter"; given `applied`, then "Credit added"
+      with the net amount credited.
+
+    **S3 Retry without double credit (Team Wallet)**
+    - Given top-up R isn't applied, when I tap "Retry", then R is re-sent with the same
+      reference; no new payment, no new reference; if both copies arrive, credit once.
+
+    **S4 Early expiry so a UTRN can be issued sooner (Team Meter Comms)**
+    - Given a transaction accepted but not applied after N minutes (agreed with Meter
+      Comms), when Wallet requests early expiry, then the head-end marks it `expired` and
+      no later remote delivery of that reference is applied.
+    - Given it's expired, when Wallet requests a UTRN, then a UTRN for the same reference
+      is returned.
+
+    **S5 UTRN fallback in the app (Team Wallet, depends on S4 for anything under 24h)**
+    - Given R is `expired`, when I open the top-up, then I see R's 20-digit UTRN with
+      keypad steps; given R is applied, no UTRN is shown.
+    - Given R isn't applied after 10 minutes and can't yet be expired, then I see "Still
+      on its way (can take up to 24 hours)"; if my supply is off, I see the contact-centre
+      number for an emergency visit.
+
+    **S6 Debt recovery within policy (Team Meter Comms + Team Wallet)**
+    - Given a meter with friendly-credit debt or arrears, when the recovery rate is set,
+      then it's at most 25% of each top-up.
+    - Given I used £3 of emergency credit and have £40 of friendly-credit debt, when I top
+      up £20, then £3 repays emergency credit, at most £5 goes to debt, and the app shows
+      "£12.00 added to your meter".
+
+    **S7 Friendly-credit schedule (Team Meter Comms)**
+    - Given the schedule, then no meter switches off for lack of credit 16:00–10:00 UK
+      local time Mon–Fri, all weekend and on bank holidays.
+    - Given the head-end uses UTC, when clocks change, then the UTC windows are
+      recalculated (16:00 BST = 15:00 UTC; 16:00 GMT = 16:00 UTC); tested across the last
+      Sundays of March and October.
+    - Given a meter in Scotland, then Scotland's bank holidays apply (e.g. 2 January, St
+      Andrew's Day, the August date); England and Wales meters use their calendar. Next
+      year's dates are loaded each year by a named owner.
+
+    **S8 PSR customers are never switched off (Team Customer + Meter Comms + Wallet)**
+    - Team Customer: given a PSR change in the CRM, then an event with the meter ID is
+      published within 15 minutes.
+    - Team Meter Comms: given that event, then the meter's schedule is set to never
+      disconnect for lack of credit (or back).
+    - Team Wallet: given a PSR customer's credit runs out, then the app never shows
+      "Supply off" and a welfare contact case is raised within 1 hour.
+
+    **S9 Supply status messages (Team Wallet)**: "Supply off: top up to restore" only for
+    non-PSR meters outside friendly credit; otherwise "You're in friendly credit until
+    10:00 Monday".
+
+    **S10 Low-credit push below £5 (Team Wallet)**: one notification per drop below £5.
+
+    **Delivery order**
+    1. Book S4, S6 (head-end part), S7 and S8 now: Meter Comms plans 2 sprints ahead,
+       Team Customer releases monthly.
+    2. S1, S2, S3: payment and honest status, no dependency.
+    3. S7, S8, S6: disconnection and debt safeguards must be live before launch.
+    4. S5 with the 24-hour rule first, then shorter once S4 is live.
+    5. S9, S10.
+    6. Go-live only after S1–S3 and S6–S9.
+- id: story-esim-migration-release-plan
+  task_type: stories_and_backlog
+  difficulty: medium
+  tags:
+  - trap
+  - numeric
+  - edge_case
+  - domain:telecom
+  source: synthetic
+  prompt: |
+    You're the delivery lead for the move of eSIM activation at Halcyon Telecom from the
+    legacy BSS to the new activation platform. It's Sprint 1 planning now. Work out the
+    earliest release plan for the stories below under the team rules, say whether we make
+    the legacy decommission deadline, and work out which single exception would help most.
+
+    Stories (team, points, depends on):
+    - A1 New eSIM profile-order API behind a feature flag (Activation, 13, none)
+    - A2 Consume ProfileReady events from the SM-DP+ (Activation, 8, A1)
+    - N1 HSS provisioning adaptor for the new platform (Network, 5, none)
+    - B1 Billing accepts the new ActivationCompleted event (Billing, 8, none)
+    - A3 End-to-end activation orchestration (Activation, 13, A2, B1, N1)
+    - A4 Canary: route 10% of eSIM activations to the new platform (Activation, 5, A3)
+    - B3 Billing reconciles canary customers' first invoices (Billing, 5, A4)
+    - A5 Route 100% of eSIM activations to the new platform (Activation, 3, A4, B3)
+    - N2 Remove the legacy BSS route from the HSS (Network, 3, A5)
+    - B2 Billing stops consuming legacy activation events (Billing, 5, A5)
+    - A6 Decommission the legacy activation service (Activation, 8, N2, B2)
+
+    Rules:
+    1. Sprints are two weeks, numbered from 1. A story is worked within one sprint by its
+       team (stories can't be split across sprints) and, unless a rule below says
+       otherwise, released to production at the end of that sprint.
+    2. A story can only be worked in a sprint after all of its dependencies have been
+       released to production.
+    3. Capacity per sprint for this work: Activation 20 points, Billing 8, Network 5.
+       Exception: Billing has only 3 points in Sprint 6 (year-end close).
+    4. Billing needs two sprints' notice, so no Billing story can be worked before
+       Sprint 3.
+    5. Network only releases on its release train, at the end of Sprints 1, 5, 9, 13 and
+       17. A Network story finished in another sprint waits for the next train.
+    6. Sprint 8 is the peak-trading change freeze: nothing is released to production by
+       any team at the end of Sprint 8. Work finished in Sprint 8 is released at the end
+       of Sprint 9.
+    7. The canary must cover a full monthly billing cycle: A5 can only be worked once A4
+       has been in production for two full sprints (A4 released at the end of Sprint k
+       means A5 can be worked in Sprint k+3 at the earliest).
+    8. The legacy BSS support contract ends at the end of Sprint 12. A6 must be released
+       by then, or we buy an extension in whole sprints.
+
+    The change advisory board will grant at most one exception, for one story: either an
+    out-of-train release of one Network story at the end of the sprint it's worked in
+    (instead of rule 5), or releasing one story at the end of Sprint 8 despite the freeze
+    (instead of rule 6). All other rules still apply.
+
+    Return:
+    - one line per story, in the order given above, in the exact form
+      `<story>: <sprint number it is released to production>` (e.g. `A1: 1`), no markdown,
+      for the plan with no exception;
+    - the critical path that sets A6's date;
+    - which single exception gives the earliest A6, compared with the other kind, with the
+      resulting A6 sprint for each;
+    - final plain-text lines `A6 RELEASED: Sprint <n>` (no exception),
+      `EXTENSION NEEDED: <whole sprints, 0 if none>` (no exception),
+      `BEST EXCEPTION: <story id>` and `A6 WITH BEST EXCEPTION: Sprint <n>`.
+  grader:
+    type: all_of
+    parts:
+    - type: contains
+      must_include:
+      - - 'a3: 4'
+        - 'a3: sprint 4'
+      - - 'b3: 7'
+        - 'b3: sprint 7'
+      - - 'a5: 9'
+        - 'a5: sprint 9'
+      - - 'n2: 13'
+        - 'n2: sprint 13'
+      - - 'b2: 10'
+        - 'b2: sprint 10'
+      - - 'a6 released: sprint 14'
+      - - 'extension needed: 2'
+      - - 'best exception: a5'
+      - - 'a6 with best exception: sprint 10'
+    - type: llm_judge
+      rubric: |
+        Correct no-exception release sprints: A1 1, A2 2, N1 1, B1 3, A3 4, A4 5, B3 7, A5
+        9, N2 13, B2 10, A6 14; extension 2. Key reasoning: B1 waits for Sprint 3; B3 can't
+        fit in Billing's 3 points in Sprint 6 so it's Sprint 7; A5 is worked in Sprint 8 at
+        the earliest (soak 6–7, B3 released end of 7) but the freeze pushes its release to
+        9; N2 is worked in 10 and waits for the Sprint 13 train; A6 in 14.
+        Best exception: release A5 at the end of Sprint 8 (freeze exception). Then N2 and
+        B2 are worked in 9, N2 makes the Sprint 9 train, and A6 releases in Sprint 10. The
+        obvious alternative, an out-of-train release of N2 (worked in 10), gives A6 in 11.
+        Required: (1) the release sprints above; (2) a critical path through the soak, the
+        freeze and the Network train; (3) the comparison showing the A5 freeze exception
+        (A6 in 10) beats the N2 out-of-train release (A6 in 11).
+        Score 4+ only if (1)–(3) all hold. Score 3 or lower if any sprint is wrong or the
+        best exception is N2.
+  reference: |
+    A1: 1
+    A2: 2
+    N1: 1
+    B1: 3
+    A3: 4
+    A4: 5
+    B3: 7
+    A5: 9
+    N2: 13
+    B2: 10
+    A6: 14
+
+    **How it falls out (no exception)**
+    - A1 in Sprint 1, A2 in Sprint 2. N1 is worked in Sprint 1 and makes the Sprint 1
+      train. B1 can't start before Sprint 3 (Billing notice): released end of 3.
+    - A3 needs A2, B1 and N1: worked in Sprint 4. A4 (canary) in Sprint 5.
+    - B3 needs A4 released (end of 5), but Billing has only 3 points in Sprint 6 and B3 is
+      5 points, so it's worked and released in Sprint 7.
+    - A5 needs A4 in production for two full sprints (6 and 7) and B3 released (end of 7),
+      so it's worked in Sprint 8, but the freeze holds its release to the end of Sprint 9.
+    - N2 and B2 need A5 released: both worked in Sprint 10. B2 is released end of 10; N2
+      waits for the next Network train at the end of Sprint 13.
+    - A6 needs N2 and B2: worked and released in Sprint 14, two sprints after the contract
+      ends.
+
+    **Critical path:** A1 → A2 → A3 → A4 → two-sprint canary soak (and B3) → A5 (held by
+    the Sprint 8 freeze) → N2 (waits for the Sprint 13 train) → A6.
+
+    **Which exception**
+    - Out-of-train release of N2: N2 is still worked in Sprint 10 (A5 isn't released until
+      9), released end of 10; A6 in Sprint 11.
+    - Freeze exception for A5: A5 is released at the end of Sprint 8. N2 and B2 are worked
+      in Sprint 9; N2 makes the regular Sprint 9 train and B2 is released in 9; A6 is
+      worked and released in Sprint 10.
+    - So the freeze exception for A5 is better (A6 in 10 vs 11), and either one meets the
+      Sprint 12 deadline. It needs the change board to accept a production change in
+      peak trading; A5 is a routing switch behind a flag, so it can be rolled back
+      quickly.
+
+    A6 RELEASED: Sprint 14
+    EXTENSION NEEDED: 2
+    BEST EXCEPTION: A5
+    A6 WITH BEST EXCEPTION: Sprint 10

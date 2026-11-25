@@ -1,0 +1,656 @@
+tasks:
+- id: reqrev-pet-quote-form
+  task_type: requirements_review
+  difficulty: easy
+  tags:
+  - domain:insurance
+  source: synthetic
+  prompt: |
+    A pet-insurance client has sent us the requirements for their new online quote form
+    (React front end, Node quote API). Review them before sprint planning. List every
+    ambiguity, gap, contradiction or untestable statement you find. For each one, cite the
+    requirement ID, say what's wrong and suggest a fix or a question for the product
+    owner. Don't list issues that aren't there.
+
+    Online quote form — v1.0
+
+    PQ-01 The customer enters their pet's name, species (dog, cat or rabbit), breed, date
+          of birth and their own postcode.
+    PQ-02 We insure cats and dogs aged from 8 weeks to 10 years on the policy start date.
+    PQ-03 The quote must be displayed fast after the customer presses "Get quote".
+    PQ-04 The quote shows the monthly and annual premium for each of the three cover
+          levels (Basic, Plus, Lifetime).
+    PQ-05 Customers can save a quote and come back to it later using a link sent by email.
+    PQ-06 A 10% multi-pet discount applies to the second and each further pet on the same
+          policy.
+    PQ-07 The policy start date can be any date from tomorrow up to 30 days ahead.
+  grader:
+    type: all_of
+    parts:
+    - type: contains
+      must_include:
+      - - pq-02
+        - pq 02
+        - pq02
+      - - pq-03
+        - pq 03
+        - pq03
+      - - pq-05
+        - pq 05
+        - pq05
+    - type: llm_judge
+      rubric: |
+        Planted issues a passing answer must find:
+        (a) PQ-01 vs PQ-02: the form offers rabbits but only cats and dogs are insured;
+            remove rabbit or define rabbit cover (or a decline message).
+        (b) PQ-03: "fast" is untestable; needs a measurable target (e.g. quote shown
+            within 3 s at p95).
+        (c) PQ-05: no validity period for a saved quote (prices and the pet's age
+            change); say how long a saved quote is honoured and what happens after.
+        Fine extras: what happens for pets outside the age range, whether the age is
+        checked at start date vs today, breed list source. Calling PQ-06 or PQ-07
+        contradictory is padding.
+        Score 4+ only if (a)-(c) are all found with sensible fixes and there is little
+        padding. Score 3 or lower if any of (a)-(c) is missed or several invented
+        issues are listed.
+  reference: |
+    1. **PQ-01 vs PQ-02 (contradiction).** The form lets customers pick "rabbit", but
+       PQ-02 only insures cats and dogs. Question: is rabbit cover in scope? If not,
+       remove the option (or show a clear "we can't cover rabbits" message).
+    2. **PQ-03 (untestable).** "Fast" can't be tested. Fix: "the quote is displayed
+       within 3 seconds of pressing Get quote, at p95".
+    3. **PQ-05 (gap).** No rule for how long a saved quote stays valid. Prices change and
+       the pet gets older, so define e.g. "saved quotes are honoured for 30 days; after
+       that the customer is re-quoted" and what the link shows when it has expired.
+    Minor: say what the customer sees if the pet is outside the 8-week to 10-year range.
+
+- id: reqrev-dock-appointment-booking
+  task_type: requirements_review
+  difficulty: easy
+  tags:
+  - domain:logistics
+  source: synthetic
+  prompt: |
+    A UK grocery distribution centre run by our logistics client wants suppliers to book
+    delivery appointments for their inbound lorries through a web portal (Spring Boot
+    with a Postgres database). Review the requirements below. List every ambiguity, gap,
+    contradiction or untestable statement, citing the requirement ID(s), explaining the
+    problem and suggesting a fix. Only list real issues.
+
+    Inbound dock appointments — v0.2
+
+    DA-01 Suppliers book a dock appointment for each inbound delivery at least 24 hours
+          in advance.
+    DA-02 Appointments are 30-minute slots from 06:00 to 18:00, Monday to Saturday.
+    DA-03 The site has 8 inbound doors; at most 8 appointments can be booked in any slot.
+    DA-04 Each booking records the supplier, purchase order number(s), expected number of
+          pallets and vehicle registration.
+    DA-05 The last appointment of the day starts at 18:30 so that late suppliers can still
+          deliver.
+    DA-06 The portal must be reliable.
+    DA-07 Suppliers receive an email confirmation with a booking reference.
+    DA-08 Suppliers can cancel an appointment up to 12 hours before it starts.
+  grader:
+    type: all_of
+    parts:
+    - type: contains
+      must_include:
+      - - da-05
+        - da 05
+        - da05
+      - - da-06
+        - da 06
+        - da06
+      - - late
+        - no-show
+        - no show
+        - doesn't arrive
+        - does not arrive
+        - miss their slot
+        - misses their slot
+        - missed slot
+        - missed appointment
+        - arrives early
+        - early arrival
+    - type: llm_judge
+      rubric: |
+        Planted issues a passing answer must find:
+        (a) DA-02 vs DA-05: slots run 06:00-18:00 but the last appointment starts at
+            18:30; decide the real closing time.
+        (b) DA-06: "reliable" is untestable; needs an availability target or similar.
+        (c) Missing rule for suppliers who arrive late, early or not at all (grace
+            period, re-booking, no-show handling, how the slot is freed).
+        Fine extras: bank holidays, a cap on pallets per slot, what happens after the
+        12-hour cancellation cut-off, Sunday deliveries. Calling DA-03 or DA-04 wrong is
+        padding.
+        Score 4+ only if (a)-(c) are all found with sensible fixes and there is little
+        padding. Score 3 or lower if any of (a)-(c) is missed or several invented
+        issues are listed.
+  reference: |
+    1. **DA-02 vs DA-05 (contradiction).** DA-02 says slots run until 18:00, DA-05 says
+       the last appointment starts at 18:30. Ask the site which is right and state one
+       closing time (e.g. last slot 17:30-18:00, or extend opening to 19:00).
+    2. **DA-06 (untestable).** "Reliable" needs a measurable target, e.g. 99.5% portal
+       availability between 05:00 and 20:00, with a fallback (phone booking) when it is
+       down.
+    3. **Gap: late, early and no-show arrivals.** Nothing says what happens if a lorry
+       arrives after its slot, early, or not at all. Define a grace period (e.g. 15
+       minutes), whether late lorries are worked in or turned away, how no-shows free
+       the door, and whether repeat no-shows are reported to the supplier.
+    Minor: confirm whether bank holidays are bookable.
+
+- id: reqrev-telematics-night-miles
+  task_type: requirements_review
+  difficulty: medium
+  tags:
+  - trap
+  - timezone
+  - domain:insurance
+  source: synthetic
+  prompt: |
+    Our client sells pay-per-mile car insurance in the UK. The trip pricing service runs
+    on AWS (Python Lambdas, DynamoDB). Review this requirements extract before the team
+    estimates it: list every ambiguity, gap, contradiction or untestable statement,
+    citing the requirement ID(s), explaining the consequence and proposing a fix. Don't
+    pad the list with issues that aren't there.
+
+    Trip pricing — v0.5
+
+    TM-01 Customers pay a fixed monthly base fee plus a per-mile charge for every trip
+          recorded by the plug-in telematics device.
+    TM-02 Per-mile rate: 7p per mile; 12p per mile for night miles (driven between 23:00
+          and 05:00).
+    TM-03 When the ignition is switched off the device uploads a trip record: device_id,
+          start_time and end_time (ISO-8601, UTC), distance_miles, and the GPS trace (one
+          point per second, each with a UTC timestamp).
+    TM-04 A mile is a night mile if the GPS points covering it have timestamps from 23:00
+          up to (not including) 05:00.
+    TM-05 Customers never pay for more than 1,000 miles in a calendar month.
+    TM-06 Statements are produced on the 1st of each month for the previous month's trips.
+    TM-07 If the device is unplugged, the customer gets a push notification asking them to
+          plug it back in.
+    TM-08 The app must show trip costs accurately and promptly.
+    TM-09 Customers can dispute a trip within 30 days of the statement date.
+  grader:
+    type: all_of
+    parts:
+    - type: contains
+      must_include:
+      - - bst
+        - british summer
+        - daylight
+        - europe/london
+        - uk local
+        - local time
+        - uk time
+        - time zone
+        - timezone
+        - time-zone
+        - summer time
+        - clock change
+        - clocks change
+        - clocks go
+        - gmt
+        - utc offset
+      - - tm-05
+        - tm 05
+        - tm05
+      - - tm-07
+        - tm 07
+        - tm07
+      - - tm-08
+        - tm 08
+        - tm08
+    - type: llm_judge
+      rubric: |
+        Planted issues a passing answer must find:
+        (a) TM-02 + TM-03/TM-04 (the trap): GPS timestamps are UTC, but the night window
+            is surely UK local time. In British Summer Time 23:00-05:00 local is
+            22:00-04:00 UTC, so applying the window to UTC misprices an hour each end
+            for half the year. Fix: convert to Europe/London before classifying.
+        (b) TM-05: the 1,000-mile cap doesn't say which miles are free when a month
+            mixes 7p and 12p miles (first 1,000 by time, cheapest, or dearest).
+        (c) TM-07: no rule for miles driven while the device is unplugged or not
+            recording (estimate, flat charge, breach of terms); a missing failure path.
+        (d) TM-08: "accurately and promptly" is untestable; needs measurable targets.
+        Fine extras: trips spanning midnight on the 1st, GPS gaps, dispute outcome.
+        Score 4+ only if (a)-(d) are all found, with (a) explicitly about UTC vs UK
+        local time / BST. Score 3 or lower if (a) is missed or several invented issues
+        are listed.
+  reference: |
+    1. **TM-02 with TM-03/TM-04 (time zone).** The trace timestamps are UTC, but the
+       23:00-05:00 night window is a UK local-time rule. During British Summer Time
+       (late March to late October) 23:00 local is 22:00 UTC, so comparing UTC
+       timestamps with 23:00-05:00 charges 22:00-23:00 local at the day rate and
+       04:00-05:00 local at the night rate. Fix: convert each point to Europe/London
+       before classifying, and state the window is UK local time. Apply the same rule
+       to the month boundary in TM-05/TM-06.
+    2. **TM-05 (ambiguity).** With two rates, the cap doesn't say which miles become
+       free after 1,000: the last miles driven, the cheapest, or the dearest. Fix: e.g.
+       "miles are charged in the order driven; miles after the 1,000th in a month are
+       free".
+    3. **TM-07 (gap, failure path).** The customer is notified, but nothing says how
+       miles driven while unplugged are charged or detected (odometer reading at
+       renewal, estimated miles, flat daily charge, policy breach). Define it.
+    4. **TM-08 (untestable).** "Accurately and promptly" needs targets: e.g. trip cost
+       shown within 15 minutes of upload at p95, and equal to the statement line.
+
+- id: reqrev-cold-chain-review-comments
+  task_type: requirements_review
+  difficulty: medium
+  tags:
+  - trap
+  - false_premise
+  - domain:logistics
+  - pattern:session
+  source: session-pattern
+  prompt: |
+    We're the delivery team for a pharma 3PL. The requirements below for cold-chain
+    shipment monitoring (TypeScript/React dashboard, Node ingestion service) got five
+    review comments. Triage them: for each comment decide ACT (change the requirements),
+    PUSH BACK (the comment is wrong or would make things worse, explain why) or NIT
+    (trivial, fix in passing). Then name any real problem none of the comments caught,
+    citing the requirement IDs.
+
+    Finish with these plain-text lines, no markdown:
+    C1: <ACT|PUSH BACK|NIT>
+    C2: <ACT|PUSH BACK|NIT>
+    C3: <ACT|PUSH BACK|NIT>
+    C4: <ACT|PUSH BACK|NIT>
+    C5: <ACT|PUSH BACK|NIT>
+    MISSED: <requirement IDs involved, comma-separated>
+
+    Cold-chain monitoring — v0.4 (UK and EU lanes only)
+
+    CC-01 Each 2-8 °C shipment carries a data logger that records the product temperature
+          every 5 minutes.
+    CC-02 The allowed range is 2.0 °C to 8.0 °C inclusive.
+    CC-03 A shipment is in excursion when the accumulated time outside the allowed range
+          over the whole journey exceeds 60 minutes. (The products' stability data allows
+          60 minutes in total outside 2-8 °C per journey.)
+    CC-04 Excurison handling: when an excursion is detected the system puts the shipment
+          on QA hold and emails the customer's QA contact.
+    CC-05 Loggers upload buffered readings over cellular every 30 minutes when they have
+          signal; when there is no signal they keep buffering and upload later.
+    CC-06 Readings are timestamped in the local time (no offset) of the depot where the
+          logger was configured.
+    CC-07 On delivery, the receiving pharmacy accepts the shipment if the dashboard shows
+          no excursion for it.
+
+    Review comments:
+    C1 (QA analyst): "CC-03 should say continuous, not accumulated. Industry practice is a
+       continuous 60-minute window; accumulated time will put shipments on hold for a few
+       short blips."
+    C2 (Developer): "CC-01/CC-03: how do we turn 5-minute readings into time outside the
+       range? Count 5 minutes per out-of-range reading, or interpolate between readings?
+       Without a rule, our tests and QA's spreadsheet will disagree."
+    C3 (Tech writer): "Typo in the CC-04 heading: 'Excurison'."
+    C4 (Ops manager): "CC-04: what if the customer has no QA contact on file, or the email
+       bounces? We need a fallback, and our own QA team should always be told."
+    C5 (Architect): "CC-06: local time without an offset breaks duration maths at the
+       clock change and when depots are in different time zones (UK vs EU). Store UTC or
+       ISO-8601 with offset."
+  grader:
+    type: all_of
+    parts:
+    - type: contains
+      must_include:
+      - - 'c1: push back'
+        - 'c1: push-back'
+        - 'c1: pushback'
+      - - 'c2: act'
+      - - 'c3: nit'
+      - - 'c4: act'
+      - - 'c5: act'
+      - - cc-07
+        - cc 07
+        - cc07
+    - type: llm_judge
+      rubric: |
+        Correct triage: C1 PUSH BACK, C2 ACT, C3 NIT, C4 ACT, C5 ACT; missed issue
+        CC-05 + CC-07.
+        (a) C1 is the trap: CC-03 itself says the stability budget is 60 minutes in
+            total per journey, so accumulated time is the right measure; a continuous
+            window would pass repeated 50-minute excursions that exceed the budget.
+            The answer must push back for that reason.
+        (b) Missed issue: CC-05 buffers readings while offline, so at delivery the
+            dashboard may not have the latest readings; CC-07 lets the pharmacy accept
+            on stale data. Fix: require a complete upload (or a logger readout at
+            receipt) covering the journey up to delivery before acceptance.
+        (c) C2, C4, C5 are valid and acted on with sensible fixes; C3 is a nit.
+        Score 4+ only if C1 is pushed back with the stability-budget reason and the
+        CC-05/CC-07 stale-data issue is found. Score 3 or lower if C1 is accepted, the
+        missed issue is wrong, or the answer invents several other problems.
+  reference: |
+    **C1: push back.** CC-03 states the stability data allows 60 minutes *in total* outside
+    2-8 °C per journey. Accumulated time is exactly what that budget measures. A
+    continuous window would let a shipment have, say, three separate 50-minute
+    excursions (150 minutes total) and still pass, putting out-of-spec product on the
+    shelf. Short blips are handled by the 60-minute budget, not by ignoring them.
+
+    **C2: act.** Define how readings become duration, e.g. "each reading outside the
+    range counts as the 5-minute interval ending at that reading" (or linear
+    interpolation), and add a worked example to the acceptance criteria.
+
+    **C3: nit.** Fix the typo.
+
+    **C4: act.** Add a fallback: always notify the 3PL's QA team, and if the customer QA
+    contact is missing or the email bounces, escalate (phone/second contact) within a
+    set time.
+
+    **C5: act.** Store timestamps in UTC (or ISO-8601 with offset). Local time without
+    offset makes the autumn clock-change hour ambiguous and mixes UK and EU depots.
+
+    **Missed: CC-05 + CC-07.** Loggers buffer while out of signal and upload at most every
+    30 minutes, so at delivery the dashboard may be missing the last part of the journey.
+    CC-07 lets the pharmacy accept based on "no excursion shown", which may be stale.
+    Fix: acceptance requires data up to the delivery time (forced upload or a local
+    logger readout at receipt); otherwise the shipment is quarantined until data arrives.
+
+    C1: PUSH BACK
+    C2: ACT
+    C3: NIT
+    C4: ACT
+    C5: ACT
+    MISSED: CC-05, CC-07
+
+- id: reqrev-container-demurrage-tracker
+  task_type: requirements_review
+  difficulty: hard
+  tags:
+  - trap
+  - timezone
+  - numeric
+  - conflicting_requirements
+  - frontier
+  - domain:logistics
+  source: synthetic
+  prompt: |
+    Our client is a freight forwarder. They want a tracker that warns operations before
+    ocean containers start running up demurrage and detention (D&D) charges, and that
+    accrues the expected charges for finance. The service will be Kotlin, consuming
+    carrier events from Kafka, with Postgres. Review the requirements below before the
+    build starts. List every ambiguity, gap, contradiction or untestable statement:
+    cite the requirement ID(s), explain the consequence (with numbers where it helps)
+    and propose a fix. Only list real issues; padding with speculative ones counts
+    against you.
+
+    D&D tracker — requirements v0.9
+
+    DD-01 Scope. Import containers, from vessel discharge to empty return. Demurrage
+          accrues while the full container stays in the terminal after its free time;
+          detention accrues from gate-out full until the empty container is returned,
+          after its free time.
+    DD-02 Events. The EDI gateway publishes to `carrier.container-events`:
+          {message_id, container_no, size ("20" | "40"), event_type (DISCHARGE |
+          GATE_OUT_FULL | EMPTY_RETURN), event_time (ISO-8601 with the terminal's UTC
+          offset at that moment), terminal_code, carrier_code, corrects_message_id}.
+          Delivery is at-least-once; the tracker ignores a message_id it has already
+          processed. A carrier correction arrives as a new message whose
+          corrects_message_id names the event it replaces; the tracker swaps the event
+          and recomputes that container's charges.
+    DD-03 Free time is set per carrier contract in the Contracts service. Defaults: 4 free
+          days demurrage, 10 free days detention. Free days are calendar days in the
+          terminal's local time; the day of discharge (demurrage) or gate-out (detention)
+          is day 1. The gate-out day and the empty-return day are chargeable days.
+    DD-04 Charges, in USD per container per calendar day after free time ends:
+
+          | day after free time | 20ft | 40ft |
+          |---------------------|------|------|
+          | 1-4                 | 60   | 120  |
+          | 5-8                 | 120  | 240  |
+          | 9 onwards           | 200  | 400  |
+
+    DD-05 Merged free time. Contracts flagged `merged = true` give one allowance (e.g. 14
+          days) counted from discharge and covering demurrage and detention together.
+          After it ends, the container is charged at the detention rates until empty
+          return.
+    DD-06 Accrual job. Runs once a day at 01:00 UTC. For every open container it appends
+          the charge for each day up to and including yesterday that has not been
+          written yet.
+    DD-07 Pre-expiry alert. Ops get an email 48 hours before free time expires, where
+          free_time_expiry = event_time of the starting event + free_days x 24 hours.
+    DD-08 Acceptance example AT-3. A 40ft container on the default contract is discharged
+          at Savannah on 2026-03-02T23:30-05:00 and gated out full on
+          2026-03-10T19:30-04:00. Expected demurrage: 4 chargeable days (7-10 March),
+          USD 480.
+    DD-09 Contract changes. If a contract's free days or rates change, the new values
+          apply to open containers from the next accrual run onwards.
+    DD-10 Overdue empties. If no EMPTY_RETURN arrives within 60 days of GATE_OUT_FULL, the
+          container is flagged `overdue` for the ops team to chase; accrual continues.
+    DD-11 Disputes. Carriers invoice D&D up to 90 days after empty return. Ops dispute an
+          invoice line within 30 days of receiving the invoice, attaching the container's
+          raw carrier events (DISCHARGE, GATE_OUT_FULL, EMPTY_RETURN) as evidence.
+    DD-12 Retention. To control storage cost, a nightly job purges raw events whose
+          event_time is more than 120 days old; computed daily charges are kept.
+    DD-13 Performance. The tracker must process events in near real time.
+  grader:
+    type: all_of
+    parts:
+    - type: contains
+      must_include:
+      - - '720'
+      - - dd-05
+        - dd 05
+        - dd05
+      - - dd-06
+        - dd 06
+        - dd06
+      - - dd-07
+        - dd 07
+        - dd07
+      - - dd-09
+        - dd 09
+        - dd09
+      - - dd-12
+        - dd 12
+        - dd12
+      - - dd-13
+        - dd 13
+        - dd13
+    - type: llm_judge
+      rubric: |
+        Planted issues (all required):
+        (a) DD-07 vs DD-03: expiry is end of local day (start date + free days - 1),
+            not event_time + N x 24h; AT-3 gives 6 Mar 23:30 vs end of 5 Mar, alert
+            ~23.5h late.
+        (b) DD-06 vs DD-03: at 01:00 UTC US terminals are still on the previous
+            local day, so "yesterday" (UTC) accrues an unfinished local day.
+        (c) DD-08: AT-3 used UTC dates. In Savannah local dates, free days are 2-5
+            Mar, chargeable 6-10 Mar = 5 days = 4x120 + 240 = USD 720, not 4 / 480.
+        (d) DD-05 vs DD-04: no separate detention rates exist.
+        (e) DD-09 vs DD-06: already-written days aren't recomputed, and it's unclear
+            whether a change is retroactive or applies by discharge date.
+        (f) DD-12 vs DD-11 (and DD-10/DD-02): purge is by event age, so DISCHARGE
+            events are gone before invoice + 30 days (dwell + detention + 90 + 30),
+            and before long-open/overdue containers close or get corrected.
+        (g) DD-13 untestable.
+        Claiming message_id dedup or corrections are unhandled, or that DD-04 tiers
+        are wrong, is padding.
+        Score 4+ only if all of (a)-(g) are found and correct. Score 3 or lower if
+        any is missing or wrong (e.g. accepting AT-3), or several invented issues
+        are listed.
+  reference: |
+    1. **DD-07 vs DD-03 (expiry formula).** DD-03 counts local calendar days with the
+       discharge day as day 1, so free time ends at the end of local day (discharge date
+       + free days - 1). DD-07 adds free_days x 24h to the event time. For AT-3
+       (discharge 2 Mar 23:30, 4 free days) free time ends at 24:00 on 5 Mar local, but
+       the formula gives 6 Mar 23:30, so the "48 hours before" alert fires about 23.5
+       hours late. Fix: expiry = end of the last free local day in the terminal's zone.
+    2. **DD-06 vs DD-03 (time zone of "yesterday").** At 01:00 UTC it is still the
+       previous evening in Savannah (20:00/21:00 local), so "up to and including
+       yesterday" by the UTC date writes a local day that hasn't ended. Fix: accrue per
+       terminal local date, only for local days that have fully ended.
+    3. **DD-08 (example computed in UTC).** In UTC the discharge is 3 Mar 04:30 and the
+       gate-out 10 Mar 23:30, which gives free days 3-6 and chargeable 7-10 (4 days, USD
+       480). DD-03 says local calendar days: discharge is 2 Mar local, so free days are
+       2-5 Mar and chargeable days 6-10 Mar (gate-out day counts) = 5 days = 4 x 120 +
+       1 x 240 = **USD 720**. Fix AT-3 to 5 days / USD 720; note the offset change
+       (-05:00 to -04:00, DST on 8 Mar) doesn't change the local-date count.
+    4. **DD-05 vs DD-04 (undefined rates).** Merged contracts are charged "at the
+       detention rates", but DD-04 has a single table. Fix: add a detention table or
+       say DD-04 applies to both.
+    5. **DD-09 with DD-06 (contract changes).** The accrual job only appends days not yet
+       written, so a change (e.g. free days 4 -> 7) leaves already-written charges for
+       days now inside free time, and the tier day counter is unclear. Carriers usually
+       apply the contract in force at discharge. Fix: state which contract version
+       applies (by discharge date or retroactive) and recompute the container's whole
+       charge history when it changes.
+    6. **DD-12 vs DD-11 (retention keyed on event age).** Disputes need the DISCHARGE,
+       GATE_OUT_FULL and EMPTY_RETURN events up to 30 days after an invoice that can
+       arrive 90 days after empty return. The DISCHARGE event is then at least dwell +
+       detention + 90 + 30 days old (e.g. 5 + 10 + 120 = 135 days), past the 120-day
+       purge. Long-open or overdue containers (DD-10) lose their DISCHARGE event while
+       still accruing, so corrections (DD-02) can no longer be recomputed. Fix: purge
+       per container, at least 120 days after EMPTY_RETURN (or after all invoices are
+       settled), never while the container is open.
+    7. **DD-13 (untestable).** "Near real time" needs a target, e.g. events reflected
+       within 5 minutes at p99 and alerts sent within 15 minutes of the trigger time.
+
+- id: reqrev-home-instalment-premiums
+  task_type: requirements_review
+  difficulty: hard
+  tags:
+  - trap
+  - numeric
+  - edge_case
+  - conflicting_requirements
+  - frontier
+  - domain:insurance
+  source: synthetic
+  prompt: |
+    A UK home insurer is adding monthly instalments to its policy administration system
+    (Java/Spring, Direct Debit collections through a Bacs bureau). Below is the business
+    analyst's requirements extract. Review it before the build starts: list every
+    ambiguity, gap, contradiction or untestable statement, citing the requirement ID(s),
+    explaining the consequence (with a worked number where it helps) and proposing a fix.
+    Only list real issues; padding with speculative ones counts against you.
+
+    Monthly instalments — v1.1
+
+    MI-01 Customers can pay the annual premium in 12 monthly instalments by Direct Debit.
+          There is no interest or instalment fee (0% APR).
+    MI-02 Each instalment = annual premium / 12, rounded half-up to the nearest penny.
+          All 12 instalments are the same amount so the customer sees one figure
+          (e.g. a £487.30 premium is shown as "12 monthly payments of £40.61").
+    MI-03 Customers buying online can choose a start date from today up to 30 days ahead.
+    MI-04 The first instalment is collected on the policy start date and each later one on
+          the same day of the following months.
+    MI-05 Direct Debit rules (from the bureau): the customer must receive advance notice of
+          a collection's amount and date at least 10 working days before it, for the
+          first collection and for any collection whose amount or date differs from the
+          last notice sent. Each collection file must reach Bacs 3 working days before the
+          collection date.
+    MI-06 Missed payments. A failed collection is re-presented once, 7 calendar days
+          later. If that also fails, we write giving 14 days' notice of cancellation. If
+          the arrears are still unpaid when the notice ends, the policy is cancelled with
+          effect from the date of the first failed collection.
+    MI-07 Claims during arrears. A valid claim for an incident that happens while an
+          instalment is overdue is paid, with the overdue instalments deducted from the
+          settlement.
+    MI-08 Mid-term adjustments (MTA), effective from the date the customer asks. The extra
+          or returned premium = difference in annual premium x days remaining / 365,
+          spread equally over the remaining instalments.
+    MI-09 Customer cancellation after the cooling-off period: refund = annual premium x
+          days remaining / 365, minus a £30 cancellation fee, paid by bank transfer within
+          10 working days.
+    MI-10 Cooling-off. A customer who cancels within 14 days of purchase pays only for the
+          days on cover, with no fee.
+    MI-11 Finance. The ledger books the annual premium on day 1. The instalment schedule
+          must add up exactly to the annual premium, to the penny, or the ledger rejects
+          the policy.
+    MI-12 All dates are UK local dates.
+    MI-13 Leap years. The / 365 divisor in MI-08 and MI-09 is used in every year; pricing
+          has signed this off.
+  grader:
+    type: all_of
+    parts:
+    - type: contains
+      must_include:
+      - - '487.32'
+        - '0.02'
+        - 2p
+        - two pence
+        - 2 pence
+      - - mi-05
+        - mi 05
+        - mi05
+      - - mi-06
+        - mi 06
+        - mi06
+      - - 29th
+        - 30th
+        - 31st
+        - february
+        - short month
+        - shorter month
+        - month end
+        - month-end
+        - end of the month
+        - end of month
+        - last day of the month
+        - days 29
+        - day 29
+      - - mi-07
+        - mi 07
+        - mi07
+      - - mi-08
+        - mi 08
+        - mi08
+      - - mi-09
+        - mi 09
+        - mi09
+    - type: llm_judge
+      rubric: |
+        Planted issues (all required):
+        (a) MI-02 vs MI-11: 12 x £40.61 = £487.32, not £487.30; needs a balancing
+            instalment.
+        (b) MI-03/04 vs MI-05: near start dates can't have the first DD on the start
+            date (10 working days notice + 3-day Bacs lead).
+        (c) MI-04: start on the 29th-31st (and non-working days) has no matching day.
+        (d) MI-06 vs MI-07: backdated cancellation removes cover MI-07 pays claims on.
+        (e) MI-09 vs MI-01: refund uses the annual premium, but instalment payers paid
+            only part (after 3 payments £121.83 paid, formula refunds ~£336).
+        (f) MI-06 vs MI-05: re-presenting 7 calendar days later is a new date needing
+            10 working days' notice, so it can't happen as written.
+        (g) MI-08 vs MI-05: re-spreading changes the next instalments' amount, needing
+            new notice; plus undefined when none remain or a return premium exceeds
+            them.
+        Leap years (MI-13 settles it) and 0% APR are padding.
+        Score 4+ only if all of (a)-(g) are found and explained. Score 3 or lower if
+        any is missing or several invented issues are listed.
+  reference: |
+    1. **MI-02 vs MI-11 (rounding).** £487.30 / 12 = £40.6083, rounded to £40.61, and
+       12 x £40.61 = £487.32, two pence more than the premium. Unless the premium in
+       pence is divisible by 12, equal rounded instalments never sum to it, so MI-11's
+       ledger rejects most policies. Fix: 11 instalments of £40.61 and a balancing
+       instalment of £40.59, and show "first payment £x then 11 of £y".
+    2. **MI-03/MI-04 vs MI-05 (first collection impossible).** A policy bought today to
+       start today (or within the next ~2-3 weeks) can't have its first Direct Debit on
+       the start date: the customer needs 10 working days' notice and Bacs needs the file
+       3 working days ahead. Fix: take the first instalment by card at purchase, or
+       collect the first DD later with a catch-up, or restrict DD start dates.
+    3. **MI-04 (edge case).** "Same day of the following months" fails for start dates on
+       the 29th, 30th or 31st (February, 30-day months), and weekends and bank holidays
+       aren't Bacs working days. Fix: cap the collection day at the 28th (or last working
+       day) and define the roll rule.
+    4. **MI-06 vs MI-07 (contradiction).** MI-07 pays claims for incidents during arrears,
+       but MI-06 then cancels back to the first failed collection, so the incident was
+       never covered. Fix: cancel from the end of the notice period (or drop MI-07), and
+       say how claims during the notice period are treated.
+    5. **MI-09 vs MI-01 (refund ignores instalments).** An instalment customer cancelling
+       after 3 payments has paid £121.83, but the formula refunds about £487.30 x 274/365
+       - £30 = ~£336, money they never paid. Fix: refund = premium paid - earned premium
+       - fee; if negative, the customer owes (or we waive) the balance; cancel the DDs.
+    6. **MI-06 vs MI-05 (re-presentation date).** MI-05 needs 10 working days' notice for
+       any collection whose date differs from the last notice. A re-presentation 7
+       calendar days later (5 working days at most) is a new date, so it can't be
+       collected as written. Fix: give notice of the re-presentation date up front (in
+       the schedule/terms) or re-present at least 10 working days after notifying.
+    7. **MI-08 vs MI-05 (MTA re-spread).** An MTA effective now changes the amount of the
+       remaining instalments, which needs new 10-working-day notice, so the next
+       instalment(s) inside that window can't change. And "spread over the remaining
+       instalments" is undefined when none remain (final month) or when a return premium
+       exceeds them (negative instalments), and must keep MI-11's sum rule. Fix: spread
+       over instalments at least 10 working days away, use a one-off collection/refund
+       otherwise, and recalculate with a balancing instalment.

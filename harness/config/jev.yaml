@@ -16,7 +16,7 @@ choice:
     Choose the single best model to serve this request. Prefer the cheapest model that
     clears the task's quality bar, and choose a stronger model only when the task is hard
     enough to justify the extra cost. Every listed model can serve the request.
-  models:
+  models: &jev_models
     api-cheapest: >-
       Claude Haiku 5.5. Fast and cheapest ($0.10 / $0.50 per million input / output
       tokens). Strong on routine and well-specified engineering tasks.
@@ -26,6 +26,15 @@ choice:
     api-strong: >-
       Claude Opus 5.5. Most capable, 40x Haiku's price ($4 / $20). For the hardest,
       ambiguous or high-stakes tasks.
+
+# --router jev-neutral: same models and descriptions, correctness-first instruction. Used to
+# check whether the cost-aware wording above keeps Jev from choosing Opus.
+choice_neutral:
+  instructions: >-
+    Choose the single model most likely to answer this request correctly and completely.
+    Cost is secondary: choose a cheaper model only when it is as likely to be correct as a
+    stronger one. Every listed model can serve the request.
+  models: *jev_models
 
 # --router jev-score: Jev rates how demanding the task is; its 0-1 position on this scale
 # (probability-weighted, scaled to 0 = low ... 1 = high) is the score.

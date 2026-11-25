@@ -1,10 +1,10 @@
 # SDLC task set: review checklist
 
-For the **reviewer** agent. You didn't write these tasks; review them as a sceptical senior
+For the **reviewer** agent. You didn't write these tasks. Review them as a sceptical senior
 engineer who has to defend the benchmark. Read [`CATEGORY_SPECS.md`](CATEGORY_SPECS.md)
-first: it defines the format, graders and difficulty mix.
+first. It defines the format, graders and difficulty mix.
 
-## How to check (do it, don't just read)
+## How to check (run the checks, do not only read)
 
 From `harness/`:
 
@@ -14,12 +14,12 @@ uv run routing-eval validate --data data/drafts/<group>.yaml --check-references
 uv run routing-eval check-answer --data data/drafts/<group>.yaml --task <id> --answer <file or ->
 ```
 
-For every objectively graded task, **write at least one plausible wrong answer** (the
-"obvious" answer that misses the trap, or a correct-looking answer with one realistic
-mistake) and confirm with `check-answer` that it **fails**. Also check that a correct answer
-written differently from the reference (other variable names, other SQL style, extra
-explanation around the code block) **passes**. Put your scratch files in the scratchpad
-directory you're given, never in the repo.
+For every objectively graded task, **write at least one plausible wrong answer** and
+confirm with `check-answer` that it **fails**. A plausible wrong answer is the "obvious"
+answer that misses the trap, or a correct-looking answer with one realistic mistake. Also
+check that a correct answer written differently from the reference **passes** (other
+variable names, other SQL style, extra explanation around the code block). Put your
+scratch files in the scratchpad directory you're given, never in the repo.
 
 ## Checklist (per task)
 
@@ -41,7 +41,7 @@ directory you're given, never in the repo.
 
 - Difficulty mix roughly matches the spec (pilot: per group two easy, two medium with a
   trap, two hard with at least one `frontier`).
-- Spread of domains, languages and stacks; not all retail, not all Python.
+- Spread of domains, languages and stacks. Not all retail, not all Python.
 - Grader mix: objective where possible.
 
 ## Output
@@ -66,10 +66,10 @@ tasks:
 ```
 
 - **accept:** no failed checks (minor wording nits don't block).
-- **revise:** fixable; give specific fixes (a new assert, a new data row, a rewritten rubric
+- **revise:** fixable. Give specific fixes (a new assert, a new data row, a rewritten rubric
   line, a different difficulty label), not "improve the tests".
 - **reject:** not fixable without writing a new task (wrong premise, unrealistic, duplicate).
 
-Be strict on C1–C3 and C5: those decide whether the benchmark measures anything. In round
-2 you only re-review tasks that were revised, against your own earlier fixes and the full
-checklist.
+Be strict on C1–C3 and C5. Those decide whether the benchmark measures anything. In round
+2, re-review only the tasks that were revised. Check them against your own earlier fixes
+and the full checklist.

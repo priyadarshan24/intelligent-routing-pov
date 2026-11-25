@@ -97,16 +97,20 @@ def parse_route(text: str, route_names: set[str]) -> str:
 class ArchRouterLabeller:
     """Katanemo Arch-Router 1.5B, run locally with transformers (prompts stay on this machine)."""
 
-    def __init__(self, config_path: Path = CONFIG_DIR / "arch_router.yaml"):
+    ROUTE_SETS = {"routes": "arch-router", "seed_routes": "arch-router-seed"}
+
+    def __init__(self, config_path: Path = CONFIG_DIR / "arch_router.yaml",
+                 route_set: str = "routes"):
+        """``route_set``: ``routes`` (SDLC task sets) or ``seed_routes`` (the 24-task seed set)."""
         config = yaml.safe_load(config_path.read_text())
         self.model_name = config["model"]
         self.routes = [{"name": r["name"], "description": r["description"]}
-                       for r in config["routes"]]
+                       for r in config[route_set]]
         self.route_names = {r["name"] for r in self.routes}
         # Different route descriptions give different labels, so they get their own cache.
         digest = hashlib.sha256(json.dumps(self.routes).encode()).hexdigest()[:8]
-        self.name = "arch-router"
-        self.cache_name = f"arch-router-{digest}"
+        self.name = self.ROUTE_SETS[route_set]
+        self.cache_name = f"{self.name}-{digest}"
         self._model = self._tokenizer = None
 
     def _load(self):
@@ -242,9 +246,11 @@ def make_labeller(name: str) -> Labeller | None:
         return TaskTypeLabeller()
     if name == "arch-router":
         return ArchRouterLabeller()
-    if name == "jev":
+    if name == "arch-router-seed":
+        return ArchRouterLabeller(route_set="seed_routes")
+    if name in ("jev", "jev-neutral"):
         from .jev import JevPicker
-        return JevPicker()
+        return JevPicker(variant="choice" if name == "jev" else "choice_neutral")
     if name == "openrouter-auto":
         return OpenRouterAutoPicker()
     if name.startswith("openrouter-auto-"):
