@@ -2,7 +2,7 @@
 
 An experiment-based look at LLM model routing, built during a Sahaj Intelligent Engineering
 exploration. The full write-up is the article
-[*How Intelligent Are LLM Routers?*](https://techkarmas-engineering.pages.dev/blog/how-intelligent-are-llm-routers/).
+[*How Intelligent Are LLM Routers?*](https://engineering.techkarmas.in/blog/how-intelligent-are-llm-routers/).
 
 The question:
 
