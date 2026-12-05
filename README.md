@@ -1,16 +1,20 @@
 # Intelligent model routing for engineering workloads
 
-A Sahaj Intelligent Engineering point of view (PoV), based on experiments. The question:
+An experiment-based look at LLM model routing, built during a Sahaj Intelligent Engineering
+exploration. The full write-up is the article
+[*How Intelligent Are LLM Routers?*](https://techkarmas-engineering.pages.dev/blog/how-intelligent-are-llm-routers/).
+
+The question:
 
 > **How much does intelligent model routing save on engineering work, and when should you
 > use a managed router or build your own?**
 
 A model router sends each request to the cheapest model that can handle it. For example, it
 sends a simple SQL query to Claude Haiku and a code review with traps to Sonnet or Opus.
-Vendors claim large savings. This project measures what routing saves on Sahaj-style delivery
-tasks: code and test generation, code review, SQL, user stories, incident summaries, and RAG
-Q&A. It compares the main routers on the same tasks and uses the results to build a decision
-framework for clients.
+Vendors claim large savings. This project measures what routing saves on everyday software
+delivery tasks: code and test generation, code review, SQL, user stories, incident summaries, and RAG
+Q&A. It compares the main routers on the same tasks and uses the results to suggest when routing
+is worth it.
 
 ## How it works
 
@@ -57,7 +61,7 @@ and RouteLLM threshold checks; see [`FINDINGS.md`](FINDINGS.md) (2026-11-24). Th
 | Task-type rule (true labels) / Arch-Router 1.5B | 92% / 91% | $2.10 / $2.09 | Upper bound with perfect labels, not the cheapest; Arch-Router about random |
 | Not Diamond | 96% | $4.51 | Sent 64 of 99 tasks to Opus; best on the hard slice (100%) |
 | Jev-score (threshold 0.5) | 93% | $2.67 | Ranks tasks well; the 0.5 threshold sends most to Sonnet |
-| LLMRouter KNN, cheapest-pass labels (leave-one-out) | 88% | $0.44 | Cheapest label-based router we tested; its code is not yet in the repo |
+| LLMRouter KNN, cheapest-pass labels (leave-one-out) | 88% | $0.44 | Cheapest label-based router we tested; its code is not yet in this repo, so this row cannot be reproduced from it yet |
 | RouteLLM BERT / MF | 88% / 86% | $2.12 / $0.20 | At the 0.5 setting MF picks Haiku for every task; the threshold must be set from your own data |
 | AWS Bedrock Intelligent Prompt Routing | – | – | Lists no current Claude models |
 
@@ -68,7 +72,7 @@ aggregate the runs differently.
 
 - **Haiku 5.5 handles most typical SDLC work.** It is 85% correct at 4% of Opus's cost, with
   quality close to Sonnet and Opus.
-- **Bigger models pay off on long-context work.** On the hard slice Haiku 5.5 drops to 30%.
+- **Bigger models pay off on long-context work.** On the hard slice Haiku 5.5 drops to 33% (3 of 9).
   Opus is the only model that passes every task.
 - **Current routers barely beat random on typical work.** On hard work they differ: some
   over-escalate, others send hard tasks to Haiku.
@@ -82,7 +86,7 @@ aggregate the runs differently.
 Requires macOS or Linux, [uv](https://docs.astral.sh/uv/), an Anthropic API key and an OpenAI API key (for the judge).
 
 ```bash
-git clone git@github.com:sahajsoft/intelligent-routing-pov.git
+git clone https://github.com/priyadarshan24/intelligent-routing-pov.git
 cd intelligent-routing-pov/harness
 uv sync --extra plots --extra routellm --extra arch --extra notdiamond   # Python 3.12 is picked automatically
 uv run pytest -q                                      # offline, no keys needed
@@ -110,7 +114,7 @@ runs cost about $35. The hard slice costs about $24. Testing routers is free or 
 
 - Tighten the judge where it disagrees with the human (requirements reviews, quality scale).
 - Extend the calibration to 30 answers.
-- Calibrate thresholds on our own tasks, and test long multi-turn coding sessions.
+- Calibrate router thresholds on this task set, and test long multi-turn coding sessions.
 - Commit the KNN router's code so its numbers can be reproduced.
 
 See [`TODO.md`](TODO.md).

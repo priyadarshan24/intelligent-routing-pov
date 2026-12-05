@@ -33,7 +33,7 @@ Always pass `--data` for the SDLC sets.
 # Python tooling (skip if you already have uv)
 curl -LsSf https://astral.sh/uv/install.sh | sh
 
-git clone git@github.com:sahajsoft/intelligent-routing-pov.git
+git clone https://github.com/priyadarshan24/intelligent-routing-pov.git
 cd intelligent-routing-pov/harness
 
 uv sync --extra plots --extra routellm --extra arch --extra notdiamond   # Python 3.12 from .python-version
